@@ -112,7 +112,7 @@ fn find(cwd: &Path, query: &str, running: &Mutex<Running>) -> Vec<Hit> {
 impl Gray {
     pub fn seek(&mut self, query: &str, cx: &mut Context<Self>) {
         let cwd = self.conv().cwd.clone();
-        let Some(picker) = &mut self.picker else {
+        let Some(picker) = &mut self.picking.picker else {
             return;
         };
         picker.seek = None;
@@ -137,7 +137,7 @@ impl Gray {
     }
 
     fn sought(&mut self, query: &str, cwd: PathBuf, hits: Vec<Hit>, cx: &mut Context<Self>) {
-        let Some(picker) = &mut self.picker else {
+        let Some(picker) = &mut self.picking.picker else {
             return;
         };
         picker.seek = None;

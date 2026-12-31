@@ -168,10 +168,10 @@ fn between(from: &DiffLinePosition, to: &DiffLinePosition) -> DiffLineRange {
 impl Gray {
     pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
         self.load_tree(cx);
-        self.review.asked += 1;
-        let round = self.review.asked;
+        self.files_view.review.asked += 1;
+        let round = self.files_view.review.asked;
         let conv = self.conv_at(0);
-        let (key, cwd, turn) = (conv.key, conv.cwd.clone(), self.review.turn);
+        let (key, cwd, turn) = (conv.key, conv.cwd.clone(), self.files_view.review.turn);
         let tree = conv.tree.clone();
         let edited: Vec<PathBuf> = conv
             .turns
@@ -179,12 +179,12 @@ impl Gray {
             .flat_map(|t| t.edits())
             .map(|path| cwd.join(path))
             .collect();
-        let picked = self.review.picked.clone();
+        let picked = self.files_view.review.picked.clone();
         let project = worktree::project_of(&cwd);
-        let shown = self.pane == Some("changes");
+        let shown = self.pane_view.pane == Some("changes");
         let asked = (cwd.clone(), picked.clone());
-        if self.review.branch_of != cwd {
-            self.review.branch_of = cwd.clone();
+        if self.files_view.review.branch_of != cwd {
+            self.files_view.review.branch_of = cwd.clone();
             self.branch = None;
         }
         let task = cx.background_executor().spawn(async move {
@@ -220,56 +220,60 @@ impl Gray {
         cx.spawn(async move |this, cx| {
             let (seen, files, desk, repos, added, dir, (branch, tops)) = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.talks[0].key != key || this.review.turn != turn {
+                if this.talks[0].key != key || this.files_view.review.turn != turn {
                     return;
                 }
-                if (&this.conv_at(0).cwd, &this.review.picked) != (&asked.0, &asked.1) {
+                if (&this.conv_at(0).cwd, &this.files_view.review.picked) != (&asked.0, &asked.1) {
                     return;
                 }
-                if round < this.review.answered {
+                if round < this.files_view.review.answered {
                     return;
                 }
-                this.review.answered = round;
-                this.review.repos = repos;
-                this.review.added = added;
-                this.review.tops = tops;
-                if !this.review.open() {
+                this.files_view.review.answered = round;
+                this.files_view.review.repos = repos;
+                this.files_view.review.added = added;
+                this.files_view.review.tops = tops;
+                if !this.files_view.review.open() {
                     let at = Some((asked.0, dir));
-                    if this.review.at != at {
-                        this.changes = None;
-                        this.stats = (0, 0);
-                        this.review.seen = None;
-                        this.review.asking = None;
-                        this.review.at = at;
+                    if this.files_view.review.at != at {
+                        this.files_view.changes = None;
+                        this.files_view.stats = (0, 0);
+                        this.files_view.review.seen = None;
+                        this.files_view.review.asking = None;
+                        this.files_view.review.at = at;
                     }
-                    this.review.desk = desk.map(std::rc::Rc::new);
+                    this.files_view.review.desk = desk.map(std::rc::Rc::new);
                 }
                 this.branch = branch;
                 cx.notify();
-                if this.review.open() {
-                    this.review.stale = true;
+                if this.files_view.review.open() {
+                    this.files_view.review.stale = true;
                     return;
                 }
                 let none = files.is_empty();
-                this.review.none = none.then(|| (key, turn, this.conv_at(0).cwd.clone()));
-                this.review.fresh = false;
-                if this.review.seen == Some(seen) && this.changes.is_some() {
+                this.files_view.review.none =
+                    none.then(|| (key, turn, this.conv_at(0).cwd.clone()));
+                this.files_view.review.fresh = false;
+                if this.files_view.review.seen == Some(seen) && this.files_view.changes.is_some() {
                     return;
                 }
-                if this.review.reading == Some(key) && this.changes.is_some() && !none {
-                    this.review.fresh = true;
+                if this.files_view.review.reading == Some(key)
+                    && this.files_view.changes.is_some()
+                    && !none
+                {
+                    this.files_view.review.fresh = true;
                     return;
                 }
-                this.review.seen = Some(seen);
-                this.stats = files
+                this.files_view.review.seen = Some(seen);
+                this.files_view.stats = files
                     .iter()
                     .fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
-                match (&this.changes, files.is_empty()) {
-                    (_, true) => this.changes = None,
+                match (&this.files_view.changes, files.is_empty()) {
+                    (_, true) => this.files_view.changes = None,
                     (Some(state), _) => state.update(cx, |s, cx| s.set_files(files, cx)),
                     (None, _) => {
-                        this.review.sub = None;
-                        this.changes = Some(cx.new(|cx| DiffState::new(files, cx)));
+                        this.files_view.review.sub = None;
+                        this.files_view.changes = Some(cx.new(|cx| DiffState::new(files, cx)));
                     }
                 }
                 this.snapshot(cx);
@@ -281,13 +285,18 @@ impl Gray {
 
     pub fn no_changes(&self) -> &'static str {
         let conv = self.conv_at(0);
-        let answered = self.review.none.as_ref().is_some_and(|(key, turn, cwd)| {
-            *key == conv.key && *turn == self.review.turn && *cwd == conv.cwd
-        });
+        let answered = self
+            .files_view
+            .review
+            .none
+            .as_ref()
+            .is_some_and(|(key, turn, cwd)| {
+                *key == conv.key && *turn == self.files_view.review.turn && *cwd == conv.cwd
+            });
         let far = remote::far(&conv.cwd);
-        match (answered, self.review.turn) {
+        match (answered, self.files_view.review.turn) {
             (false, _) => "",
-            _ if !far && self.review.repos.is_empty() => {
+            _ if !far && self.files_view.review.repos.is_empty() => {
                 "This folder is not a git project, so there are no changes to show."
             }
             (true, true) => "No changes this turn",
@@ -296,16 +305,16 @@ impl Gray {
     }
 
     pub fn scope(&mut self, turn: bool, cx: &mut Context<Self>) {
-        if self.review.turn != turn {
+        if self.files_view.review.turn != turn {
             self.keep_note(cx);
             if turn && self.repo_dir() != self.conv_at(0).cwd {
-                self.review.picked = None;
-                self.changes = None;
+                self.files_view.review.picked = None;
+                self.files_view.changes = None;
             }
-            self.review.turn = turn;
-            self.review.reading = None;
-            self.review.desk = None;
-            self.review.asking = None;
+            self.files_view.review.turn = turn;
+            self.files_view.review.reading = None;
+            self.files_view.review.desk = None;
+            self.files_view.review.asking = None;
             self.refresh_changes(cx);
             cx.notify();
         }
@@ -313,22 +322,22 @@ impl Gray {
 
     pub fn repo_dir(&self) -> PathBuf {
         let cwd = &self.conv_at(0).cwd;
-        let at = self.review.at.as_ref();
-        at.filter(|(asked, _)| asked == cwd && !self.review.turn)
+        let at = self.files_view.review.at.as_ref();
+        at.filter(|(asked, _)| asked == cwd && !self.files_view.review.turn)
             .map_or_else(|| cwd.clone(), |(_, dir)| dir.clone())
     }
 
     pub fn repo_picked(&mut self, top: PathBuf, cx: &mut Context<Self>) {
         self.keep_note(cx);
         if git::top(&self.conv_at(0).cwd).as_ref() != Some(&top) {
-            self.review.turn = false;
+            self.files_view.review.turn = false;
         }
-        self.review.picked = Some(top);
-        self.review.desk = None;
-        self.review.asking = None;
-        self.review.none = None;
-        self.changes = None;
-        self.stats = (0, 0);
+        self.files_view.review.picked = Some(top);
+        self.files_view.review.desk = None;
+        self.files_view.review.asking = None;
+        self.files_view.review.none = None;
+        self.files_view.changes = None;
+        self.files_view.stats = (0, 0);
         self.refresh_changes(cx);
         cx.notify();
     }
@@ -347,7 +356,7 @@ impl Gray {
         if let Err(said) = projects::set(&project, &folder, add) {
             return complain(said, window, cx);
         }
-        self.review.pr.stale = true;
+        self.files_view.review.pr.stale = true;
         flash::show(
             if add {
                 "Folder added"
@@ -361,14 +370,15 @@ impl Gray {
     }
 
     fn repo_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let plain = self.review.repos.len() < 2 && self.review.added.is_empty();
+        let plain =
+            self.files_view.review.repos.len() < 2 && self.files_view.review.added.is_empty();
         if plain || remote::far(&self.conv_at(0).cwd) {
             return None;
         }
         let ink = ink(cx);
         let top = self.top_of(&self.repo_dir());
-        let repos = self.review.repos.clone();
-        let added = self.review.added.clone();
+        let repos = self.files_view.review.repos.clone();
+        let added = self.files_view.review.added.clone();
         let me = cx.weak_entity();
         let many = repos.len() > 1;
         let named = |r: &Repo| match r.changed {
@@ -423,7 +433,7 @@ impl Gray {
     }
 
     fn open_note(&mut self, range: DiffLineRange, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.changes.clone() else {
+        let Some(state) = self.files_view.changes.clone() else {
             return;
         };
         self.keep_note(cx);
@@ -445,7 +455,7 @@ impl Gray {
             }
         });
         input.update(cx, |input, cx| input.focus(window, cx));
-        self.review.draft = Some(Draft {
+        self.files_view.review.draft = Some(Draft {
             dir: self.repo_dir(),
             range,
             quote,
@@ -456,10 +466,10 @@ impl Gray {
     }
 
     pub fn keep_note(&mut self, cx: &mut Context<Self>) {
-        let Some(draft) = self.review.draft.take() else {
+        let Some(draft) = self.files_view.review.draft.take() else {
             return;
         };
-        if let Some(state) = &self.changes {
+        if let Some(state) = &self.files_view.changes {
             state.update(cx, |state, cx| state.set_selected_lines(None, cx));
         }
         let text = draft.input.read(cx).value().trim().to_string();
@@ -482,11 +492,11 @@ impl Gray {
     }
 
     pub fn close_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.review.draft = None;
-        if let Some(state) = &self.changes {
+        self.files_view.review.draft = None;
+        if let Some(state) = &self.files_view.changes {
             state.update(cx, |state, cx| state.set_selected_lines(None, cx));
         }
-        if std::mem::take(&mut self.review.stale) {
+        if std::mem::take(&mut self.files_view.review.stale) {
             self.refresh_changes(cx);
         }
         self.refocus(window, cx);
@@ -496,7 +506,7 @@ impl Gray {
     pub fn changes_bar(&self, cx: &mut Context<Self>) -> Option<Div> {
         let ink = ink(cx);
         let tab = |id: &'static str, title: &'static str, turn: bool, cx: &mut Context<Self>| {
-            let on = self.review.turn == turn;
+            let on = self.files_view.review.turn == turn;
             div()
                 .id(id)
                 .flex_none()
@@ -508,7 +518,7 @@ impl Gray {
                 .on_click(cx.listener(move |this, _, _, cx| this.scope(turn, cx)))
         };
         let own = self.repo_dir() == self.conv_at(0).cwd;
-        let many = self.review.repos.len() > 1;
+        let many = self.files_view.review.repos.len() > 1;
         let menu = self.repo_menu(cx);
         let (first, last) = if many { (menu, None) } else { (None, menu) };
         let edited = self
@@ -516,8 +526,9 @@ impl Gray {
             .turns
             .last()
             .is_some_and(|t| t.changed() > 0);
-        let fresh = self.review.fresh && self.review.reading == Some(self.talks[0].key);
-        let turns = own && (edited || self.review.turn);
+        let fresh = self.files_view.review.fresh
+            && self.files_view.review.reading == Some(self.talks[0].key);
+        let turns = own && (edited || self.files_view.review.turn);
         if first.is_none() && last.is_none() && !turns && !fresh {
             return None;
         }
@@ -542,7 +553,7 @@ impl Gray {
                             .xsmall()
                             .label("Show new changes")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.review.reading = None;
+                                this.files_view.review.reading = None;
                                 this.refresh_changes(cx);
                             })),
                     )
@@ -557,8 +568,8 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = ink(cx);
-        if self.review.sub.is_none() {
-            self.review.sub =
+        if self.files_view.review.sub.is_none() {
+            self.files_view.review.sub =
                 Some(
                     cx.subscribe_in(&state, window, |this, _, ev: &DiffEvent, window, cx| {
                         if let DiffEvent::SelectionEnded(range) = ev {
@@ -568,7 +579,7 @@ impl Gray {
                 );
         }
         let (me, hovering, noting) = (cx.weak_entity(), cx.weak_entity(), cx.weak_entity());
-        let draft = self.review.draft.as_ref();
+        let draft = self.files_view.review.draft.as_ref();
         let input = draft.map(|d| d.input.clone());
         let place = draft.map(|d| {
             let range = &d.range;
@@ -584,7 +595,7 @@ impl Gray {
         let controls = self.controls(cx);
         let (size, small) = (ink.size(14.), ink.size(12.));
         let diff = Diff::new(&state)
-            .line_number(self.pane_width >= NUMBERED)
+            .line_number(self.pane_view.pane_width >= NUMBERED)
             .hunk_separator(DiffHunkSeparator::LineInfo)
             .soft_wrap(true)
             .border_0()
@@ -595,7 +606,8 @@ impl Gray {
             })
             .on_line_hover(move |at, _, cx| {
                 if let Some(at) = at {
-                    let _ = hovering.update(cx, |this, _| this.review.over = Some(at.clone()));
+                    let _ = hovering
+                        .update(cx, |this, _| this.files_view.review.over = Some(at.clone()));
                 }
             })
             .annotations(place)
@@ -703,18 +715,22 @@ impl Gray {
             .flex_1()
             .min_h_0()
             .on_scroll_wheel(cx.listener(|this, _, _, _| {
-                this.review.reading = Some(this.talks[0].key);
+                this.files_view.review.reading = Some(this.talks[0].key);
             }))
             .capture_any_mouse_down(cx.listener(|this, ev: &MouseDownEvent, _, _| {
-                this.review.reading = Some(this.talks[0].key);
+                this.files_view.review.reading = Some(this.talks[0].key);
                 let left = ev.button == MouseButton::Left;
-                this.review.from = this.review.over.clone().filter(|_| left);
+                this.files_view.review.from = this.files_view.review.over.clone().filter(|_| left);
             }))
             .capture_any_mouse_up(cx.listener(|this, _, window, cx| {
-                let (Some(from), Some(to)) = (this.review.from.take(), &this.review.over) else {
+                let (Some(from), Some(to)) = (
+                    this.files_view.review.from.take(),
+                    &this.files_view.review.over,
+                ) else {
                     return;
                 };
                 let gutter = this
+                    .files_view
                     .changes
                     .as_ref()
                     .is_some_and(|s| s.read(cx).selected_lines().is_some());
@@ -728,12 +744,12 @@ impl Gray {
     }
 
     pub fn desk(&self) -> Option<std::rc::Rc<Desk>> {
-        let desk = self.review.desk.as_ref();
+        let desk = self.files_view.review.desk.as_ref();
         desk.filter(|d| d.dir == self.repo_dir()).cloned()
     }
 
     fn top_of(&self, dir: &Path) -> Option<PathBuf> {
-        let found = self.review.tops.iter().find(|(at, _)| at == dir);
+        let found = self.files_view.review.tops.iter().find(|(at, _)| at == dir);
         found.and_then(|(_, top)| top.clone())
     }
 
@@ -750,22 +766,34 @@ impl Gray {
             None => self.conv_at(0).cwd.clone(),
         };
         let running = self.running_in();
-        let key = Some((self.review.answered, top.clone(), running.clone()));
-        if self.review.busy_key == key {
+        let key = Some((
+            self.files_view.review.answered,
+            top.clone(),
+            running.clone(),
+        ));
+        if self.files_view.review.busy_key == key {
             return;
         }
-        if self.review.busy_key.as_ref().is_none_or(|k| k.1 != top) {
-            self.review.working = false;
+        if self
+            .files_view
+            .review
+            .busy_key
+            .as_ref()
+            .is_none_or(|k| k.1 != top)
+        {
+            self.files_view.review.working = false;
         }
-        self.review.busy_key = key.clone();
+        self.files_view.review.busy_key = key.clone();
         let task = cx
             .background_executor()
             .spawn(async move { busy_in(&top, &running) });
         cx.spawn(async move |this, cx| {
             let working = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.review.busy_key == key && this.review.working != working {
-                    this.review.working = working;
+                if this.files_view.review.busy_key == key
+                    && this.files_view.review.working != working
+                {
+                    this.files_view.review.working = working;
                     cx.notify();
                 }
             });
@@ -781,10 +809,13 @@ impl Gray {
         let cwd = &self.conv_at(0).cwd;
         let dir = self.repo_dir();
         let top = self.top_of(&dir).unwrap_or(dir);
-        let (far, turn) = (remote::far(cwd), self.review.turn);
+        let (far, turn) = (remote::far(cwd), self.files_view.review.turn);
         let desk = self.desk();
-        let (busy, asking) = (self.review.busy, self.review.asking.is_some());
-        let working = desk.is_some() && self.review.working;
+        let (busy, asking) = (
+            self.files_view.review.busy,
+            self.files_view.review.asking.is_some(),
+        );
+        let working = desk.is_some() && self.files_view.review.working;
         move |file, _, _| {
             let row = h_flex().flex_none().gap(px(2.)).when(!far, |s| {
                 let (me, path) = (me.clone(), top.join(file.path().as_ref()));
@@ -896,7 +927,7 @@ impl Gray {
             (_, true) => format!("Discard all changes to {name}, including staged ones?"),
             _ => format!("Discard all changes to {name}?"),
         };
-        self.review.asking = Some(Asking {
+        self.files_view.review.asking = Some(Asking {
             top: desk.top.clone(),
             seals: desk.seals(paths),
             name,
@@ -914,10 +945,10 @@ impl Gray {
         impl Fn(&mut Window, &mut App) -> Div + 'static + use<>,
     )> {
         let desk = self.desk()?;
-        let asking = self.review.asking.as_ref();
+        let asking = self.files_view.review.asking.as_ref();
         let asking = asking.filter(|a| a.top == desk.top)?;
         let (said, me) = (asking.said.clone(), cx.weak_entity());
-        let stopped = self.review.busy || self.review.working;
+        let stopped = self.files_view.review.busy || self.files_view.review.working;
         let show = move |_: &mut Window, _: &mut App| {
             let (no, yes) = (me.clone(), me.clone());
             h_flex()
@@ -931,7 +962,7 @@ impl Gray {
                         .label("Cancel")
                         .on_click(move |_, _, cx| {
                             let _ = no.update(cx, |this, cx| {
-                                this.review.asking = None;
+                                this.files_view.review.asking = None;
                                 cx.notify();
                             });
                         }),
@@ -945,7 +976,7 @@ impl Gray {
                         .when(stopped, |s| s.tooltip("Wait for the reply to finish"))
                         .on_click(move |_, window, cx| {
                             let _ = yes.update(cx, |this, cx| {
-                                if let Some(asking) = this.review.asking.take() {
+                                if let Some(asking) = this.files_view.review.asking.take() {
                                     this.work(Work::Discard(asking), window, cx);
                                 }
                             });
@@ -956,24 +987,24 @@ impl Gray {
     }
 
     fn work(&mut self, work: Work, window: &mut Window, cx: &mut Context<Self>) {
-        self.review.reading = None;
+        self.files_view.review.reading = None;
         let dir = self.repo_dir();
         if remote::far(&dir) {
             return complain(remote::NOT_YET.into(), window, cx);
         }
-        let Some(desk) = self.desk().filter(|_| !self.review.busy) else {
+        let Some(desk) = self.desk().filter(|_| !self.files_view.review.busy) else {
             return;
         };
         let (top, root, index) = (desk.top.clone(), desk.top.clone(), desk.index());
         if matches!(work, Work::Discard(_) | Work::Restore(_)) && busy_in(&top, &self.running_in())
         {
             if let Work::Restore(lost) = work {
-                self.review.lost.push(lost);
+                self.files_view.review.lost.push(lost);
             }
             return complain("Wait for the reply to finish.".into(), window, cx);
         }
         self.keep_note(cx);
-        self.review.busy = true;
+        self.files_view.review.busy = true;
         cx.notify();
         let task = cx.background_executor().spawn(async move {
             match work {
@@ -993,16 +1024,16 @@ impl Gray {
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.review.busy = false;
+                this.files_view.review.busy = false;
                 let told = match done {
                     Worked::Plain(told) => told,
                     Worked::Lost(lost, told) => {
-                        this.review.lost.extend(lost);
+                        this.files_view.review.lost.extend(lost);
                         told
                     }
                     Worked::Commit(told) => {
-                        this.review.pr.stale |= told.is_ok();
-                        let letters = &mut this.review.letters;
+                        this.files_view.review.pr.stale |= told.is_ok();
+                        let letters = &mut this.files_view.review.letters;
                         if let Some(letter) = letters.iter_mut().find(|l| l.top == top) {
                             letter.failed = told.as_ref().err().cloned();
                             if told.is_ok() {
@@ -1024,7 +1055,12 @@ impl Gray {
     }
 
     fn letter(&mut self, top: &Path, window: &mut Window, cx: &mut Context<Self>) -> &Letter {
-        let at = self.review.letters.iter().position(|l| l.top == top);
+        let at = self
+            .files_view
+            .review
+            .letters
+            .iter()
+            .position(|l| l.top == top);
         let at = at.unwrap_or_else(|| {
             let input = cx.new(|cx| InputState::new(window, cx).placeholder("Commit message"));
             let _sub = cx.subscribe(&input, |_, _, ev: &InputEvent, cx| {
@@ -1032,15 +1068,15 @@ impl Gray {
                     cx.notify();
                 }
             });
-            self.review.letters.push(Letter {
+            self.files_view.review.letters.push(Letter {
                 top: top.to_path_buf(),
                 input,
                 failed: None,
                 _sub,
             });
-            self.review.letters.len() - 1
+            self.files_view.review.letters.len() - 1
         });
-        &self.review.letters[at]
+        &self.files_view.review.letters[at]
     }
 
     pub fn commit_bar(
@@ -1050,7 +1086,10 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let far = remote::far(&self.conv_at(0).cwd);
-        if pane != "changes" || self.review.turn || (far && self.changes.is_none()) {
+        if pane != "changes"
+            || self.files_view.review.turn
+            || (far && self.files_view.changes.is_none())
+        {
             return None;
         }
         let desk = self.desk();
@@ -1060,19 +1099,24 @@ impl Gray {
             None => return None,
         };
         let ink = ink(cx);
-        let busy = self.review.busy;
+        let busy = self.files_view.review.busy;
         let entries = || desk.iter().flat_map(|d| d.entries.iter());
         let merging = desk.as_ref().is_some_and(|d| d.merging);
         let anything = far || merging || entries().next().is_some();
-        let lost = self.review.lost.iter().rposition(|l| l.top == top);
+        let lost = self
+            .files_view
+            .review
+            .lost
+            .iter()
+            .rposition(|l| l.top == top);
         if !anything && lost.is_none() {
             return None;
         }
-        let shown: Vec<String> = match &self.changes {
+        let shown: Vec<String> = match &self.files_view.changes {
             Some(state) => state.read(cx).files().iter().flat_map(touched).collect(),
             None => Vec::new(),
         };
-        let working = self.review.working;
+        let working = self.files_view.review.working;
         let hidden = entries().filter(|(p, e)| e.staged && !shown.contains(p));
         let hidden = hidden.map(|(path, _)| {
             let paths = vec![path.clone()];
@@ -1092,7 +1136,7 @@ impl Gray {
         });
         let hidden: Vec<_> = hidden.collect();
         let undo = lost.map(|at| {
-            let name = &self.review.lost[at].name;
+            let name = &self.files_view.review.lost[at].name;
             h_flex()
                 .gap(px(8.))
                 .child(
@@ -1109,8 +1153,10 @@ impl Gray {
                         .disabled(busy || working)
                         .when(working, |s| s.tooltip("Wait for the reply to finish"))
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            if at < this.review.lost.len() && !this.review.busy {
-                                let lost = this.review.lost.remove(at);
+                            if at < this.files_view.review.lost.len()
+                                && !this.files_view.review.busy
+                            {
+                                let lost = this.files_view.review.lost.remove(at);
                                 this.work(Work::Restore(lost), window, cx);
                             }
                         })),

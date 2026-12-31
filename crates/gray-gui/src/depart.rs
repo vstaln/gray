@@ -69,7 +69,10 @@ impl Gray {
     }
 
     pub fn dimming(&self) -> Option<f32> {
-        let alone = self.settings.is_none() && !self.home && !self.paired() && self.pane.is_none();
+        let alone = self.settings.is_none()
+            && !self.home
+            && !self.paired()
+            && self.pane_view.pane.is_none();
         self.departing(self.talks[0].key)
             .filter(|_| alone)
             .map(Depart::dims)

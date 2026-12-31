@@ -140,7 +140,7 @@ impl Gray {
 
     pub fn step_recall(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let composer = self.talks[self.at].composer.read(cx);
-        if self.picker.is_some()
+        if self.picking.picker.is_some()
             || !composer.focus_handle(cx).is_focused(window)
             || !composer.selected_range().is_empty()
         {
@@ -185,7 +185,7 @@ impl Gray {
     }
 
     fn keep_recall(&mut self, text: &str) {
-        self.dismissed = if text.starts_with('/') {
+        self.picking.dismissed = if text.starts_with('/') {
             text.into()
         } else {
             text.rsplit(char::is_whitespace)

@@ -123,7 +123,10 @@ impl Float {
 impl Gray {
     fn afloat(&self) -> Vec<Showing> {
         [
-            self.inspector.is_some().then_some(Showing::Subagent),
+            self.pane_view
+                .inspector
+                .is_some()
+                .then_some(Showing::Subagent),
             self.float.pictures.is_some().then_some(Showing::Pictures),
             self.float.job.is_some().then_some(Showing::Job),
         ]
@@ -138,7 +141,7 @@ impl Gray {
 
     fn sink(&mut self, what: Showing) {
         match what {
-            Showing::Subagent => self.inspector = None,
+            Showing::Subagent => self.pane_view.inspector = None,
             Showing::Pictures => self.float.pictures = None,
             Showing::Job => self.float.job = None,
         }
@@ -173,9 +176,9 @@ impl Gray {
     fn room(&self, window: &Window) -> Bounds<Pixels> {
         let view = window.viewport_size();
         let top = gpui_kit::px(40. * scale());
-        let docked = self.sidebar && f32::from(view.width) / scale() >= NARROW;
+        let docked = self.sidebar_view.sidebar && f32::from(view.width) / scale() >= NARROW;
         let side = match docked {
-            true => px(self.sidebar_width),
+            true => px(self.sidebar_view.sidebar_width),
             false => gpui_kit::px(0.),
         };
         let left = match self.prefs.sidebar_left() {

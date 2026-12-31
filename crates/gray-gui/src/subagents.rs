@@ -19,7 +19,6 @@ use crate::remote::{self, Problem};
 use crate::theme::{Ink, px};
 use crate::{brands, link, plugins, view};
 
-pub const PLUGIN: &str = "subagents";
 const TICK: Duration = Duration::from_secs(1);
 const QUIET: Duration = Duration::from_secs(3);
 const ACTIVE: Duration = Duration::from_secs(2);
@@ -204,7 +203,13 @@ fn changed() -> Option<SystemTime> {
 fn entries(running: bool) -> Option<Vec<Subagent>> {
     let mut args = vec!["entries", "--all"];
     args.extend(running.then_some("--running"));
-    let said = plugins::ask(PLUGIN, &gray_home(), None, &args).ok()?;
+    let said = plugins::ask(
+        plugins::Owner::Subagents.plugin(),
+        &gray_home(),
+        None,
+        &args,
+    )
+    .ok()?;
     let answer: Value = serde_json::from_str(&said).ok()?;
     let entries = answer["entries"].as_array()?;
     Some(entries.iter().map(Subagent::read).collect())
@@ -461,7 +466,7 @@ impl Gray {
     pub fn stop_all(&mut self, cx: &mut Context<Self>) {
         if self.stop_asked.is_some_and(|at| at.elapsed() < ASKS) {
             self.stop_asked = None;
-            self.stop_subagents(self.stoppable(), cx);
+            self.stop_subagents(self.at, self.stoppable(), cx);
             return;
         }
         self.stop_asked = Some(Instant::now());
@@ -478,14 +483,19 @@ impl Gray {
             && key.modifiers.secondary()
             && !key.modifiers.shift
             && !key.modifiers.alt;
-        let Some(picker) = self.picker.as_ref().filter(|p| p.kind == Kinds::Subagents) else {
+        let Some(picker) = self
+            .picking
+            .picker
+            .as_ref()
+            .filter(|p| p.kind == Kinds::Subagents)
+        else {
             return false;
         };
         let run = match picker.shown.get(picker.at).map(|c| &c.act) {
             Some(Act::Subagent(run)) if chord && self.can_stop(run) => run.clone(),
             _ => return false,
         };
-        self.stop_subagents(vec![run], cx);
+        self.stop_subagents(self.at, vec![run], cx);
         true
     }
 
@@ -563,7 +573,7 @@ impl Gray {
                         .disabled(going)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.stop_subagents(vec![stop.clone()], cx)
+                            this.stop_subagents(side, vec![stop.clone()], cx)
                         })),
                 )
                 .into_any_element()
@@ -607,8 +617,8 @@ impl Gray {
         true
     }
 
-    pub fn stop_subagents(&mut self, runs: Vec<String>, cx: &mut Context<Self>) {
-        let conv = self.conv();
+    pub fn stop_subagents(&mut self, side: usize, runs: Vec<String>, cx: &mut Context<Self>) {
+        let conv = self.conv_at(side);
         let cwd = place(&conv.cwd);
         for run in runs {
             if !self.can_stop(&run) {
@@ -764,7 +774,12 @@ impl Gray {
             for (flag, value) in [("--model", &model), ("--effort", &effort)] {
                 words.extend(value.iter().flat_map(|value| [flag, value]));
             }
-            plugins::ask(PLUGIN, &cwd, Some(&sub.owner), &words)?;
+            plugins::ask(
+                plugins::Owner::Subagents.plugin(),
+                &cwd,
+                Some(&sub.owner),
+                &words,
+            )?;
             Ok::<_, String>(entries(false))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -813,7 +828,8 @@ fn order(sub: &Subagent, cwd: &Path, said: Option<(&str, &[PathBuf])>) -> Result
         Some(_) => words.extend(["--", run, text]),
         None => words.push(run),
     }
-    let done = plugins::ask(PLUGIN, cwd, Some(owner), &words).map(|_| ());
+    let done =
+        plugins::ask(plugins::Owner::Subagents.plugin(), cwd, Some(owner), &words).map(|_| ());
     done.map_err(|text| Problem {
         text,
         lasting: true,

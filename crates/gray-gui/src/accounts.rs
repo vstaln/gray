@@ -899,7 +899,7 @@ impl Gray {
             }
             Account::Add(id) => return self.ask_account(id, window, cx),
             Account::Provider => {
-                self.picker = None;
+                self.picking.picker = None;
                 self.open_picker(Kinds::Models, window, cx);
                 return self.show_lane(OFFERS.into(), window, cx);
             }
@@ -1294,7 +1294,11 @@ impl Gray {
             return (None, all.max(1));
         }
         let hidden = all - shown.len();
-        let plugin = self.plugins.iter().find(|p| p.name == owner(provider));
+        let plugin = self
+            .plugin_page
+            .plugins
+            .iter()
+            .find(|p| p.name == owner(provider));
         let link = plugin.filter(|_| linked).map(|p| {
             let act = Act::Plugin(p.name.clone());
             Button::new(SharedString::from(format!("accounts-plugin-{id}")))

@@ -420,7 +420,10 @@ impl Gray {
     }
 
     pub fn settling(&self) -> Option<&str> {
-        self.picker.as_ref().filter(|p| p.kind == Kinds::Roam)?;
+        self.picking
+            .picker
+            .as_ref()
+            .filter(|p| p.kind == Kinds::Roam)?;
         self.machines.roam.as_ref()?.settles.as_deref()
     }
 
@@ -438,7 +441,12 @@ impl Gray {
             settles: Some(place),
             ..Roam::to(host.clone(), dir.clone())
         });
-        if self.picker.as_ref().is_none_or(|p| p.kind != Kinds::Roam) {
+        if self
+            .picking
+            .picker
+            .as_ref()
+            .is_none_or(|p| p.kind != Kinds::Roam)
+        {
             self.open_picker(Kinds::Roam, window, cx);
         }
         self.reach(host, dir, window, cx);

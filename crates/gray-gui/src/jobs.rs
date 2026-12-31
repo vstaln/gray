@@ -179,10 +179,10 @@ impl Gray {
     pub fn jobs_line(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conv = self.conv_at(side);
         let jobs = &conv.jobs.list;
-        let showing = self.pane == Some("jobs") && !self.home && self.settings.is_none();
+        let showing = self.pane_view.pane == Some("jobs") && !self.home && self.settings.is_none();
         let working = self.at_work(conv);
         let quiet = jobs.is_empty() && working.is_empty();
-        if quiet || showing && self.jobs_side == side {
+        if quiet || showing && self.pane_view.jobs_side == side {
             return None;
         }
         let busy = !working.is_empty();
@@ -292,8 +292,8 @@ impl Gray {
     }
 
     pub fn jobs_pane(&self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self.grid.slots().any(|s| s == self.jobs_side);
-        let side = if shown { self.jobs_side } else { 0 };
+        let shown = self.grid.slots().any(|s| s == self.pane_view.jobs_side);
+        let side = if shown { self.pane_view.jobs_side } else { 0 };
         let jobs = &self.conv_at(side).jobs;
         let agents = self.working_rows(side, ink, cx);
         let finished = self.finished(self.conv_at(side));
@@ -314,14 +314,14 @@ impl Gray {
                 .child(format!("{} finished", counted(finished)))
                 .child(Icon::new(GIcon::ChevronRight).size(px(12.)).flex_none())
         });
+        let unavailable =
+            "This version of Gray cannot show what runs in the background. Update Gray to see it.";
+        let here = !remote::far(&self.conv_at(side).cwd);
         if jobs.list.is_empty() && agents.is_empty() {
             let said = match jobs.refused {
-                true => {
-                    "This version of Gray cannot show what runs in the background. Update Gray to see it."
-                }
+                true => unavailable,
                 false => "Nothing is running",
             };
-            let here = !remote::far(&self.conv_at(side).cwd);
             return v_flex()
                 .flex_1()
                 .items_center()
@@ -337,6 +337,15 @@ impl Gray {
         }
         let single = jobs.list.len() == 1 && agents.is_empty();
         let key = self.conv_at(side).key;
+        let problem = jobs.refused.then(|| {
+            v_flex()
+                .flex_none()
+                .items_center()
+                .gap(ink.gap(12.))
+                .text_color(ink.mute)
+                .child(unavailable)
+                .when(here, |s| s.child(self.update_button(cx).outline()))
+        });
         let rows =
             jobs.list.iter().enumerate().map(|(at, job)| {
                 let id = job.id.clone();
@@ -419,6 +428,7 @@ impl Gray {
             .when(!agents.is_empty(), |s| {
                 s.child(v_flex().flex_none().gap(ink.gap(8.)).children(agents))
             })
+            .children(problem)
             .children(rows)
             .children(past)
             .into_any_element()

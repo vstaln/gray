@@ -40,7 +40,12 @@ impl Gray {
         let Some(found) = self.subagents.iter().find(|s| s.run == run).cloned() else {
             return;
         };
-        if self.inspector.as_ref().is_some_and(|i| i.run == found.run) {
+        if self
+            .pane_view
+            .inspector
+            .as_ref()
+            .is_some_and(|i| i.run == found.run)
+        {
             match self.in_front(Showing::Subagent) {
                 true => self.close_float(Showing::Subagent, cx),
                 false => self.surface(Showing::Subagent, cx),
@@ -59,7 +64,7 @@ impl Gray {
         let session = found.session.clone();
         let list = ListState::new(0, ListAlignment::Top, px(600.));
         list.set_follow_mode(FollowMode::Tail);
-        self.inspector = Some(Inspector {
+        self.pane_view.inspector = Some(Inspector {
             run: found.run.clone(),
             session: session.clone(),
             items: Vec::new(),
@@ -81,7 +86,11 @@ impl Gray {
                     .await;
                 let keep = this
                     .update(cx, |this, cx| {
-                        let same = this.inspector.as_ref().is_some_and(|i| i.run == run_id);
+                        let same = this
+                            .pane_view
+                            .inspector
+                            .as_ref()
+                            .is_some_and(|i| i.run == run_id);
                         if same {
                             this.refresh_inspector(cx);
                         }
@@ -98,7 +107,7 @@ impl Gray {
     }
 
     pub fn refresh_inspector(&mut self, cx: &mut Context<Self>) {
-        let Some(insp) = self.inspector.as_mut() else {
+        let Some(insp) = self.pane_view.inspector.as_mut() else {
             return;
         };
         if let Some(sub) = self.subagents.iter().find(|s| s.run == insp.run)
@@ -127,7 +136,7 @@ impl Gray {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                if let Some(insp) = this.inspector.as_mut().filter(|i| i.run == run) {
+                if let Some(insp) = this.pane_view.inspector.as_mut().filter(|i| i.run == run) {
                     insp.stamp = stamp;
                     insp.folder = folder;
                     let head = insp
@@ -155,7 +164,7 @@ impl Gray {
     }
 
     pub fn steer_inspected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(insp) = self.inspector.as_mut() else {
+        let Some(insp) = self.pane_view.inspector.as_mut() else {
             return;
         };
         if insp.sending {
@@ -189,7 +198,7 @@ impl Gray {
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                if let Some(insp) = this.inspector.as_mut().filter(|i| i.run == run) {
+                if let Some(insp) = this.pane_view.inspector.as_mut().filter(|i| i.run == run) {
                     insp.sending = false;
                 }
                 if let Err(err) = res {
@@ -209,7 +218,7 @@ impl Gray {
     }
 
     fn inspector_item(&self, idx: usize, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
-        let Some(insp) = self.inspector.as_ref() else {
+        let Some(insp) = self.pane_view.inspector.as_ref() else {
             return div().into_any_element();
         };
         let Some(item) = insp.items.get(idx) else {
@@ -257,7 +266,7 @@ impl Gray {
     }
 
     pub fn inspector_panel(&self, cx: &mut Context<Self>) -> Option<Panel> {
-        let insp = self.inspector.as_ref()?;
+        let insp = self.pane_view.inspector.as_ref()?;
         let sub: Option<&Subagent> = self.subagents.iter().find(|s| s.run == insp.run);
         let ink = ink(cx);
         let name = sub
@@ -338,7 +347,7 @@ impl Gray {
                         .accessibility_label(if stopping { "Stopping" } else { "Stop" })
                         .disabled(stopping)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.stop_subagents(vec![run_stop.clone()], cx);
+                            this.stop_subagents(this.at, vec![run_stop.clone()], cx);
                         })),
                 )
             })
@@ -476,7 +485,7 @@ fn inspected(idx: usize, tool: &Tool, open: bool, ink: &Ink, cx: &mut Context<Gr
         .cursor_pointer()
         .hover(|s| s.text_color(ink.text))
         .on_click(cx.listener(move |this, _, _, cx| {
-            if let Some(insp) = this.inspector.as_mut() {
+            if let Some(insp) = this.pane_view.inspector.as_mut() {
                 if !insp.open.remove(&id) {
                     insp.open.insert(id.clone());
                 }

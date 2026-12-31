@@ -19,6 +19,16 @@ enum Ask {
     Nothing,
 }
 
+pub struct SignIn {
+    pub signing: Option<String>,
+    pub sign_ins: Vec<String>,
+    pub joining: Option<Joining>,
+    pub unconfigured: bool,
+    pub starting: bool,
+    pub first_send: bool,
+    pub start_more: bool,
+}
+
 pub struct Joining {
     id: String,
     name: String,
@@ -152,7 +162,7 @@ impl Gray {
             true => Ask::Key,
             false => Ask::Nothing,
         };
-        self.joining = Some(Joining {
+        self.sign_in.joining = Some(Joining {
             name: text_of(&p, "name"),
             link: None,
             base: id.starts_with("custom:").then_some(address),
@@ -162,7 +172,7 @@ impl Gray {
             doing: false,
             wrong: None,
         });
-        self.picker = None;
+        self.picking.picker = None;
         self.open_picker(Kinds::Connect, window, cx);
         if ask == Ask::Nothing {
             self.join(String::new(), window, cx);
@@ -170,7 +180,11 @@ impl Gray {
     }
 
     pub fn copy_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.joining.as_ref().and_then(|j| mend::saved_key(&j.id));
+        let key = self
+            .sign_in
+            .joining
+            .as_ref()
+            .and_then(|j| mend::saved_key(&j.id));
         if let Some(key) = key {
             self.join(key, window, cx);
         }
@@ -225,7 +239,7 @@ impl Gray {
             Some("key") => Ask::Key,
             _ => Ask::Nothing,
         };
-        self.joining = Some(Joining {
+        self.sign_in.joining = Some(Joining {
             name: match id.is_empty() {
                 true => "server".into(),
                 false => text_of(&offer, "name"),
@@ -238,7 +252,7 @@ impl Gray {
             doing: false,
             wrong: None,
         });
-        self.picker = None;
+        self.picking.picker = None;
         self.open_picker(Kinds::Connect, window, cx);
         if ask == Ask::Nothing {
             self.join(String::new(), window, cx);
@@ -246,7 +260,7 @@ impl Gray {
     }
 
     pub fn join_choices(&self) -> Vec<Choice> {
-        let Some(j) = &self.joining else {
+        let Some(j) = &self.sign_in.joining else {
             return Vec::new();
         };
         match j.ask {
@@ -273,7 +287,7 @@ impl Gray {
     }
 
     pub fn join_provider(&self) -> Option<(&str, &str)> {
-        let j = self.joining.as_ref()?;
+        let j = self.sign_in.joining.as_ref()?;
         Some((
             &j.id,
             if j.id.is_empty() {
@@ -285,7 +299,7 @@ impl Gray {
     }
 
     pub fn join_hint(&self) -> &'static str {
-        match &self.joining {
+        match &self.sign_in.joining {
             Some(j) if j.ask == Ask::Address => "https://address/v1",
             Some(j) if j.ask == Ask::Key => "API key",
             _ => "",
@@ -293,11 +307,14 @@ impl Gray {
     }
 
     pub fn join_secret(&self) -> bool {
-        self.joining.as_ref().is_some_and(|j| j.ask == Ask::Key)
+        self.sign_in
+            .joining
+            .as_ref()
+            .is_some_and(|j| j.ask == Ask::Key)
     }
 
     pub fn join_ready(&self) -> bool {
-        self.picker.as_ref().is_some_and(|p| {
+        self.picking.picker.as_ref().is_some_and(|p| {
             p.kind == Kinds::Connect
                 && !self.join_hint().is_empty()
                 && matches!(p.shown.as_slice(), [c] if matches!(c.act, Act::Join(_)))
@@ -305,7 +322,7 @@ impl Gray {
     }
 
     pub fn join_said(&self) -> Option<String> {
-        let j = self.joining.as_ref()?;
+        let j = self.sign_in.joining.as_ref()?;
         match (&j.wrong, j.doing, j.ask) {
             (Some(wrong), ..) => Some(wrong.clone()),
             (_, true, _) if j.model.is_some() => {
@@ -322,8 +339,15 @@ impl Gray {
     }
 
     pub fn typed_join(&mut self, typed: &str) {
-        let Some(j) = &self.joining else { return };
-        let Some(picker) = self.picker.as_mut().filter(|p| p.kind == Kinds::Connect) else {
+        let Some(j) = &self.sign_in.joining else {
+            return;
+        };
+        let Some(picker) = self
+            .picking
+            .picker
+            .as_mut()
+            .filter(|p| p.kind == Kinds::Connect)
+        else {
             return;
         };
         if j.doing {
@@ -335,10 +359,10 @@ impl Gray {
     }
 
     pub fn join(&mut self, typed: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.picker.is_none() {
+        if self.picking.picker.is_none() {
             self.open_picker(Kinds::Connect, window, cx);
         }
-        let Some(j) = self.joining.as_mut().filter(|j| !j.doing) else {
+        let Some(j) = self.sign_in.joining.as_mut().filter(|j| !j.doing) else {
             return;
         };
         let mut row = json!({"type": "connect"});
@@ -362,7 +386,7 @@ impl Gray {
         j.wrong = None;
         let lists = j.model.is_some();
         let id = j.id.clone();
-        if let Some(picker) = &mut self.picker {
+        if let Some(picker) = &mut self.picking.picker {
             picker.shown.clear();
         }
         let dir = reading_dir(&self.conv().cwd);
@@ -387,10 +411,12 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         let here = self
+            .picking
             .picker
             .as_ref()
             .is_some_and(|p| p.kind == Kinds::Connect);
         let Some(j) = self
+            .sign_in
             .joining
             .as_mut()
             .filter(|j| here && j.doing && j.id == id)
@@ -413,9 +439,9 @@ impl Gray {
             let run = run.iter().filter_map(Value::as_str).map(str::to_string);
             let run = run.collect::<Vec<_>>();
             let name = j.name.clone();
-            self.signing = Some(text_of(&row, "provider"));
-            self.joining = None;
-            self.picker = None;
+            self.sign_in.signing = Some(text_of(&row, "provider"));
+            self.sign_in.joining = None;
+            self.picking.picker = None;
             return self.start_sign_in(name, run, None, window, cx);
         }
         if row["needs"] == "key" {
@@ -426,7 +452,7 @@ impl Gray {
             return self.ask_join(window, cx);
         }
         let model = j.model.take();
-        self.joining = None;
+        self.sign_in.joining = None;
         let there = text_of(&row, "provider");
         if let Some(model) = model
             && row["catalog"].is_object()
@@ -438,30 +464,34 @@ impl Gray {
                 .providers()
                 .any(|p| p["id"] == there.as_str() && has(p))
             {
-                self.picker = None;
+                self.picking.picker = None;
                 self.load_catalog(cx);
                 return self.act(Act::Model(there, model), window, cx);
             }
         }
         self.wanted_lane = Some(there);
-        if self.starting {
-            self.picker = None;
+        if self.sign_in.starting {
+            self.picking.picker = None;
             self.load_catalog(cx);
-            if self.first_send {
+            if self.sign_in.first_send {
                 return self.started(window, cx);
             }
             return self.sync(cx);
         }
         self.catalog = Value::Null;
         self.names.take();
-        self.picker = None;
+        self.picking.picker = None;
         self.open_picker(Kinds::Models, window, cx);
     }
 
     fn ask_join(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.picker = None;
+        self.picking.picker = None;
         self.open_picker(Kinds::Connect, window, cx);
-        let address = self.joining.as_ref().filter(|j| j.ask == Ask::Address);
+        let address = self
+            .sign_in
+            .joining
+            .as_ref()
+            .filter(|j| j.ask == Ask::Address);
         if let Some(typed) = address.and_then(|j| j.base.clone()) {
             self.search
                 .update(cx, |s, cx| s.set_value(typed.clone(), window, cx));

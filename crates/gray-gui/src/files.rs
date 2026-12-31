@@ -32,6 +32,22 @@ pub struct Node {
     folder: bool,
 }
 
+pub type BranchList = Vec<(String, Option<PathBuf>)>;
+
+pub struct FilesView {
+    pub files: Option<(PathBuf, Vec<String>)>,
+    pub branches: Option<(PathBuf, BranchList)>,
+    pub tree: Vec<Node>,
+    pub tree_of: PathBuf,
+    pub unfolded: BTreeSet<PathBuf>,
+    pub tree_shut: bool,
+    pub viewed: Option<(PathBuf, Shown)>,
+    pub goto: Option<usize>,
+    pub changes: Option<Entity<DiffState>>,
+    pub stats: (usize, usize),
+    pub review: crate::changes::Review,
+}
+
 pub enum Shown {
     Text(String, Entity<DiffState>),
     Diff(Entity<DiffState>),
@@ -288,12 +304,13 @@ fn far_read(cwd: &Path, path: &Path) -> Result<String, Shown> {
 impl Gray {
     pub fn load_tree(&mut self, cx: &mut Context<Self>) {
         let cwd = self.conv_at(0).cwd.clone();
-        if self.tree_of != cwd {
-            self.tree.clear();
+        if self.files_view.tree_of != cwd {
+            self.files_view.tree.clear();
         }
-        self.tree_of = cwd.clone();
-        let open = self.unfolded.clone();
+        self.files_view.tree_of = cwd.clone();
+        let open = self.files_view.unfolded.clone();
         let viewed = self
+            .files_view
             .viewed
             .as_ref()
             .filter(|(_, shown)| !matches!(shown, Shown::Diff(_)))
@@ -321,11 +338,15 @@ impl Gray {
         cx.spawn(async move |this, cx| {
             let (cwd, open, tree, viewed) = task.await;
             let _ = this.update(cx, |this, cx| {
-                if this.tree_of == cwd && this.unfolded == open {
-                    this.tree = tree;
+                if this.files_view.tree_of == cwd && this.files_view.unfolded == open {
+                    this.files_view.tree = tree;
                 }
                 if let Some((shown, path)) = viewed
-                    && this.viewed.as_ref().is_some_and(|(p, _)| *p == path)
+                    && this
+                        .files_view
+                        .viewed
+                        .as_ref()
+                        .is_some_and(|(p, _)| *p == path)
                 {
                     this.lay_out(path, shown, cx);
                 }
@@ -343,20 +364,25 @@ impl Gray {
                     Shown::Picture => self.put_up(&path, cx),
                     _ => self.easel = None,
                 }
-                self.viewed = Some((path, shown));
+                self.files_view.viewed = Some((path, shown));
                 return;
             }
         };
         let name = path.display().to_string();
         let same = |shown: &Shown| matches!(shown, Shown::Text(old, _) if *old == text);
-        if !self.viewed.as_ref().is_some_and(|(_, shown)| same(shown)) {
+        if !self
+            .files_view
+            .viewed
+            .as_ref()
+            .is_some_and(|(_, shown)| same(shown))
+        {
             let end = if text.ends_with('\n') { "" } else { "\n" };
             let file = DiffFile::unchanged(name.clone(), &format!("{text}{end}"));
             let state = cx.new(|cx| DiffState::new([file], cx));
-            self.viewed = Some((path, Shown::Text(text, state)));
+            self.files_view.viewed = Some((path, Shown::Text(text, state)));
         }
-        if let Some(line) = self.goto.take()
-            && let Some((_, Shown::Text(_, state))) = &self.viewed
+        if let Some(line) = self.files_view.goto.take()
+            && let Some((_, Shown::Text(_, state))) = &self.files_view.viewed
         {
             state.update(cx, |state, cx| {
                 let new = DiffSide::Modified;
@@ -368,15 +394,15 @@ impl Gray {
     }
 
     pub fn unfold(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !self.unfolded.remove(&path) {
-            self.unfolded.insert(path);
+        if !self.files_view.unfolded.remove(&path) {
+            self.files_view.unfolded.insert(path);
         }
         self.load_tree(cx);
     }
 
     pub fn view_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.goto = None;
-        self.viewed = Some((path, Shown::Nothing("")));
+        self.files_view.goto = None;
+        self.files_view.viewed = Some((path, Shown::Nothing("")));
         self.load_tree(cx);
     }
 
@@ -405,8 +431,8 @@ impl Gray {
                 );
             });
         }
-        self.viewed = Some((path, Shown::Diff(state)));
-        self.goto = None;
+        self.files_view.viewed = Some((path, Shown::Diff(state)));
+        self.files_view.goto = None;
         true
     }
 
@@ -420,7 +446,7 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         self.unfollow(false);
-        self.pane = Some("file");
+        self.pane_view.pane = Some("file");
         self.home = false;
         self.settings = None;
         if let Some(patch) = patch
@@ -431,15 +457,19 @@ impl Gray {
             return;
         }
         let target = path.clone();
-        self.viewed = Some((path.clone(), Shown::Nothing("")));
-        self.goto = line;
+        self.files_view.viewed = Some((path.clone(), Shown::Nothing("")));
+        self.files_view.goto = line;
         let task = cx
             .background_executor()
             .spawn(async move { git_file_diff(&target, created) });
         cx.spawn(async move |this, cx| {
             let found = task.await;
             let _ = this.update(cx, |this, cx| {
-                let still = this.viewed.as_ref().is_some_and(|(p, _)| *p == path);
+                let still = this
+                    .files_view
+                    .viewed
+                    .as_ref()
+                    .is_some_and(|(p, _)| *p == path);
                 if !still {
                     return;
                 }
@@ -482,7 +512,7 @@ impl Gray {
 
     pub fn tree_view(&self, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
-        let open = !self.tree_shut;
+        let open = !self.files_view.tree_shut;
         let chevron = |open: bool| {
             Icon::new(if open {
                 GIcon::ChevronDown
@@ -506,25 +536,27 @@ impl Gray {
             .text_color(ink.mute)
             .hover(|s| s.text_color(ink.text))
             .on_click(cx.listener(|this, _, _, cx| {
-                this.tree_shut = !this.tree_shut;
+                this.files_view.tree_shut = !this.files_view.tree_shut;
                 cx.notify();
             }))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(format!("Files in {}", folder_name(&self.tree_of))),
-            )
+            .child(div().min_w_0().truncate().child(format!(
+                "Files in {}",
+                folder_name(&self.files_view.tree_of)
+            )))
             .child(chevron(open));
         let out = v_flex()
             .flex_none()
             .w_full()
             .pt(ink.gap(10.))
-            .child(crate::editor::menu(head, self.tree_of.clone(), cx));
-        if !open || self.tree.is_empty() {
+            .child(crate::editor::menu(
+                head,
+                self.files_view.tree_of.clone(),
+                cx,
+            ));
+        if !open || self.files_view.tree.is_empty() {
             return out;
         }
-        if let [only] = self.tree.as_slice()
+        if let [only] = self.files_view.tree.as_slice()
             && only.path.as_os_str().is_empty()
         {
             return out.child(
@@ -537,25 +569,29 @@ impl Gray {
             );
         }
         let row = f32::from(ink.row(28.)) / scale();
-        let tall = (self.tree.len() as f32 * row).min(self.tall * 0.3);
+        let tall = (self.files_view.tree.len() as f32 * row).min(self.tall * 0.3);
         out.child(
             uniform_list(
                 "tree",
-                self.tree.len(),
+                self.files_view.tree.len(),
                 cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                     let ink = crate::theme::ink(cx);
                     range
-                        .filter_map(|i| this.tree.get(i).map(|node| (i, node)))
+                        .filter_map(|i| this.files_view.tree.get(i).map(|node| (i, node)))
                         .map(|(i, node)| {
                             let act = match node.folder {
                                 true => Act::Unfold(node.path.clone()),
                                 false => Act::File(node.path.clone()),
                             };
                             let on = !this.home
-                                && this.pane == Some("file")
-                                && this.viewed.as_ref().is_some_and(|(p, _)| *p == node.path);
+                                && this.pane_view.pane == Some("file")
+                                && this
+                                    .files_view
+                                    .viewed
+                                    .as_ref()
+                                    .is_some_and(|(p, _)| *p == node.path);
                             let mark = match node.folder {
-                                true if this.unfolded.contains(&node.path) => {
+                                true if this.files_view.unfolded.contains(&node.path) => {
                                     Some(GIcon::ChevronDown)
                                 }
                                 true => Some(GIcon::ChevronRight),

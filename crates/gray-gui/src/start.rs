@@ -31,16 +31,16 @@ fn from(id: &str, name: &str) -> bool {
 
 impl Gray {
     pub fn meet(&mut self, unconfigured: bool) {
-        let fresh = !self.starting
+        let fresh = !self.sign_in.starting
             && self.machines.catalog_of.is_none()
             && self.catalog.is_object()
-            && (unconfigured || self.unconfigured)
+            && (unconfigured || self.sign_in.unconfigured)
             && self.sessions.is_empty()
             && !self.prefs.flag(&["started"], false)
             && !rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
         if fresh {
-            self.starting = true;
-            self.start_more = false;
+            self.sign_in.starting = true;
+            self.sign_in.start_more = false;
             self.home = false;
             self.settings = None;
         }
@@ -50,24 +50,24 @@ impl Gray {
         if !self.conv().blank() {
             self.act(Act::New, window, cx);
         }
-        self.starting = true;
-        self.start_more = false;
+        self.sign_in.starting = true;
+        self.sign_in.start_more = false;
         self.home = false;
         self.settings = None;
         self.sync(cx);
     }
 
     pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let first = std::mem::take(&mut self.first_send);
-        self.starting = false;
-        self.start_more = false;
+        let first = std::mem::take(&mut self.sign_in.first_send);
+        self.sign_in.starting = false;
+        self.sign_in.start_more = false;
         self.save(&["started"], Some(json!(true)), window, cx);
         if first {
             self.refocus(window, cx);
             return cx.notify();
         }
         let linked = rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
-        if linked && (self.unconfigured || self.catalog["active"].is_null()) {
+        if linked && (self.sign_in.unconfigured || self.catalog["active"].is_null()) {
             return self.open_picker(Kinds::Models, window, cx);
         }
         self.refocus(window, cx);
@@ -75,13 +75,13 @@ impl Gray {
     }
 
     pub fn need_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.picker = None;
-        self.joining = None;
+        self.picking.picker = None;
+        self.sign_in.joining = None;
         self.home = false;
         self.settings = None;
-        self.starting = true;
-        self.start_more = false;
-        self.first_send = true;
+        self.sign_in.starting = true;
+        self.sign_in.start_more = false;
+        self.sign_in.first_send = true;
         self.refocus(window, cx);
         self.sync(cx);
     }
@@ -131,7 +131,7 @@ impl Gray {
         let (name, title, detected, signed) = self.recommend();
         let hover = ink.hover;
         let done = self.linked(name);
-        let busy = self.busy.contains(name);
+        let busy = self.plugin_page.busy.contains(name);
         let caption = match (signed, detected) {
             (true, _) => Some("Already signed in on this computer"),
             (false, true) => Some("Already on this computer"),
@@ -173,7 +173,7 @@ impl Gray {
     }
 
     fn start_other(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let open = self.start_more;
+        let open = self.sign_in.start_more;
         let arrow = match open {
             true => GIcon::ChevronUp,
             false => GIcon::ChevronDown,
@@ -187,7 +187,7 @@ impl Gray {
                     .icon(arrow)
                     .label("Other options")
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.start_more = !this.start_more;
+                        this.sign_in.start_more = !this.sign_in.start_more;
                         cx.notify();
                     })),
             )
@@ -214,11 +214,15 @@ impl Gray {
         if let Some(id) = self.entrance(name) {
             return self.connect(id, window, cx);
         }
-        if !self.busy.insert(name.into()) {
+        if !self.plugin_page.busy.insert(name.into()) {
             return;
         }
         cx.notify();
-        let there = self.plugins.iter().any(|p| plugins::covers(&p.name, name));
+        let there = self
+            .plugin_page
+            .plugins
+            .iter()
+            .any(|p| plugins::covers(&p.name, name));
         let task = cx.background_executor().spawn(async move {
             if !there {
                 plugins::change("install", name)?;
@@ -230,7 +234,7 @@ impl Gray {
         cx.spawn_in(window, async move |this, cx| {
             let said = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.busy.remove(name);
+                this.plugin_page.busy.remove(name);
                 cx.notify();
                 match said {
                     Ok(catalog) if catalog.is_object() => {
@@ -242,7 +246,7 @@ impl Gray {
                 }
                 this.renew(window, cx);
                 this.renew_look(window, cx);
-                if !this.starting || this.linked(name) {
+                if !this.sign_in.starting || this.linked(name) {
                     return;
                 }
                 match this.entrance(name) {
@@ -295,7 +299,7 @@ impl Gray {
         let hover = ink.hover;
         let tiles = PLANS.map(|(name, title)| {
             let done = self.linked(name);
-            let busy = self.busy.contains(name);
+            let busy = self.plugin_page.busy.contains(name);
             let end = self.start_end(busy, done.then_some("Connected"), ink, "Connect");
             let tile = self
                 .start_tile(format!("plan-{name}"), ink, cx)
@@ -336,7 +340,7 @@ impl Gray {
                     .small()
                     .label("Use an API key")
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.picker = None;
+                        this.picking.picker = None;
                         this.open_picker(Kinds::Models, window, cx);
                         this.show_lane(OFFERS.into(), window, cx);
                     })),
@@ -401,7 +405,7 @@ impl Gray {
                     .pt(ink.gap(4.))
                     .pb(ink.gap(16.))
                     .text_color(ink.mute)
-                    .child(match self.first_send {
+                    .child(match self.sign_in.first_send {
                         true => "Connect a subscription or an API key to send this.",
                         false => "Sign in with a subscription, add an API key, or point Gray at your own server.",
                     }),

@@ -411,12 +411,12 @@ impl Gray {
                 conv.turns.pop();
             }
         }
-        self.picker = None;
-        self.command_panel = None;
-        let same = self.command_picker.as_ref().is_some_and(|p| {
+        self.picking.picker = None;
+        self.picking.command_panel = None;
+        let same = self.picking.command_picker.as_ref().is_some_and(|p| {
             p.key == key && p.command == command && p.argv == argv && p.spec.title == spec.title
         });
-        if same && let Some(picker) = self.command_picker.as_mut() {
+        if same && let Some(picker) = self.picking.command_picker.as_mut() {
             let query = picker.search.read(cx).value().to_string();
             let preserve = spec
                 .selected_id
@@ -437,7 +437,7 @@ impl Gray {
             |this, state, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => {
                     let query = state.read(cx).value().to_string();
-                    if let Some(picker) = this.command_picker.as_mut() {
+                    if let Some(picker) = this.picking.command_picker.as_mut() {
                         picker.refilter(&query, None);
                         picker.at = 0;
                         picker.scroll.scroll_to_item(0);
@@ -469,7 +469,7 @@ impl Gray {
         picker.refilter("", selected_id.as_deref());
         let initial_at = picker.at;
         picker.scroll.scroll_to_item(initial_at);
-        self.command_picker = Some(picker);
+        self.picking.command_picker = Some(picker);
         if searchable {
             search.update(cx, |s, cx| s.focus(window, cx));
         } else {
@@ -501,9 +501,10 @@ impl Gray {
                 conv.turns.pop();
             }
         }
-        self.picker = None;
-        self.command_picker = None;
+        self.picking.picker = None;
+        self.picking.command_picker = None;
         let tab = self
+            .picking
             .command_panel
             .as_ref()
             .filter(|p| p.key == key && p.command == command && p.argv == argv)
@@ -511,7 +512,7 @@ impl Gray {
             .unwrap_or(0);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        self.command_panel = Some(CommandPanel {
+        self.picking.command_panel = Some(CommandPanel {
             key,
             command,
             argv,
@@ -524,7 +525,9 @@ impl Gray {
     }
 
     pub fn command_modal_dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.command_picker.take().is_some() || self.command_panel.take().is_some() {
+        if self.picking.command_picker.take().is_some()
+            || self.picking.command_panel.take().is_some()
+        {
             self.refocus(window, cx);
             self.sync(cx);
             return true;
@@ -533,7 +536,7 @@ impl Gray {
     }
 
     pub fn command_picker_move(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
-        let Some(picker) = self.command_picker.as_mut() else {
+        let Some(picker) = self.picking.command_picker.as_mut() else {
             return false;
         };
         if picker.filtered.is_empty() {
@@ -547,7 +550,7 @@ impl Gray {
     }
 
     pub fn command_panel_step_tab(&mut self, by: isize, cx: &mut Context<Self>) -> bool {
-        let Some(panel) = self.command_panel.as_mut() else {
+        let Some(panel) = self.picking.command_panel.as_mut() else {
             return false;
         };
         if panel.spec.pages.len() <= 1 {
@@ -560,7 +563,7 @@ impl Gray {
     }
 
     pub fn command_picker_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(picker) = self.command_picker.as_ref() else {
+        let Some(picker) = self.picking.command_picker.as_ref() else {
             return false;
         };
         if picker.has_space_key() {
@@ -578,16 +581,17 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         if self
+            .picking
             .command_picker
             .as_ref()
             .is_some_and(|p| p.command.trim_start_matches('/') == "help")
         {
-            self.command_picker = None;
+            self.picking.command_picker = None;
             let cmd = id.trim_start_matches('/').to_string();
             self.act(crate::app::Act::Slash(cmd), window, cx);
             return;
         }
-        let Some(picker) = self.command_picker.as_mut() else {
+        let Some(picker) = self.picking.command_picker.as_mut() else {
             return;
         };
         if picker.busy {
@@ -612,11 +616,13 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         let id = self
+            .picking
             .command_picker
             .as_ref()
             .and_then(|p| p.selected_item().map(|it| it.id.clone()))
             .or_else(|| {
-                self.command_picker
+                self.picking
+                    .command_picker
                     .as_ref()
                     .and_then(|p| p.spec.items.first().map(|it| it.id.clone()))
             });
@@ -627,7 +633,7 @@ impl Gray {
     }
 
     fn command_panel_refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(panel) = self.command_panel.as_mut() else {
+        let Some(panel) = self.picking.command_panel.as_mut() else {
             return;
         };
         if panel.busy {
@@ -642,7 +648,7 @@ impl Gray {
     }
 
     pub fn command_picker_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let picker = self.command_picker.as_ref()?;
+        let picker = self.picking.command_picker.as_ref()?;
         let ink = ink(cx);
         let total = picker.spec.items.len();
         let shown = picker.filtered.len();
@@ -1041,7 +1047,7 @@ impl Gray {
                     v_flex()
                         .track_focus(&focus)
                         .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                            let Some(p) = this.command_picker.as_ref() else {
+                            let Some(p) = this.picking.command_picker.as_ref() else {
                                 return;
                             };
                             let key = ev.keystroke.key.as_str();
@@ -1089,7 +1095,7 @@ impl Gray {
     }
 
     pub fn command_panel_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let panel = self.command_panel.as_ref()?;
+        let panel = self.picking.command_panel.as_ref()?;
         let ink = ink(cx);
         let shade = if cx.theme().mode.is_dark() { 0.5 } else { 0.24 };
         let pages = &panel.spec.pages;
@@ -1207,7 +1213,7 @@ impl Gray {
                             s.text_color(ink.mute).hover(|s| s.bg(ink.hover))
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(p) = this.command_panel.as_mut() {
+                            if let Some(p) = this.picking.command_panel.as_mut() {
                                 p.tab = i;
                                 cx.notify();
                             }
