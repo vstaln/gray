@@ -17,7 +17,7 @@ struct Gui {
 }
 
 impl Gui {
-    fn start(name: &str, display: u32, gray: &Path, env: &[(&str, String)]) -> Self {
+    fn start(name: &str, display: u32, gray: &Path, config: &str, env: &[(&str, String)]) -> Self {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join("gray-e2e")
             .join(name);
@@ -25,6 +25,7 @@ impl Gui {
         for dir in ["project", "home", "gray", "xdg"] {
             fs::create_dir_all(root.join(dir)).unwrap();
         }
+        fs::write(root.join("gray/config.json"), config).unwrap();
         let ready = Command::new("sh")
             .args(["-c", "git init -q -b main && echo demo > README.md && git add -A && git -c user.email=e2e@gray -c user.name=e2e commit -qm init"])
             .current_dir(root.join("project"))
@@ -223,6 +224,7 @@ fn a_session_streams_runs_tools_and_resumes_in_a_real_gray() {
         "real",
         0,
         &gray,
+        "{}",
         &[
             ("GRAY_BASE_URL", llm.url.clone()),
             ("GRAY_API_KEY", "e2e-key".into()),
@@ -300,7 +302,7 @@ fn questions_answer_from_the_keyboard_and_a_crash_returns_the_prompt() {
     let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-stub");
     fs::write(&stub, STUB).unwrap();
     fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
-    let gui = Gui::start("stub", 1, &stub, &[]);
+    let gui = Gui::start("stub", 1, &stub, r#"{"lasting_chats": false}"#, &[]);
     gui.send("ask me");
     gui.wait("the first question", |s| s["ask"]["id"] == "a");
     sleep(Duration::from_millis(900));
