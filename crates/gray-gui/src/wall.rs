@@ -114,7 +114,11 @@ impl Gray {
                 .into_any_element(),
             source => hexart::picture(slot, source).into_any_element(),
         });
-        let out = div().absolute().inset_0().child(picture);
+        let out = div()
+            .absolute()
+            .inset_0()
+            .when(slot != 0, |s| s.bg(ink.page))
+            .child(picture);
         let out = out.when(slot == 0, |s| {
             let seen = |bounds, _: &mut Window, cx: &mut App| cx.set_global(Behind(bounds));
             s.child(
