@@ -11,54 +11,54 @@ use gpui_kit::component::{ActiveTheme, WindowExt};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
-use crate::accounts::{Account, Accounts};
-use crate::actions::{self, Job};
-use crate::aside::{Aside, Errand};
-use crate::awake;
-use crate::basics;
-use crate::browser::{self, Browser};
-use crate::changes::{self, Note, Review};
-use crate::connect::OFFERS;
-use crate::content::Seek;
-use crate::engine::{Engine, EngineMsg, query, query_with_plugins};
-use crate::fallbacks::{Fallback, Fallbacks};
-use crate::find::Find;
-use crate::flash;
-use crate::follow::{self, Relay};
-use crate::git;
-use crate::grid::{Cell as GridCell, Grid, Lane as GridLane, Parked, SLOTS, Way};
-use crate::icons::{self, GIcon};
-use crate::jobs::Jobs;
-use crate::leaves::Leaf;
-use crate::live::{self, Sight};
-use crate::machines::{self, Machines};
-use crate::model::{self, Fold, Item, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
-use crate::named;
-use crate::names;
-use crate::pages::{self, Pages};
-use crate::parcel;
-use crate::paste::PasteInline;
-use crate::plugins::{self, Field, Owner, Plugin};
-use crate::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
-use crate::recall::{self, Recall};
-use crate::remote::{self, Cure};
-use crate::ripple::Ripple;
-use crate::setup;
-use crate::slash::{self, Route};
-use crate::snooze;
-use crate::spend::Spend;
-use crate::stage;
-use crate::studio::{Do, Question, Studio};
-use crate::subagents::Subagent;
-use crate::terminal::Drawer;
-use crate::theme::{self, Skin, px};
-use crate::undo::Undo;
-use crate::update;
-use crate::usage::{Usage, tokens};
+use crate::agents::aside::{Aside, Errand};
+use crate::agents::follow::{self, Relay};
+use crate::agents::grid::{Cell as GridCell, Grid, Lane as GridLane, Parked, SLOTS, Way};
+use crate::agents::jobs::Jobs;
+use crate::agents::subagents::Subagent;
+use crate::agents::watch::Follow;
+use crate::art::icons::{self, GIcon};
+use crate::art::ripple::Ripple;
+use crate::chat::find::Find;
+use crate::chat::flash;
+use crate::chat::live::{self, Sight};
+use crate::chat::model::{self, Fold, Item, Kind, Level, Row, Shrunk, Turn, clock, day, text_of};
+use crate::chat::paste::PasteInline;
+use crate::chat::recall::{self, Recall};
+use crate::chat::slash::{self, Route};
+use crate::chat::snooze;
+use crate::chat::undo::Undo;
+use crate::code::changes::{self, Note, Review};
+use crate::code::git;
+use crate::code::setup;
+use crate::code::worktree;
+use crate::config::actions::{self, Job};
+use crate::config::basics;
+use crate::config::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
+use crate::extend::leaves::Leaf;
+use crate::extend::named;
+use crate::extend::pages::{self, Pages};
+use crate::extend::plugins::{self, Field, Owner, Plugin};
+use crate::extend::views::{self, Place};
+use crate::look::studio::{Do, Question, Studio};
+use crate::look::theme::{self, Skin, px};
+use crate::models::accounts::{Account, Accounts};
+use crate::models::connect::OFFERS;
+use crate::models::fallbacks::{Fallback, Fallbacks};
+use crate::models::names;
+use crate::models::spend::Spend;
+use crate::models::usage::{Usage, tokens};
+use crate::panes::browser::{self, Browser};
+use crate::panes::content::Seek;
+use crate::panes::stage;
+use crate::panes::terminal::Drawer;
+use crate::system::awake;
+use crate::system::engine::{Engine, EngineMsg, query, query_with_plugins};
+use crate::system::machines::{self, Machines};
+use crate::system::parcel;
+use crate::system::remote::{self, Cure};
+use crate::system::update;
 use crate::view::Carried;
-use crate::views::{self, Place};
-use crate::watch::Follow;
-use crate::worktree;
 
 #[path = "app/actions.rs"]
 mod app_actions;
@@ -521,9 +521,9 @@ pub struct Gray {
     pub snoozed: snooze::Naps,
     pub detail: Option<usize>,
     pub limits: Option<usize>,
-    pub lens: Option<crate::lens::Lens>,
-    pub easel: Option<crate::lens::Easel>,
-    pub float: crate::float::Float,
+    pub lens: Option<crate::panes::lens::Lens>,
+    pub easel: Option<crate::panes::lens::Easel>,
+    pub float: crate::panes::float::Float,
     pub awake: awake::Hold,
     pub asked: Option<named::Asked>,
     pub carrying: bool,
@@ -539,7 +539,7 @@ pub struct Gray {
     pub accounts: Accounts,
     pub ripple: Option<Ripple>,
     pub spend: Spend,
-    pub sign_in: crate::connect::SignIn,
+    pub sign_in: crate::models::connect::SignIn,
     pub wanted_lane: Option<String>,
     pub fallbacks: Fallbacks,
     pub picking: picker::Picking,
@@ -589,12 +589,12 @@ pub struct Gray {
     pub(crate) closed: Vec<String>,
     pub last_find: String,
     broken: Vec<String>,
-    pub files_view: crate::files::FilesView,
+    pub files_view: crate::code::files::FilesView,
     pub zen: bool,
     pub markdown_source: bool,
-    pub previews: HashMap<String, (Option<crate::live::Stamp>, crate::live::Preview)>,
+    pub previews: HashMap<String, (Option<crate::chat::live::Stamp>, crate::chat::live::Preview)>,
     pub tall: f32,
-    pub watch: crate::watch::Watch,
+    pub watch: crate::agents::watch::Watch,
     trail: Vec<String>,
     place: usize,
     pub side: Vec<Side>,
@@ -719,7 +719,7 @@ fn main_chat() -> Option<String> {
 fn keep_main_chat(id: &str) -> Result<(), String> {
     let mut said = serde_json::Map::new();
     said.insert("session".into(), id.into());
-    crate::prefs::write_object(&main_path(), &said)
+    crate::config::prefs::write_object(&main_path(), &said)
 }
 
 fn kept(id: &str) -> bool {
@@ -931,7 +931,7 @@ impl Gray {
             drafts.insert(slot, json!(joined));
         }
         let unread = strings(kept.get("unread").unwrap_or(&Value::Null));
-        let intro = plugins::owned(Owner::Intro) && crate::basics::on("intro", true);
+        let intro = plugins::owned(Owner::Intro) && crate::config::basics::on("intro", true);
         let mut this = Self {
             convs: Vec::new(),
             talks,
@@ -1018,7 +1018,7 @@ impl Gray {
             accounts: Accounts::default(),
             ripple: None,
             spend: Spend::default(),
-            sign_in: crate::connect::SignIn {
+            sign_in: crate::models::connect::SignIn {
                 signing: None,
                 sign_ins: Vec::new(),
                 joining: None,
@@ -1100,7 +1100,7 @@ impl Gray {
             closed: Vec::new(),
             last_find: String::new(),
             broken: Vec::new(),
-            files_view: crate::files::FilesView {
+            files_view: crate::code::files::FilesView {
                 files: None,
                 branches: None,
                 tree: Vec::new(),
@@ -1226,7 +1226,7 @@ impl Gray {
         this.watch_shown(window, cx);
         this.watch_subagents(window, cx);
         #[cfg(unix)]
-        crate::door::listen(window, cx);
+        crate::system::door::listen(window, cx);
         cx.background_executor()
             .spawn(async { update::check_background() })
             .detach();
@@ -1293,7 +1293,7 @@ impl Gray {
                         conv.wake = wake;
                         let ticked = conv.usage.ticked();
                         moved |= seen && (ticked || conv.running || conv.compacting.is_some());
-                        moved |= seen && turned && crate::limits::counting(&conv.turns);
+                        moved |= seen && turned && crate::models::limits::counting(&conv.turns);
                         if conv.ready && conv.engine.is_some() && conv.usage.lapsed() {
                             conv.post("status", json!({"type": "status"}));
                         }

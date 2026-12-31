@@ -80,7 +80,7 @@ Copyright (c) 2026 Ari contributors.
 
 | gray | upstream file / area | relationship |
 |---|---|---|
-| `crates/gray-gui/src/{awake,paste,setup,mermaid}.rs`, message recall in `recall.rs` | `apps/desktop/src`: keep-awake, paste-as-file, worktree setup, Mermaid and prompt history | behaviour parity: rewritten in Rust, limits and rules kept |
+| `crates/gray-gui/src/{system/awake,chat/paste,code/setup,chat/mermaid}.rs`, message recall in `chat/recall.rs` | `apps/desktop/src`: keep-awake, paste-as-file, worktree setup, Mermaid and prompt history | behaviour parity: rewritten in Rust, limits and rules kept |
 
 ## MIT — NousResearch/hermes-agent
 
@@ -98,9 +98,9 @@ this row; no verbatim upstream text ships in gray.
 
 | gray | upstream area | relationship |
 |---|---|---|
-| `crates/gray-gui/src/vscode.rs` | `apps/desktop/src/themes/vscode.ts`, `install.ts` (Copyright (c) 2025 Nous Research) | port to Rust of the color key order, comment stripping and light and dark pairing; the code colors are new |
-| `crates/gray-gui/src/openvsx.rs` | `apps/desktop/electron/vscode-marketplace.ts` (Copyright (c) 2025 Nous Research) | port to Rust of the in-memory .vsix reader and its limits; Open VSX replaces Microsoft's marketplace |
-| `crates/gray-gui/src/studio/shop.rs` | https://github.com/pingdotgg/t3code `apps/web/src/components/settings/ThemeSearchSection.tsx` (Copyright (c) 2026 T3 Tools Inc.) | port of the search and preview steps, own code |
+| `crates/gray-gui/src/look/vscode.rs` | `apps/desktop/src/themes/vscode.ts`, `install.ts` (Copyright (c) 2025 Nous Research) | port to Rust of the color key order, comment stripping and light and dark pairing; the code colors are new |
+| `crates/gray-gui/src/look/openvsx.rs` | `apps/desktop/electron/vscode-marketplace.ts` (Copyright (c) 2025 Nous Research) | port to Rust of the in-memory .vsix reader and its limits; Open VSX replaces Microsoft's marketplace |
+| `crates/gray-gui/src/look/studio/shop.rs` | https://github.com/pingdotgg/t3code `apps/web/src/components/settings/ThemeSearchSection.tsx` (Copyright (c) 2026 T3 Tools Inc.) | port of the search and preview steps, own code |
 
 ## MIT — badlogic/pi-mono, prime-agent, OnlyTerp/toolrush, sst/opencode
 
@@ -121,8 +121,8 @@ this row; no verbatim upstream text ships in gray.
 
 | gray | upstream | license | relationship |
 |---|---|---|---|
-| `crates/gray-gui/src/studio.rs` (hue, saturation and darkness sliders) | https://github.com/hardbeat920/monocode `crates/monocode-gpui/src/project_theme.rs` (MIT, Copyright (c) 2026 Nick) | MIT | port of the slider layout and drag math, rewritten for Gray's colors |
-| `crates/gray-gui/src/studio.rs` (two colors first, grouped advanced colors with a filter) | https://github.com/pingdotgg/t3code `apps/web/src/components/settings/ThemeEditorPanel.tsx` (MIT, Copyright (c) 2026 T3 Tools Inc.) | MIT | port of the editor's structure, own code |
+| `crates/gray-gui/src/look/studio.rs` (hue, saturation and darkness sliders) | https://github.com/hardbeat920/monocode `crates/monocode-gpui/src/project_theme.rs` (MIT, Copyright (c) 2026 Nick) | MIT | port of the slider layout and drag math, rewritten for Gray's colors |
+| `crates/gray-gui/src/look/studio.rs` (two colors first, grouped advanced colors with a filter) | https://github.com/pingdotgg/t3code `apps/web/src/components/settings/ThemeEditorPanel.tsx` (MIT, Copyright (c) 2026 T3 Tools Inc.) | MIT | port of the editor's structure, own code |
 
 The MIT License, which covers these files and every row marked MIT above:
 

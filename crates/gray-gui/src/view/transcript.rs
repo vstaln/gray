@@ -656,7 +656,7 @@ impl Gray {
                     })
                     .into_any_element()
             }
-            Kind::Card(spec) => crate::command_ui::card_view(spec, ink).into_any_element(),
+            Kind::Card(spec) => crate::chat::command_ui::card_view(spec, ink).into_any_element(),
             Kind::Fresh => ruled("New conversation", ink),
             Kind::Goal(note) => {
                 let line = || div().flex_1().min_w(px(12.)).h(px(1.)).bg(ink.line);
@@ -818,11 +818,11 @@ impl Gray {
                     cx,
                 )
             }
-            Kind::Notice { text, .. } if crate::limits::parse(text).is_some() => {
+            Kind::Notice { text, .. } if crate::models::limits::parse(text).is_some() => {
                 if !self.prefs.limits_shown() {
                     div().into_any_element()
                 } else {
-                    match crate::limits::parse(text) {
+                    match crate::models::limits::parse(text) {
                         Some(limit) => self.limit_card(side, t, i, &limit, ink, cx),
                         None => div().into_any_element(),
                     }
@@ -927,7 +927,7 @@ impl Gray {
                     Level::Info => ink.text,
                 })
                 .child(if *level == Level::Info && text.contains('\n') {
-                    crate::command_ui::notice_card(id("notice"), text, ink).into_any_element()
+                    crate::chat::command_ui::notice_card(id("notice"), text, ink).into_any_element()
                 } else {
                     let lit = self.find_lit(side, (t, i), text, ink);
                     div()
@@ -985,7 +985,7 @@ impl Gray {
                 let subject = tool.subject();
                 let shell = tool.shell();
                 let inline_diff = (!tool.failed)
-                    .then(|| crate::watch::inline_patch(tool))
+                    .then(|| crate::agents::watch::inline_patch(tool))
                     .flatten();
                 let live_tail = (!tool.done && !tool.tail.is_empty()).then(|| tool.tail.join("\n"));
                 let input = if inline_diff.is_some() && !shell {
@@ -1115,7 +1115,7 @@ impl Gray {
                                 ),
                         )
                     });
-                let detail = crate::quote::selectable(detail, side, cx).into_any_element();
+                let detail = crate::chat::quote::selectable(detail, side, cx).into_any_element();
                 let mut lines = tool.lines(self.prefs.steps().hidden).into_iter();
                 let (first_verb, title, about) = lines.next().unwrap_or_default();
                 let glyph = match first_verb {
@@ -1196,7 +1196,7 @@ impl Gray {
         &self,
         (side, t, i): (usize, usize, usize),
         tool: &Tool,
-        handoff: crate::shell::Handoff,
+        handoff: crate::chat::shell::Handoff,
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1299,7 +1299,7 @@ impl Gray {
             _ => None,
         };
         let beside = match kind {
-            Kind::Tool(tool) if crate::watch::opens(tool) => {
+            Kind::Tool(tool) if crate::agents::watch::opens(tool) => {
                 let (key, id) = (conv.key, tool.id.clone());
                 Some(
                     div()

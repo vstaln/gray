@@ -347,8 +347,8 @@ impl Gray {
         let key = self.talks[self.at].key;
         let held = self.held_elsewhere(key);
         if self.sign_in.unconfigured && !held {
-            let linked =
-                crate::accounts::rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
+            let linked = crate::models::accounts::rows(&self.catalog["providers"])
+                .any(|p| p["connected"] == true);
             if linked {
                 return self.act(Act::Pick(Kinds::Models), window, cx);
             }
@@ -420,7 +420,7 @@ impl Gray {
         }
         if let Some(conv) = self.known(key) {
             if self.prefs.flag(&["sound"], false) {
-                crate::chime::ring(window, cx);
+                crate::system::chime::ring(window, cx);
             }
             if !self.prefs.notify() {
                 return;

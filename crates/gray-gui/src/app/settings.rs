@@ -23,7 +23,7 @@ impl Gray {
         }
         self.intro
             .intro_started
-            .is_some_and(|started| started.elapsed() < crate::intro::INTRO_DURATION)
+            .is_some_and(|started| started.elapsed() < crate::art::intro::INTRO_DURATION)
     }
 
     pub fn skip_intro(&mut self, cx: &mut Context<Self>) {
@@ -213,7 +213,7 @@ impl Gray {
         self.plugin_page.offers = plugins::offers();
         actions::reload(cx);
         pages::reload();
-        crate::brands::reload();
+        crate::art::brands::reload();
         if let Err(e) = self.prefs.meet_pages() {
             complain(e, window, cx);
         }

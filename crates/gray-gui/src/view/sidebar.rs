@@ -685,7 +685,7 @@ impl Gray {
                         false => format!("{tip_model} · {tip_folder}"),
                     };
                     Tooltip::element(move |_, cx| {
-                        let ink = crate::theme::ink(cx);
+                        let ink = crate::look::theme::ink(cx);
                         v_flex()
                             .max_w(px(340.))
                             .gap(px(4.))

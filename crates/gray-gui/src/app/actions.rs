@@ -124,7 +124,7 @@ pub struct PaneView {
     pub jobs_side: usize,
     pub browser: Option<Entity<Browser>>,
     pub _browser_heard: Option<Subscription>,
-    pub inspector: Option<crate::inspector::Inspector>,
+    pub inspector: Option<crate::agents::inspector::Inspector>,
 }
 
 impl Gray {
@@ -488,7 +488,7 @@ impl Gray {
             }
             Act::Unfold(path) => self.unfold(path, cx),
             Act::Enlarge(path) => {
-                let shown = crate::lens::sized(&[path]);
+                let shown = crate::panes::lens::sized(&[path]);
                 if !shown.is_empty() {
                     self.magnify(shown, 0, window, cx);
                 }
@@ -946,7 +946,7 @@ impl Gray {
             Act::Set(at, value) => {
                 self.save(&at, value, window, cx);
                 if at == ["art"] || at == ["art_every"] {
-                    crate::pictures::turned();
+                    crate::look::pictures::turned();
                 }
                 if at == ["isolate"] {
                     let on = self.prefs.flag(&["isolate"], false);
@@ -1341,7 +1341,7 @@ impl Gray {
                 && let Some(turn) = conv.turns.last_mut()
             {
                 turn.moved = moved;
-                crate::limits::moved(conv.session.as_deref(), turn);
+                crate::models::limits::moved(conv.session.as_deref(), turn);
             }
         }
     }

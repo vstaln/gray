@@ -357,7 +357,7 @@ impl Gray {
             true => headlined(text, words, ink),
             false => bubble(words, ink),
         };
-        let body = crate::quote::selectable(body.id(id), side, cx);
+        let body = crate::chat::quote::selectable(body.id(id), side, cx);
         v_flex()
             .group("asked")
             .w_full()

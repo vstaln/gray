@@ -326,8 +326,9 @@ impl Gray {
             "say" | "error" => {
                 if kind == "say"
                     && !row["card"].is_null()
-                    && let Ok(card) =
-                        serde_json::from_value::<crate::command_ui::CardSpec>(row["card"].clone())
+                    && let Ok(card) = serde_json::from_value::<crate::chat::command_ui::CardSpec>(
+                        row["card"].clone(),
+                    )
                 {
                     conv.spoke = true;
                     conv.turn().push(Kind::Card(card));
@@ -599,9 +600,9 @@ impl Gray {
                     Some("history") if ok && !conv.running => {
                         if let Some(items) = row["items"].as_array() {
                             let mut turns = model::from_history(items);
-                            crate::limits::restore(conv.session.as_deref(), &mut turns);
-                            crate::edited::restore(conv.session.as_deref(), &mut turns);
-                            conv.bookmarks = crate::bookmarks::load(conv.session.as_deref());
+                            crate::models::limits::restore(conv.session.as_deref(), &mut turns);
+                            crate::code::edited::restore(conv.session.as_deref(), &mut turns);
+                            conv.bookmarks = crate::chat::bookmarks::load(conv.session.as_deref());
                             if turns.len() == conv.turns.len() {
                                 for (new, old) in turns.iter_mut().zip(&mut conv.turns) {
                                     new.open = old.open;
@@ -708,7 +709,7 @@ impl Gray {
         let task = cx.background_executor().spawn(async move {
             match tree {
                 Some(tree) => {
-                    let files = crate::edited::counted(&git::diff(&cwd, Some(&tree)));
+                    let files = crate::code::edited::counted(&git::diff(&cwd, Some(&tree)));
                     (Some(files.len()), files)
                 }
                 None if git::top(&cwd).is_none() => (None, Vec::new()),
@@ -726,7 +727,7 @@ impl Gray {
                     let session = this.known(key).and_then(|c| c.session.as_deref());
                     let turns = this.known(key).map(|c| c.turns.as_slice());
                     if let Some(turn) = turns.and_then(|t| t.iter().find(|t| t.started == at)) {
-                        crate::edited::remember(session, turn);
+                        crate::code::edited::remember(session, turn);
                     }
                     this.sync(cx);
                 }
@@ -1042,7 +1043,7 @@ impl Conv {
                 }
             }
         }
-        crate::limits::go_on(self.session.as_deref(), &mut self.turns, &mut turn);
+        crate::models::limits::go_on(self.session.as_deref(), &mut self.turns, &mut turn);
         if let [
             Item {
                 kind: Kind::Notice { text: now, .. },
@@ -1106,12 +1107,12 @@ impl Conv {
             window.push_notification(Notification::new().message(text), cx);
             return;
         }
-        if level == Level::Info && crate::limits::carried_on(&mut self.turns, &text) {
-            crate::limits::remember(self.session.as_deref(), &self.turns);
+        if level == Level::Info && crate::models::limits::carried_on(&mut self.turns, &text) {
+            crate::models::limits::remember(self.session.as_deref(), &self.turns);
             return;
         }
         if level == Level::Info
-            && crate::limits::took_over(self.session.as_deref(), &mut self.turns, &text)
+            && crate::models::limits::took_over(self.session.as_deref(), &mut self.turns, &text)
         {
             return;
         }
@@ -1149,12 +1150,12 @@ impl Conv {
             )
         };
         match turn.items.last_mut().filter(retried) {
-            Some(last) if level == Level::Error && crate::limits::reached(&text) => {
+            Some(last) if level == Level::Error && crate::models::limits::reached(&text) => {
                 last.kind = Kind::Notice { level, text };
             }
             _ => turn.push(Kind::Notice { level, text }),
         }
-        crate::limits::note(&mut self.turns, &self.provider);
-        crate::limits::remember(self.session.as_deref(), &self.turns);
+        crate::models::limits::note(&mut self.turns, &self.provider);
+        crate::models::limits::remember(self.session.as_deref(), &self.turns);
     }
 }

@@ -133,7 +133,9 @@ impl Gray {
                         Shown::Diff(state) => Diff::new(state)
                             .header_visible(false)
                             .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::LineInfo)
-                            .line_number(self.pane_view.pane_width >= crate::changes::NUMBERED)
+                            .line_number(
+                                self.pane_view.pane_width >= crate::code::changes::NUMBERED,
+                            )
                             .soft_wrap(true)
                             .border_0()
                             .bg(gpui_kit::transparent_black())
@@ -664,7 +666,7 @@ impl Gray {
         };
         let asking = self
             .stop_asked
-            .is_some_and(|at| at.elapsed() < crate::subagents::ASKS);
+            .is_some_and(|at| at.elapsed() < crate::agents::subagents::ASKS);
         h_flex()
             .gap(px(8.))
             .child(div().flex_1().min_w_0().child(input))

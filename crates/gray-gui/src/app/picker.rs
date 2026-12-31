@@ -2,8 +2,8 @@ use super::*;
 
 pub struct Picking {
     pub picker: Option<Picker>,
-    pub command_picker: Option<crate::command_ui::CommandPicker>,
-    pub command_panel: Option<crate::command_ui::CommandPanel>,
+    pub command_picker: Option<crate::chat::command_ui::CommandPicker>,
+    pub command_panel: Option<crate::chat::command_ui::CommandPanel>,
     pub commands: Vec<(String, String)>,
     pub command_args: HashMap<String, Vec<(String, String)>>,
     pub command_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
@@ -545,7 +545,7 @@ impl Gray {
             }
             Kinds::Extra => {
                 let project = worktree::project_of(&self.conv_at(0).cwd);
-                let added = crate::projects::extras(&project);
+                let added = crate::code::projects::extras(&project);
                 let fresh =
                     |p: &PathBuf| *p != project && !added.contains(p) && worktree::of(p).is_none();
                 self.folder_choices()
@@ -1208,7 +1208,7 @@ impl Gray {
         {
             return;
         }
-        use crate::float::Showing;
+        use crate::panes::float::Showing;
         let shown = [Showing::Subagent, Showing::Pictures, Showing::Job];
         if let Some(what) = shown.into_iter().find(|what| self.in_front(*what)) {
             self.close_float(what, cx);

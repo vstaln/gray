@@ -58,7 +58,7 @@ impl Gray {
                             (id, title)
                         })
                         .collect();
-                    (crate::live::scan(), titles)
+                    (crate::chat::live::scan(), titles)
                 });
                 let (live, titles) = scan.await;
                 let there = this.update(cx, |this, cx| {
@@ -76,7 +76,7 @@ impl Gray {
                     if this.live != live {
                         let moved = |id: &&String| this.live.get(*id) != live.get(*id);
                         let mut moved = this.live.keys().chain(live.keys()).filter(moved);
-                        let listed = moved.any(|id| !crate::live::helper(id));
+                        let listed = moved.any(|id| !crate::chat::live::helper(id));
                         this.live = live;
                         if listed {
                             this.refresh_sessions(cx);
@@ -618,7 +618,7 @@ impl Gray {
             .is_some_and(|conv| self.subagent(conv).is_none());
         let joinable = session.is_some()
             && !far
-            && crate::engine::lasting()
+            && crate::system::engine::lasting()
             && queued_empty
             && no_sub
             && self.side_of(key).is_some();
@@ -711,10 +711,16 @@ impl Gray {
                                     }
                                     conv.usage.saved(&answers[0]);
                                     let mut turns = model::from_history(items);
-                                    crate::limits::restore(conv.session.as_deref(), &mut turns);
-                                    crate::edited::restore(conv.session.as_deref(), &mut turns);
+                                    crate::models::limits::restore(
+                                        conv.session.as_deref(),
+                                        &mut turns,
+                                    );
+                                    crate::code::edited::restore(
+                                        conv.session.as_deref(),
+                                        &mut turns,
+                                    );
                                     conv.bookmarks =
-                                        crate::bookmarks::load(conv.session.as_deref());
+                                        crate::chat::bookmarks::load(conv.session.as_deref());
                                     if working == Some(true) {
                                         follow::resume(&mut turns, items);
                                     }

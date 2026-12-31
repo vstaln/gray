@@ -139,8 +139,8 @@ impl Gray {
         if conv.loading {
             let mark = match self.prefs.flag(&["loading_logo"], true) {
                 true => {
-                    let logo = crate::intro::logo_color(&ink, cx);
-                    crate::intro::loading_mark(self.logo_width(), logo)
+                    let logo = crate::art::intro::logo_color(&ink, cx);
+                    crate::art::intro::loading_mark(self.logo_width(), logo)
                 }
                 false => spinner(ink.mute).into_any_element(),
             };
@@ -204,7 +204,7 @@ impl Gray {
             .filter(|_| self.prefs.shows("logo") && !self.paired() && self.tall >= 480.)
             .map(|depart| {
                 let width = self.logo_width();
-                let color = crate::intro::logo_color(&ink, cx);
+                let color = crate::art::intro::logo_color(&ink, cx);
                 div()
                     .absolute()
                     .top_0()
@@ -214,7 +214,7 @@ impl Gray {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(crate::intro::leaving_mark(width, color, depart.logo()))
+                    .child(crate::art::intro::leaving_mark(width, color, depart.logo()))
             });
         let dock = match depart {
             Some(depart) => self.settling_dock(depart, side, cx),
@@ -322,7 +322,7 @@ impl Gray {
             .pb(px(8.))
             .gap(px(4.))
             .children(self.runs_on(side, &ink, cx))
-            .child(crate::editor::menu(
+            .child(crate::code::editor::menu(
                 h_flex()
                     .id("folder")
                     .h(ink.row(30.))
@@ -408,8 +408,8 @@ impl Gray {
                         |s| {
                             let width = self.logo_width();
                             let chat = self.intro.play_intro.then(|| self.conv_at(side).key);
-                            let logo = crate::intro::logo_color(&ink, cx);
-                            s.child(crate::intro::welcome_mark(width, logo, chat))
+                            let logo = crate::art::intro::logo_color(&ink, cx);
+                            s.child(crate::art::intro::welcome_mark(width, logo, chat))
                         },
                     ),
             )
@@ -1037,7 +1037,7 @@ impl Render for Gray {
                         .when(art.is_some(), |s| s.bg(ink.page))
                         .children(art)
                         .when(covered_by_art && bare && self.intro_active(), |s| {
-                            s.child(crate::intro::welcome_wash(ink.page))
+                            s.child(crate::art::intro::welcome_wash(ink.page))
                         })
                         .when(!zen, |s| s.child(strip))
                         .child(

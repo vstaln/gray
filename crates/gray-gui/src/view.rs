@@ -18,48 +18,48 @@ use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::leaves::SEARCH;
-use crate::motion::{self, risen};
-use crate::remote;
-use crate::snooze;
-use crate::theme::{px, scale};
-use crate::worktree;
+use crate::art::motion::{self, risen};
+use crate::chat::snooze;
+use crate::code::worktree;
+use crate::extend::leaves::SEARCH;
+use crate::look::theme::{px, scale};
+use crate::system::remote;
 use serde_json::{Value, json};
 
-use crate::actions;
+use crate::agents::aside;
+use crate::agents::follow::Relay;
+use crate::agents::grid::Way;
+use crate::agents::subagents::Subagent;
 use crate::app::{
     self, Act, Conv, Gray, Kinds, MIXED, NARROW, NO_MODEL, PANE, Prompt, RECENT, ROWS_SHOWN,
     Resend, SIDEBAR, Side, TIGHT, effort_name, folder_name, home, sidebar_width,
 };
-use crate::aside;
-use crate::brands;
-use crate::browser;
-use crate::connect::OFFERS;
-use crate::dither::{Dial, Paint, between, dial};
-use crate::files::Shown;
-use crate::find;
-use crate::flash;
-use crate::follow::Relay;
-use crate::grid::Way;
-use crate::icons::GIcon;
-use crate::lens;
-use crate::math;
-use crate::mermaid;
-use crate::model::{
+use crate::art::brands;
+use crate::art::dither::{Dial, Paint, between, dial};
+use crate::art::icons::GIcon;
+use crate::chat::find;
+use crate::chat::flash;
+use crate::chat::math;
+use crate::chat::mermaid;
+use crate::chat::model::{
     self, Item, Kind, Level, Offer, Picture, READS, Report, Row, SEARCHES, Tally, Tool, ago,
     text_of, took,
 };
-use crate::named;
-use crate::pages;
-use crate::plugins::{self, Owner};
-use crate::prefs::{self, AROUND, GAP, MESSAGE_BOX, PANE as TABS};
-use crate::shell::Verb;
-use crate::studio::WIDE;
-use crate::subagents::Subagent;
-use crate::terminal::TermEdge;
-use crate::theme::{Ink, hex, ink};
-use crate::usage::tokens;
-use crate::views::{self, Place};
+use crate::chat::shell::Verb;
+use crate::code::files::Shown;
+use crate::config::actions;
+use crate::config::prefs::{self, AROUND, GAP, MESSAGE_BOX, PANE as TABS};
+use crate::extend::named;
+use crate::extend::pages;
+use crate::extend::plugins::{self, Owner};
+use crate::extend::views::{self, Place};
+use crate::look::studio::WIDE;
+use crate::look::theme::{Ink, hex, ink};
+use crate::models::connect::OFFERS;
+use crate::models::usage::tokens;
+use crate::panes::browser;
+use crate::panes::lens;
+use crate::panes::terminal::TermEdge;
 
 mod composer;
 mod pane;
