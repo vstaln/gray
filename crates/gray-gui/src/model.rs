@@ -1317,7 +1317,13 @@ impl Turn {
     }
 
     pub fn choices(&self) -> Vec<String> {
-        match self.items.last().map(|item| &item.kind) {
+        let aside = |kind: &&Kind| match kind {
+            Kind::Compacted(_) => true,
+            Kind::Notice { level, .. } => !matches!(level, Level::Error),
+            _ => false,
+        };
+        let mut kinds = self.items.iter().rev().map(|item| &item.kind);
+        match kinds.find(|kind| !aside(kind)) {
             Some(Kind::Text(text)) if !(self.running || self.interrupted || self.failed) => {
                 offered(text)
             }
