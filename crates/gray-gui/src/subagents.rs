@@ -466,7 +466,7 @@ impl Gray {
     pub fn stop_all(&mut self, cx: &mut Context<Self>) {
         if self.stop_asked.is_some_and(|at| at.elapsed() < ASKS) {
             self.stop_asked = None;
-            self.stop_subagents(self.stoppable(), cx);
+            self.stop_subagents(self.at, self.stoppable(), cx);
             return;
         }
         self.stop_asked = Some(Instant::now());
@@ -495,7 +495,7 @@ impl Gray {
             Some(Act::Subagent(run)) if chord && self.can_stop(run) => run.clone(),
             _ => return false,
         };
-        self.stop_subagents(vec![run], cx);
+        self.stop_subagents(self.at, vec![run], cx);
         true
     }
 
@@ -573,7 +573,7 @@ impl Gray {
                         .disabled(going)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
-                            this.stop_subagents(vec![stop.clone()], cx)
+                            this.stop_subagents(side, vec![stop.clone()], cx)
                         })),
                 )
                 .into_any_element()
@@ -617,8 +617,8 @@ impl Gray {
         true
     }
 
-    pub fn stop_subagents(&mut self, runs: Vec<String>, cx: &mut Context<Self>) {
-        let conv = self.conv();
+    pub fn stop_subagents(&mut self, side: usize, runs: Vec<String>, cx: &mut Context<Self>) {
+        let conv = self.conv_at(side);
         let cwd = place(&conv.cwd);
         for run in runs {
             if !self.can_stop(&run) {

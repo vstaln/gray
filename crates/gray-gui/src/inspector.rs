@@ -347,7 +347,7 @@ impl Gray {
                         .accessibility_label(if stopping { "Stopping" } else { "Stop" })
                         .disabled(stopping)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.stop_subagents(vec![run_stop.clone()], cx);
+                            this.stop_subagents(this.at, vec![run_stop.clone()], cx);
                         })),
                 )
             })

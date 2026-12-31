@@ -376,7 +376,7 @@ impl Gray {
 
     pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
         if let Act::StopSubagents(runs) = act {
-            return self.stop_subagents(runs, cx);
+            return self.stop_subagents(self.at, runs, cx);
         }
         let mut split = self.split.take();
         let retry_turn = self.picking.picker.as_ref().and_then(|p| p.retry_turn);
