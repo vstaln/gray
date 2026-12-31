@@ -593,7 +593,10 @@ async fn install_url(
         .or_else(|| {
             installed
                 .iter()
-                .find(|(_, entry)| same_github_release(&entry.source, url))
+                .find(|(_, entry)| {
+                    same_github_release(&entry.source, url)
+                        && name_version_from_url(&entry.source).0 == derived
+                })
                 .map(|(name, _)| name.clone())
         })
         .unwrap_or(derived);
