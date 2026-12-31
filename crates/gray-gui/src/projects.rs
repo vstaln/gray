@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
@@ -114,15 +114,12 @@ pub fn repos(cwd: &Path, project: &Path, edited: &[PathBuf], count: bool) -> Vec
     let mut tops: Vec<PathBuf> = own.iter().cloned().collect();
     let home = std::env::var_os("HOME").is_some_and(|h| Path::new(&h) == cwd);
     if own.is_none() {
-        let mut worked: Vec<(usize, PathBuf)> = Vec::new();
-        for top in edited.iter().filter_map(|f| git::top(f)) {
-            match worked.iter_mut().find(|(_, t)| *t == top) {
-                Some((files, _)) => *files += 1,
-                None => worked.push((1, top)),
+        let mut asked = HashSet::new();
+        for place in edited.iter().rev().filter(|place| asked.insert(*place)) {
+            if let Some(top) = git::top(place).filter(|top| !tops.contains(top)) {
+                tops.push(top);
             }
         }
-        worked.sort_by_key(|(files, _)| std::cmp::Reverse(*files));
-        tops.extend(worked.into_iter().map(|(_, top)| top));
         if !home {
             let mut found = Vec::new();
             scan(cwd, true, &mut found);

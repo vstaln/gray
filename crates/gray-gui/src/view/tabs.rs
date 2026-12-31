@@ -273,10 +273,12 @@ impl Gray {
                         .h_full()
                         .px(px(10.))
                         .bg(if open { ink.pick } else { seat })
-                        .tooltip(if open {
-                            "Hide side panel"
-                        } else {
-                            "Show side panel"
+                        .tooltip({
+                            let act = if open { "Hide" } else { "Show" };
+                            match self.counted_in().filter(|_| counted) {
+                                Some(what) => format!("{what}. {act} side panel"),
+                                None => format!("{act} side panel"),
+                            }
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
                             let act = if open { Act::Unpane } else { Act::Pane(pane) };

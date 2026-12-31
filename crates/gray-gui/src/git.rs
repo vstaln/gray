@@ -226,6 +226,41 @@ pub fn diff(dir: &Path, from: Option<&str>) -> String {
     .unwrap_or_default()
 }
 
+pub fn unmerged(dir: &Path) -> Option<(usize, usize)> {
+    if remote::far(dir) {
+        return None;
+    }
+    let base = [
+        "origin/HEAD",
+        "origin/main",
+        "origin/master",
+        "main",
+        "master",
+    ]
+    .iter()
+    .find_map(|main| git(dir, &["merge-base", "HEAD", main]))?;
+    let scratch = Scratch::new(dir)?;
+    let new = scratch.untracked();
+    if !new.is_empty() {
+        scratch.run(&["add", "-N", "--"], &new);
+    }
+    let args = [
+        "diff",
+        base.trim(),
+        "--numstat",
+        "--no-ext-diff",
+        "--no-textconv",
+    ];
+    let counts = scratch.run(&args, &[])?;
+    Some(counts.lines().fold((0, 0), |(added, removed), line| {
+        let mut cells = line.split('\t').map(|n| n.parse().unwrap_or(0));
+        (
+            added + cells.next().unwrap_or(0),
+            removed + cells.next().unwrap_or(0),
+        )
+    }))
+}
+
 pub fn holds(dir: &Path) -> bool {
     let at = dir.join(".git");
     at.is_file() || at.join("HEAD").exists()

@@ -173,12 +173,7 @@ impl Gray {
         let conv = self.conv_at(0);
         let (key, cwd, turn) = (conv.key, conv.cwd.clone(), self.files_view.review.turn);
         let tree = conv.tree.clone();
-        let edited: Vec<PathBuf> = conv
-            .turns
-            .iter()
-            .flat_map(|t| t.edits())
-            .map(|path| cwd.join(path))
-            .collect();
+        let edited: Vec<PathBuf> = conv.turns.iter().flat_map(|t| t.worked_in(&cwd)).collect();
         let picked = self.files_view.review.picked.clone();
         let project = worktree::project_of(&cwd);
         let shown = self.pane_view.pane == Some("changes");
@@ -213,12 +208,28 @@ impl Gray {
             dir.hash(&mut hasher);
             text.hash(&mut hasher);
             let files = DiffFile::parse(&text).unwrap_or_default();
+            let shown = files
+                .iter()
+                .fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
+            let stats = match turn {
+                true => shown,
+                false => git::unmerged(&dir).unwrap_or(shown),
+            };
             let tops = [&cwd, &dir].map(|d| (d.clone(), git::top(d)));
             let found = (git::branch(&cwd), tops);
-            (hasher.finish(), files, desk, repos, added, dir, found)
+            (
+                hasher.finish(),
+                files,
+                stats,
+                desk,
+                repos,
+                added,
+                dir,
+                found,
+            )
         });
         cx.spawn(async move |this, cx| {
-            let (seen, files, desk, repos, added, dir, (branch, tops)) = task.await;
+            let (seen, files, stats, desk, repos, added, dir, (branch, tops)) = task.await;
             let _ = this.update(cx, |this, cx| {
                 if this.talks[0].key != key || this.files_view.review.turn != turn {
                     return;
@@ -245,6 +256,7 @@ impl Gray {
                     this.files_view.review.desk = desk.map(std::rc::Rc::new);
                 }
                 this.branch = branch;
+                this.files_view.stats = stats;
                 cx.notify();
                 if this.files_view.review.open() {
                     this.files_view.review.stale = true;
@@ -265,9 +277,6 @@ impl Gray {
                     return;
                 }
                 this.files_view.review.seen = Some(seen);
-                this.files_view.stats = files
-                    .iter()
-                    .fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
                 match (&this.files_view.changes, files.is_empty()) {
                     (_, true) => this.files_view.changes = None,
                     (Some(state), _) => state.update(cx, |s, cx| s.set_files(files, cx)),
@@ -325,6 +334,15 @@ impl Gray {
         let at = self.files_view.review.at.as_ref();
         at.filter(|(asked, _)| asked == cwd && !self.files_view.review.turn)
             .map_or_else(|| cwd.clone(), |(_, dir)| dir.clone())
+    }
+
+    pub fn counted_in(&self) -> Option<String> {
+        let (_, dir) = self.files_view.review.at.as_ref()?;
+        let name = git::top(dir)?.file_name()?.to_string_lossy().into_owned();
+        Some(match self.files_view.review.turn {
+            true => format!("Changed in {name} this turn"),
+            false => format!("Changed in {name} and not in main yet"),
+        })
     }
 
     pub fn repo_picked(&mut self, top: PathBuf, cx: &mut Context<Self>) {

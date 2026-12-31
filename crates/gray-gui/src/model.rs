@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1304,6 +1304,40 @@ impl Turn {
             Kind::Tool(tool) => Some(tool.args.to_string()),
             _ => None,
         })
+    }
+
+    pub fn worked_in(&self, cwd: &Path) -> Vec<PathBuf> {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        let place = |path: &str| {
+            let path = path.trim_matches(['"', '\'', ';', ')', '(']);
+            match (path.strip_prefix("~/"), &home) {
+                (Some(rest), Some(home)) => home.join(rest),
+                _ => cwd.join(path),
+            }
+        };
+        let tools = self.items.iter().filter_map(|i| match &i.kind {
+            Kind::Tool(tool) if !tool.failed => Some(tool),
+            _ => None,
+        });
+        let mut found = Vec::new();
+        for tool in tools {
+            let name = tool.name.to_lowercase();
+            if ["edit", "write", "patch"].iter().any(|w| name.contains(w)) {
+                let path = tool.args["path"].as_str();
+                found.extend(path.or(tool.args["file_path"].as_str()).map(place));
+            }
+            let Some(command) = tool.args["command"].as_str() else {
+                continue;
+            };
+            let words: Vec<&str> = command.split_whitespace().collect();
+            found.extend(
+                words
+                    .windows(2)
+                    .filter(|w| matches!(w[0].trim_start_matches('('), "cd" | "-C" | "--cwd"))
+                    .map(|w| place(w[1])),
+            );
+        }
+        found
     }
 
     pub fn edits(&self) -> Vec<&str> {
