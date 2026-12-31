@@ -40,6 +40,7 @@ impl Gray {
             && !rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
         if fresh {
             self.starting = true;
+            self.start_more = false;
             self.home = false;
             self.settings = None;
         }
@@ -50,14 +51,21 @@ impl Gray {
             self.act(Act::New, window, cx);
         }
         self.starting = true;
+        self.start_more = false;
         self.home = false;
         self.settings = None;
         self.sync(cx);
     }
 
-    fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn started(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let first = std::mem::take(&mut self.first_send);
         self.starting = false;
+        self.start_more = false;
         self.save(&["started"], Some(json!(true)), window, cx);
+        if first {
+            self.refocus(window, cx);
+            return cx.notify();
+        }
         let linked = rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
         if linked && (self.unconfigured || self.catalog["active"].is_null()) {
             return self.open_picker(Kinds::Models, window, cx);
@@ -66,9 +74,124 @@ impl Gray {
         cx.notify();
     }
 
+    pub fn need_provider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picker = None;
+        self.joining = None;
+        self.home = false;
+        self.settings = None;
+        self.starting = true;
+        self.start_more = false;
+        self.first_send = true;
+        self.refocus(window, cx);
+        self.sync(cx);
+    }
+
     fn linked(&self, name: &str) -> bool {
         rows(&self.catalog["providers"])
             .any(|p| p["connected"] == true && from(&text_of(p, "id"), name))
+    }
+
+    fn plan_tool(name: &str) -> &'static str {
+        match name {
+            "claude" => "claude",
+            "codex" => "codex",
+            "cursor" => "cursor-agent",
+            "antigravity" => "agy",
+            "devin" => "devin",
+            _ => "grok",
+        }
+    }
+
+    fn signed_in(&self, name: &str) -> bool {
+        if self.linked(name) {
+            return true;
+        }
+        self.accounts.signed_in(name)
+    }
+
+    fn recommend(&self) -> (&'static str, &'static str, bool, bool) {
+        let found: Vec<(&'static str, &'static str)> = PLANS
+            .iter()
+            .copied()
+            .filter(|(name, _)| crate::signin::has_tool(Self::plan_tool(name)))
+            .collect();
+        let pick = found
+            .iter()
+            .find(|(name, _)| self.signed_in(name))
+            .or_else(|| found.iter().find(|(name, _)| *name == "codex"))
+            .or_else(|| found.first())
+            .copied();
+        match pick {
+            Some((name, title)) => (name, title, true, self.signed_in(name)),
+            None => ("codex", "ChatGPT", false, false),
+        }
+    }
+
+    fn start_main(&self, ink: &Ink, cx: &mut Context<Self>) -> Stateful<Div> {
+        let (name, title, detected, signed) = self.recommend();
+        let hover = ink.hover;
+        let done = self.linked(name);
+        let busy = self.busy.contains(name);
+        let caption = match (signed, detected) {
+            (true, _) => Some("Already signed in on this computer"),
+            (false, true) => Some("Already on this computer"),
+            (false, false) => Some("Recommended"),
+        };
+        let end = self.start_end(busy, done.then_some("Connected"), ink, "Connect");
+        self.start_tile("start-main".to_string(), ink, cx)
+            .min_h(ink.row(64.))
+            .gap(px(14.))
+            .child(brands::logo(brands::provider(name, title), 26., ink))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(ink.size(15.))
+                            .child(title),
+                    )
+                    .when_some(caption, |s, caption| {
+                        s.child(
+                            div()
+                                .truncate()
+                                .text_size(ink.size(12.5))
+                                .text_color(ink.mute)
+                                .child(caption),
+                        )
+                    }),
+            )
+            .child(end)
+            .when(!done && !busy, |s| {
+                s.cursor_pointer().hover(move |s| s.bg(hover)).on_click(
+                    cx.listener(move |this, _, window, cx| this.link(name, title, window, cx)),
+                )
+            })
+    }
+
+    fn start_other(&self, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let open = self.start_more;
+        let arrow = match open {
+            true => GIcon::ChevronUp,
+            false => GIcon::ChevronDown,
+        };
+        v_flex()
+            .gap(ink.gap(8.))
+            .child(
+                Button::new("start-other")
+                    .ghost()
+                    .small()
+                    .icon(arrow)
+                    .label("Other options")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.start_more = !this.start_more;
+                        cx.notify();
+                    })),
+            )
+            .when(open, |s| s.child(self.start_plans(ink, cx)))
     }
 
     fn entrance(&self, name: &str) -> Option<String> {
@@ -232,7 +355,7 @@ impl Gray {
             .child(other)
     }
 
-    pub fn start_page(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
+    pub fn start_page(&self, _side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let linked = rows(&self.catalog["providers"]).any(|p| p["connected"] == true);
         let foot = h_flex()
@@ -269,22 +392,28 @@ impl Gray {
                     .child("Connect a model"),
             )
             .child(
+                div().pt(ink.gap(4.)).child(
+                    "Gray is an agent that works on your computer: it reads your files, runs commands and makes changes for you.",
+                ),
+            )
+            .child(
                 div()
                     .pt(ink.gap(4.))
                     .pb(ink.gap(16.))
                     .text_color(ink.mute)
-                    .child("Sign in with a subscription, add an API key, or point Gray at your own server."),
+                    .child(match self.first_send {
+                        true => "Connect a subscription or an API key to send this.",
+                        false => "Sign in with a subscription, add an API key, or point Gray at your own server.",
+                    }),
             )
-            .child(self.start_plans(&ink, cx))
+            .child(self.start_main(&ink, cx))
+            .child(self.start_other(&ink, cx))
             .child(foot);
         v_flex()
             .relative()
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .when(!self.uncovered() && !self.paired(), |s| {
-                s.children(self.backdrop(side + 1, true, cx))
-            })
             .child(
                 div()
                     .id("start")
