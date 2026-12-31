@@ -1,6 +1,6 @@
 use super::*;
 
-pub(crate) enum SessionScanEvent {
+pub enum SessionScanEvent {
     Running(std::collections::HashSet<String>),
 
     Summary(SessionSummary),
@@ -15,16 +15,16 @@ pub(super) enum SessionFileRead {
 }
 
 const SYNTHETIC_USER_PREFIXES: &[&str] = &[
-    crate::composer::transcript::CONTEXT_UPDATE_MARKER,
-    crate::composer::transcript::CRON_DELIVERY_MARKER,
+    crate::transcript::CONTEXT_UPDATE_MARKER,
+    crate::transcript::CRON_DELIVERY_MARKER,
     "<system-reminder>",
-    crate::composer::transcript::SUBAGENT_DONE_MARKER,
-    crate::composer::transcript::MONITOR_OPEN,
+    crate::transcript::SUBAGENT_DONE_MARKER,
+    crate::transcript::MONITOR_OPEN,
     "[Harness note]",
     "The conversation history before this point was compacted",
 ];
 
-pub(crate) fn real_user_text(message: &Message) -> Option<String> {
+pub fn real_user_text(message: &Message) -> Option<String> {
     if message.role != Role::User || message.injected {
         return None;
     }
@@ -42,12 +42,12 @@ pub(crate) fn real_user_text(message: &Message) -> Option<String> {
     Some(text)
 }
 
-pub(crate) fn is_synthetic_user_text(text: &str) -> bool {
+pub fn is_synthetic_user_text(text: &str) -> bool {
     let head = text.trim_start();
     SYNTHETIC_USER_PREFIXES.iter().any(|p| head.starts_with(p))
         || text
             .lines()
-            .any(|l| l.starts_with(crate::composer::transcript::WAKE_MARKER))
+            .any(|l| l.starts_with(crate::transcript::WAKE_MARKER))
 }
 
 pub(super) fn user_summary_text(message: &Message) -> String {

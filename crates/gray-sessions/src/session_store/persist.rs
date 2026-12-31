@@ -256,7 +256,7 @@ impl JsonlSessionStore {
             .await
     }
 
-    pub(crate) async fn append_replacement(
+    pub async fn append_replacement(
         &self,
         id: &SessionId,
         replacement: &[Message],
@@ -601,11 +601,11 @@ impl JsonlSessionStore {
         Ok((snapshot.meta, snapshot.active))
     }
 
-    pub(crate) async fn read_transcript(&self, id: &SessionId) -> Result<Vec<SessionEntry>> {
+    pub async fn read_transcript(&self, id: &SessionId) -> Result<Vec<SessionEntry>> {
         Ok(self.read_transcript_with_model(id).await?.1)
     }
 
-    pub(crate) async fn read_transcript_with_model(
+    pub async fn read_transcript_with_model(
         &self,
         id: &SessionId,
     ) -> Result<(Option<String>, Vec<SessionEntry>)> {
@@ -890,7 +890,7 @@ impl JsonlSessionStore {
         .unwrap_or_default()
     }
 
-    pub(crate) fn scan(
+    pub fn scan(
         &self,
         cwd: Option<PathBuf>,
         probe_locks: bool,
@@ -898,7 +898,7 @@ impl JsonlSessionStore {
         self.scan_since(cwd, None, probe_locks)
     }
 
-    pub(crate) fn scan_since(
+    pub fn scan_since(
         &self,
         cwd: Option<PathBuf>,
         since: Option<std::time::SystemTime>,

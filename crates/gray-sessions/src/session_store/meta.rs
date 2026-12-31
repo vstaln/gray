@@ -11,9 +11,7 @@ pub(super) fn carry_key(m: &Message) -> Option<String> {
             let mut plain = m.clone();
             plain.content.retain(|b| match b {
                 ContentBlock::Image { .. } | ContentBlock::Media { .. } => false,
-                ContentBlock::Text { text } => {
-                    !crate::composer::transcript::is_media_stub_text(text)
-                }
+                ContentBlock::Text { text } => !crate::transcript::is_media_stub_text(text),
                 _ => true,
             });
             serde_json::to_string(&plain).ok()

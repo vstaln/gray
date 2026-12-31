@@ -90,20 +90,20 @@ pub fn write_interrupt(root: &Path, id: &SessionId, duration_ms: u64) -> std::io
 
 pub(super) const MAX_TITLE_CHARS: usize = 80;
 
-pub(crate) fn clean_title(raw: &str) -> Option<String> {
+pub fn clean_title(raw: &str) -> Option<String> {
     let one: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let t: String = one.chars().take(MAX_TITLE_CHARS).collect();
     (!t.is_empty()).then_some(t)
 }
 
-pub(crate) fn read_title(root: &Path, id: &str) -> Option<String> {
+pub fn read_title(root: &Path, id: &str) -> Option<String> {
     clean_title(&std::fs::read_to_string(root.join(format!("{id}.title"))).ok()?)
 }
 
-pub(crate) fn opener_tag(first: &str) -> Option<&'static str> {
+pub fn opener_tag(first: &str) -> Option<&'static str> {
     let first = first.trim_start();
     let head: String = first.chars().take(160).collect();
-    if first.starts_with(crate::composer::transcript::BG_NOTICE_MARKER) {
+    if first.starts_with(crate::transcript::BG_NOTICE_MARKER) {
         Some("background")
     } else if head.contains("subagent of a parent Gray") {
         Some("subagent")

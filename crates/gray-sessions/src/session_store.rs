@@ -9,7 +9,7 @@ const SUPPORTED_SESSION_VERSION: u32 = 1;
 
 const SESSION_LOCK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-pub(crate) const RESTART_PARENT_ENV: &str = "GRAY_RESTART_PARENT_PID";
+pub const RESTART_PARENT_ENV: &str = "GRAY_RESTART_PARENT_PID";
 const RESTART_PARENT_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn ensure_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -263,7 +263,7 @@ impl Default for JsonlSessionStore {
     }
 }
 
-pub(crate) fn valid_session_id(s: &str) -> bool {
+pub fn valid_session_id(s: &str) -> bool {
     if s.is_empty()
         || s.len() > 128
         || !s
@@ -577,14 +577,14 @@ impl JsonlSessionStore {
         self.open_lock_held_sync(id)
     }
 
-    pub(crate) fn open_lock_held_sync(&self, id: &SessionId) -> bool {
+    pub fn open_lock_held_sync(&self, id: &SessionId) -> bool {
         let Ok(open_path) = self.session_open_path(id) else {
             return false;
         };
         open_lock_held_at(&open_path)
     }
 
-    pub(crate) fn open_holder_pid(&self, id: &SessionId) -> Option<u32> {
+    pub fn open_holder_pid(&self, id: &SessionId) -> Option<u32> {
         read_open_holder(&self.session_open_path(id).ok()?)
     }
 
@@ -632,12 +632,12 @@ use meta::*;
 mod origin;
 pub use origin::*;
 mod scan;
-pub(crate) use scan::*;
+pub use scan::*;
 mod summary_cache;
 use summary_cache::*;
 mod persist;
 mod title;
-pub(crate) use title::read_title;
+pub use title::read_title;
 pub use title::*;
 mod open_lock;
 pub use open_lock::*;

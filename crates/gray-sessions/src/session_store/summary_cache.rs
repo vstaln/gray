@@ -136,7 +136,7 @@ impl SummaryCache {
         for (id, ((time, len), body)) in fresh.iter() {
             out.push_str(&format!("{id}\t{time}\t{len}\t{body}\n"));
         }
-        if let Err(e) = crate::util::write_private(dir, NAME, &out) {
+        if let Err(e) = crate::fs::write_private(dir, NAME, &out) {
             log::warn!("session summaries not cached: {e}");
         }
     }

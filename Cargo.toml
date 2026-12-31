@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/gray",
     "crates/gray-core",
+    "crates/gray-sessions",
     "crates/gray-markdown",
     "crates/gray-provider",
     "crates/gray-tools",
@@ -21,6 +22,7 @@ license = "MIT"
 # Workspace crates
 gray = { path = "crates/gray" }
 gray-core = { path = "crates/gray-core" }
+gray-sessions = { path = "crates/gray-sessions" }
 gray-provider = { path = "crates/gray-provider" }
 gray-tools = { path = "crates/gray-tools" }
 gray-plugin = { path = "crates/gray-plugin" }

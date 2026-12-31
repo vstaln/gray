@@ -109,7 +109,7 @@ pub(super) fn write_open_holder(file: &mut std::fs::File, path: &Path) {
     }
 }
 
-pub(crate) fn running_sessions(root: &Path) -> Vec<(String, Option<u32>)> {
+pub fn running_sessions(root: &Path) -> Vec<(String, Option<u32>)> {
     let Ok(rd) = std::fs::read_dir(root) else {
         return Vec::new();
     };
@@ -192,7 +192,7 @@ pub(super) async fn wait_out_restart_parent(file: &mut std::fs::File, open_path:
 }
 
 #[cfg(not(unix))]
-pub(crate) fn release_open_locks() {
+pub fn release_open_locks() {
     let Ok(held) = OPEN_LOCKS.lock() else {
         return;
     };

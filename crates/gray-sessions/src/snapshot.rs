@@ -10,14 +10,14 @@ const MAX_UNTRACKED_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_SAVED_TURNS: usize = 64;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Repo {
+pub struct Repo {
     work: PathBuf,
     git_dir: PathBuf,
     scope: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(crate) struct Turn {
+pub struct Turn {
     session: Option<String>,
     at: usize,
     prompt: String,
@@ -151,7 +151,7 @@ fn persist_session(session: Option<&str>) {
     }
 }
 
-pub(crate) fn is_prompt(message: &Message) -> bool {
+pub fn is_prompt(message: &Message) -> bool {
     message.role == Role::User
         && !message.injected
         && !message
@@ -387,13 +387,13 @@ fn restore(repo: &Repo, tree: &str, files: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub(crate) struct Start {
+pub struct Start {
     repo: Repo,
     tree: String,
     at: usize,
 }
 
-pub(crate) async fn begin(cwd: &Path, session: Option<&str>, at: usize) -> Option<Start> {
+pub async fn begin(cwd: &Path, session: Option<&str>, at: usize) -> Option<Start> {
     UNDONE
         .lock()
         .expect("undo lock")
@@ -414,11 +414,7 @@ pub(crate) async fn begin(cwd: &Path, session: Option<&str>, at: usize) -> Optio
     .flatten()
 }
 
-pub(crate) async fn finish(
-    start: Start,
-    session: Option<&str>,
-    messages: &[Message],
-) -> Vec<String> {
+pub async fn finish(start: Start, session: Option<&str>, messages: &[Message]) -> Vec<String> {
     let Some(at) = (start.at..messages.len()).find(|&i| is_prompt(&messages[i])) else {
         return Vec::new();
     };
@@ -468,15 +464,15 @@ pub(crate) async fn finish(
     Vec::new()
 }
 
-pub(crate) struct Undo {
-    pub(crate) files: Vec<String>,
-    pub(crate) error: Option<String>,
-    pub(crate) replace_draft: Option<String>,
+pub struct Undo {
+    pub files: Vec<String>,
+    pub error: Option<String>,
+    pub replace_draft: Option<String>,
 }
 
-pub(crate) struct Touched {
-    pub(crate) path: String,
-    pub(crate) edited: bool,
+pub struct Touched {
+    pub path: String,
+    pub edited: bool,
 }
 
 fn belongs(turn: &Turn, session: Option<&str>, cut: usize) -> bool {
@@ -489,7 +485,7 @@ fn matches(turn: &Turn, messages: &[Message]) -> bool {
         .is_some_and(|m| is_prompt(m) && m.text_content() == turn.prompt)
 }
 
-pub(crate) async fn touched(
+pub async fn touched(
     session: Option<&str>,
     cut: usize,
     messages: &[Message],
@@ -527,7 +523,7 @@ pub(crate) async fn touched(
     .await?
 }
 
-pub(crate) async fn undo(
+pub async fn undo(
     session: Option<&str>,
     cut: usize,
     messages: &[Message],
@@ -602,14 +598,14 @@ pub(crate) async fn undo(
     }
 }
 
-pub(crate) struct Redo {
-    pub(crate) dropped: Vec<Message>,
-    pub(crate) prompt: String,
-    pub(crate) files: usize,
-    pub(crate) error: Option<String>,
+pub struct Redo {
+    pub dropped: Vec<Message>,
+    pub prompt: String,
+    pub files: usize,
+    pub error: Option<String>,
 }
 
-pub(crate) async fn redo(session: Option<&str>, len: usize) -> Option<Redo> {
+pub async fn redo(session: Option<&str>, len: usize) -> Option<Redo> {
     let undone = {
         let mut all = UNDONE.lock().expect("undo lock");
         let i = all
