@@ -343,7 +343,7 @@ fn key_pool_source(
     let home = crate::setup::gray_home().ok()?;
     let path = home.join("auth.json");
     let provider_id = crate::setup::catalog::key_pool_id(config);
-    crate::auth::has_multiple_keys(&provider_id, &path)
+    crate::auth::has_multiple_keys(&provider_id, &path, config.api_key.as_deref())
         .then(|| crate::auth::key_pool_source(provider_id, path.clone()))
         .map(|source| source as std::sync::Arc<dyn gray_core::credential::CredentialSource>)
 }
