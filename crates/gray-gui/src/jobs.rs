@@ -314,14 +314,14 @@ impl Gray {
                 .child(format!("{} finished", counted(finished)))
                 .child(Icon::new(GIcon::ChevronRight).size(px(12.)).flex_none())
         });
+        let unavailable =
+            "This version of Gray cannot show what runs in the background. Update Gray to see it.";
+        let here = !remote::far(&self.conv_at(side).cwd);
         if jobs.list.is_empty() && agents.is_empty() {
             let said = match jobs.refused {
-                true => {
-                    "This version of Gray cannot show what runs in the background. Update Gray to see it."
-                }
+                true => unavailable,
                 false => "Nothing is running",
             };
-            let here = !remote::far(&self.conv_at(side).cwd);
             return v_flex()
                 .flex_1()
                 .items_center()
@@ -337,6 +337,15 @@ impl Gray {
         }
         let single = jobs.list.len() == 1 && agents.is_empty();
         let key = self.conv_at(side).key;
+        let problem = jobs.refused.then(|| {
+            v_flex()
+                .flex_none()
+                .items_center()
+                .gap(ink.gap(12.))
+                .text_color(ink.mute)
+                .child(unavailable)
+                .when(here, |s| s.child(self.update_button(cx).outline()))
+        });
         let rows =
             jobs.list.iter().enumerate().map(|(at, job)| {
                 let id = job.id.clone();
@@ -419,6 +428,7 @@ impl Gray {
             .when(!agents.is_empty(), |s| {
                 s.child(v_flex().flex_none().gap(ink.gap(8.)).children(agents))
             })
+            .children(problem)
             .children(rows)
             .children(past)
             .into_any_element()
