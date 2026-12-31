@@ -541,6 +541,28 @@ pub fn handoff(command: &str) -> Option<Handoff> {
     .filter(|h| !h.brief.is_empty())
 }
 
+fn tool_title(tool: &str) -> String {
+    let known = match tool {
+        "ctx_exec" => "Sandbox Command",
+        "ctx_search" => "Output Search",
+        "browser_shot" => "Browser Screenshot",
+        "desktop_shot" => "Desktop Screenshot",
+        "mcp_doctor" => "MCP Check",
+        "mcp_schema" => "MCP Details",
+        "narrow_delegate" | "subagent_spawn" | "subagent_run" => "Start Subagent",
+        "recall" => "Search Chats",
+        "secret_request" => "Ask for Secret",
+        "skills_install" => "Install Skill",
+        "skills_search" => "Skill Search",
+        "subagent_check" | "subagent_status" => "Check Subagents",
+        "subagent_message" | "subagent_steer" => "Message Subagent",
+        "subagent_stop" => "Stop Subagent",
+        "web_fetch" => "Web Page",
+        _ => return title(tool),
+    };
+    known.to_string()
+}
+
 fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
     const TOLD: [&str; 16] = [
         "--query",
@@ -562,18 +584,18 @@ fn kit(words: &[String]) -> Option<(Verb, Vec<String>)> {
     ];
     let tool = match words.first() {
         Some(tool) if !tool.starts_with('-') => tool.as_str(),
-        _ => return Some((Verb::Named(OTHERS), vec!["Kit List".into()])),
+        _ => return Some((Verb::Named(OTHERS), vec!["Tools".into()])),
     };
     let rest = &words[1..];
     let inner = rest.first().filter(|w| !w.starts_with('-'));
     let (name, told) = match inner {
-        Some(_) if tool == "search" => ("Kit Search".into(), Some(rest.join(" "))),
+        Some(_) if tool == "search" => ("Tool Search".into(), Some(rest.join(" "))),
         Some(inner) => {
             let own = inner.strip_prefix(&format!("{tool}_")).unwrap_or(inner);
             (title(&format!("{tool} {own}")), None)
         }
         None if tool == "handoff" => ("Sidekick".into(), None),
-        None => (title(tool), None),
+        None => (tool_title(tool), None),
     };
     let kind = match tool {
         "web_search" | "recall" | "ctx_search" | "skills_search" | "search" => SEARCHES,
@@ -630,9 +652,29 @@ fn gray(words: &[String]) -> Option<(Verb, Vec<String>)> {
     let worded = |w: &String| w.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
     let name = match GROUPS.contains(&first) {
         _ if first == "cron" => "Schedule".into(),
-        true if said.first().is_some_and(worded) => title(&format!("{first} {}", said.remove(0))),
-        true => title(first),
-        false => title(&format!("gray {first}")),
+        _ if first == "spill" => {
+            said.clear();
+            "Saved Output".into()
+        }
+        true if said.first().is_some_and(worded) => {
+            let group = match first {
+                "subagents" => "subagent",
+                _ => first.strip_suffix("-sub").unwrap_or(first),
+            };
+            tool_title(&format!("{group}_{}", said.remove(0)))
+        }
+        true => title(first.strip_suffix("-sub").unwrap_or(first)),
+        false => match first {
+            "cmd" | "commands" => "Commands".into(),
+            "install" => "Install Plugin".into(),
+            "read" => "Read Chat".into(),
+            "resume" => "Open Chat".into(),
+            "send" => "Message Chat".into(),
+            "serve" => "Remote Chats".into(),
+            "trust" => "Trust Folder".into(),
+            "update" | "upgrade" => "Update Gray".into(),
+            _ => title(first),
+        },
     };
     let kind = match first {
         "spill" => SEARCHES,

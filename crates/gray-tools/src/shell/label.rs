@@ -242,6 +242,9 @@ pub fn job_name(full: &str) -> String {
         .strip_suffix(".sh")
         .or_else(|| program.strip_suffix(".py"))
         .unwrap_or(program);
+    if matches!(program, "for" | "while" | "until") {
+        return "loop".to_string();
+    }
     let mut parts = vec![program.to_string()];
     let rest: Vec<&str> = words.collect();
     if matches!(program, "python" | "python3") && rest.first() == Some(&"-m") {

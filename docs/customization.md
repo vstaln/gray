@@ -24,8 +24,8 @@ Read a file before changing it, change only the keys you need and keep the rest.
 | --- | --- |
 | another look: colors, fonts, sizes, spacing, corners, icons, a picture | files below, no restart |
 | a part hidden, or the parts of the message box and the lines around it in another order | `show` and `order` in `settings.json` |
-| the sidebar or the side pane on the other side, other sidebar entries | `sidebar` and `pane` in `settings.json` |
-| a new sidebar page or section, a tab in the side pane, something under an empty chat or a reply, a section in Settings, a strip above the message box | a plugin: `pages` in its manifest, with a `place` |
+| the sidebar or the side panel on the other side, other sidebar entries | `sidebar` and `pane` in `settings.json` |
+| a new sidebar page or section, a tab in the side panel, something under an empty chat or a reply, a section in Settings, a strip above the message box | a plugin: `pages` in its manifest, with a `place` |
 | a button in the message box, an entry in a message's menu or the palette, a setting | a plugin: `composer_actions` and `settings` in its manifest |
 | anything else in the window: a new kind of control, another message layout, moving the tabs | not possible from files or plugins; it means changing Gray's source, which is Rust with GPUI |
 
@@ -75,7 +75,7 @@ plugin) lists the live bindings, and `/reload` re-reads the file.
 
 Everything in this section is the desktop window. None of it exists in the
 terminal: there Ctrl+K deletes to the end of the line, and there is no palette,
-sidebar or side pane. The terminal's own settings are the sections above.
+sidebar or side panel. The terminal's own settings are the sections above.
 
 `~/.gray/gui/settings.json` holds only what differs from the defaults. The
 Settings page (Ctrl+,) writes it, and edits made by hand apply within about a
@@ -128,7 +128,7 @@ alone.
 | `order.message_box`, `order.around` | the order of the parts in the message box and of the lines around it, see [Order of the parts](#order-of-the-parts) | |
 | `style` | `gray` for the dithered art, or `plain` | `gray` |
 | `zoom` | size of the whole window in percent | `100` |
-| `pane.follow` | open the side pane by itself when Gray writes code, and follow it as it is written | `true` |
+| `pane.follow` | open the side panel by itself when Gray writes code, and follow it as it is written | `true` |
 | `loading_logo` | draw the Gray logo while a chat loads, or a small spinner when off | `true` |
 | `warn_cold` | warn before sending a large chat again at full price | `true` |
 | `keep_awake` | keep the computer from sleeping while a reply runs on it, and for a minute after; the screen may still turn off; not available on Windows | `true` |
@@ -206,7 +206,7 @@ each one.
 | `worktree` | the name of the worktree a chat works in, on the line under the message box |
 | `context` | how full the chat is; point at it for the cache, the cost and the subscription |
 | `status` | the line under the message box |
-| `jobs` | the subagents and background jobs that are running now, on the line under the message box |
+| `jobs` | Background, the line under the message box while subagents or commands are running |
 | `logo` | the Gray logo in an empty chat |
 | `folder` | the folder and branch buttons in an empty chat |
 | `prompt_bar` | the line above a chat with the message you are reading the reply to, and buttons for the previous and next one |

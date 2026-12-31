@@ -185,25 +185,7 @@ impl Gray {
         if quiet || showing && self.jobs_side == side {
             return None;
         }
-        let kind = jobs.first().map_or("", |j| j.status.as_str());
-        let alike = !kind.is_empty() && jobs.iter().all(|j| j.status == kind);
-        let named = conv.statuses.iter().find(|(key, _)| alike && key == kind);
-        let commands = match (named, jobs.len()) {
-            (_, 0) => None,
-            (Some((_, text)), _) => Some(text.clone()),
-            (None, 1) => Some("1 background job".to_string()),
-            (None, n) => Some(format!("{n} background jobs")),
-        };
-        let agents = match working.as_slice() {
-            [] => None,
-            [one] if jobs.is_empty() => Some(match one.short_model() {
-                model if model.is_empty() => one.name.clone(),
-                model => format!("{} · {model}", one.name),
-            }),
-            many => Some(counted(many.len())),
-        };
-        let busy = agents.is_some();
-        let said: Vec<_> = agents.into_iter().chain(commands).collect();
+        let busy = !working.is_empty();
         let line = h_flex()
             .id(("jobs-line", side))
             .flex_none()
@@ -221,7 +203,7 @@ impl Gray {
                     .flex_none()
                     .into_any_element(),
             })
-            .child(div().min_w_0().truncate().child(said.join(", ")))
+            .child(div().min_w_0().truncate().child("Background"))
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)).flex_none());
         Some(motion::risen(("jobs-line-in", side), line, ink.moves).into_any_element())
     }
@@ -335,7 +317,7 @@ impl Gray {
         if jobs.list.is_empty() && agents.is_empty() {
             let said = match jobs.refused {
                 true => {
-                    "This version of Gray cannot list background jobs. Update Gray to see them."
+                    "This version of Gray cannot show what runs in the background. Update Gray to see it."
                 }
                 false => "Nothing is running",
             };

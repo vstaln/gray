@@ -131,7 +131,7 @@ pub const COMMANDS: [Command; 53] = [
     command("export-chat", "Export chat", "", GIcon::FileText),
     command("fork-chat", "Fork chat", "", GIcon::Branch),
     command("move-chat", "Move chat to a folder", "", GIcon::Folder),
-    command("jobs", "Background work", "", GIcon::Working),
+    command("jobs", "Background", "", GIcon::Working),
     command(
         "background",
         "Run command in background",
@@ -347,7 +347,7 @@ pub const MESSAGE_BOX: [Part; 8] = [
 pub const AROUND: [Part; 5] = [
     fixed("widget", "Plugin widget position"),
     part("worktree", "Worktree line"),
-    part("jobs", "Background line"),
+    part("jobs", "Background"),
     fixed("message_box", "Message box position"),
     part("status", "Status line"),
 ];

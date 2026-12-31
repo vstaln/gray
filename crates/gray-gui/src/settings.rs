@@ -595,7 +595,7 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Side pane position",
+                "Side panel position",
                 self.options(vec!["pane", "side"], pane, &sides, ink, cx),
                 ink,
             ))
@@ -658,7 +658,7 @@ impl Gray {
             .child(self.ordered("message_box", &MESSAGE_BOX, ink, cx))
             .child(section("Around the message box", ink))
             .child(self.ordered("around", &AROUND, ink, cx))
-            .child(section("Side pane tabs", ink))
+            .child(section("Side panel tabs", ink))
             .child(self.ordered("pane", &PANE, ink, cx))
             .children(
                 pages::SPOTS
@@ -697,9 +697,9 @@ impl Gray {
                 ink,
             ))
             .child(row(
-                "Show code in the side pane as it is written",
+                "Show code in the side panel as it is written",
                 self.switch(
-                    "Show code in the side pane as it is written",
+                    "Show code in the side panel as it is written",
                     vec!["pane", "follow"],
                     self.prefs.follows(),
                     cx,

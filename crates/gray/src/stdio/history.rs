@@ -412,7 +412,7 @@ fn push_prompt(
             SyntheticNotice::Job(job) => out.push(json!({
                 "kind": "report",
                 "event": true,
-                "name": format!("Background job {}, {}", job.id, job.elapsed),
+                "name": format!("Background: {}, {}", job.id, job.elapsed),
                 "text": format!("{}\n{}", job.outcome, job.log),
                 "summary": job.outcome,
                 "failed": !matches!(job.outcome.as_str(), "exit 0" | "done"),

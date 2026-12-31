@@ -327,7 +327,7 @@ same JSON.
 | `settings` | inside the plugin on the Plugins page | none, home folder |
 | `settings:general`, `settings:layout`, `settings:appearance`, `settings:accounts` | at the end of that tab of Settings, under the plugin's name | none, home folder |
 | `sidebar` | a folded section under the chat list | none, home folder |
-| `pane` | a tab in the side pane | those of the chat |
+| `pane` | a tab in the side panel | those of the chat |
 | `welcome` | under the message box of an empty chat | those of the chat |
 | `window` | a small window of its own | none, home folder |
 | `reply` | one line under the last finished reply: `about` and `actions` | those of the chat |
@@ -354,7 +354,7 @@ lists it in the app's palette (Ctrl+K). Anything it prints goes into the message
 Everyone can hide or move all of these under Settings, Layout, or by id,
 `plugin.<plugin>.<id>`, with `show` and `order` in `settings.json`.
 
-### Example: your messages in the side pane
+### Example: your messages in the side panel
 
 This one file lists what you wrote in the chat and jumps to a message when you
 click it. Save it as `gray-mine`, run `chmod +x gray-mine`, then
