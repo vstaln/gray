@@ -14,7 +14,7 @@ fn stored_api_key(provider_id: &str, base_url: &str) -> Option<String> {
     let path = crate::setup::catalog::auth_store_path().ok()?;
     let store = crate::setup::catalog::load_mixed_store(&path);
     let id = if provider_id.is_empty() {
-        crate::setup::catalog::custom_key_id(base_url)
+        crate::setup::catalog::saved_key_id(&store, base_url)
     } else {
         provider_id.to_string()
     };

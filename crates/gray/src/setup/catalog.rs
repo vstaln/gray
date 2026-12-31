@@ -622,11 +622,32 @@ pub fn load_auth_keys() -> BTreeMap<String, String> {
 }
 
 pub fn key_pool_id(config: &crate::config::Config) -> String {
-    if config.provider_id.is_empty() {
-        custom_key_id(&config.base_url)
-    } else {
-        config.provider_id.clone()
+    if !config.provider_id.is_empty() {
+        return config.provider_id.clone();
     }
+    let store = auth_store_path()
+        .map(|path| load_mixed_store(&path))
+        .unwrap_or_default();
+    saved_key_id(&store, &config.base_url)
+}
+
+pub(crate) fn saved_key_id(store: &BTreeMap<String, AuthEntry>, base_url: &str) -> String {
+    let custom = custom_key_id(base_url);
+    let holds_key = |id: &str| {
+        matches!(
+            store.get(id),
+            Some(AuthEntry::Key(_) | AuthEntry::KeyPool(_))
+        )
+    };
+    if holds_key(&custom) {
+        return custom;
+    }
+    let base = normalize_custom_base_url(base_url);
+    load_catalog()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|(id, p)| holds_key(id) && normalize_custom_base_url(&p.base_url) == base)
+        .map_or(custom, |(id, _)| id)
 }
 
 pub(crate) fn save_auth_key(pid: &str, key: &str) -> anyhow::Result<()> {

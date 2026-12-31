@@ -31,16 +31,19 @@ pub(crate) fn note_prefix_warm(sid: &str) {
     }
 }
 
-pub(crate) fn trim_if_cold(agent: &mut gray_core::Agent, state: &super::SessionState) {
+fn prefix_idle(state: &super::SessionState) -> Option<std::time::Duration> {
     let path = state
         .store
         .root_dir()
         .join(format!("{}.prefix", state.session_id.as_str()));
-    let Some(idle) = std::fs::metadata(&path)
+    std::fs::metadata(path)
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|sent| sent.elapsed().ok())
-    else {
+}
+
+pub(crate) fn trim_if_cold(agent: &mut gray_core::Agent, state: &super::SessionState) {
+    let Some(idle) = prefix_idle(state) else {
         return;
     };
     let warmed = agent
@@ -108,8 +111,12 @@ pub(crate) fn remember_choice(agent: &gray_core::Agent, config: &Config, sid: &s
     let path = choice_path(&root, sid);
     let saved = read_choice(&path);
     let mut choice = choice_of(agent, config);
-    if same_choice_model(&saved, &choice) && saved["system"].is_string() {
-        choice["system"] = saved["system"].clone();
+    if same_choice_model(&saved, &choice) {
+        for key in ["system", "tools"] {
+            if !saved[key].is_null() {
+                choice[key] = saved[key].clone();
+            }
+        }
     }
     if saved != choice {
         write_choice(&path, &choice);
@@ -170,6 +177,12 @@ pub(crate) fn freeze_system_prompt(
         .filter(|_| same_choice_model(&saved, &choice))
         .map(str::to_string);
     choice["system"] = serde_json::json!(frozen.as_deref().unwrap_or(&fresh));
+    let sent_tools = (same_choice_model(&saved, &choice)
+        && prefix_idle(state).is_some_and(|idle| idle < crate::cache::idle_life()))
+    .then(|| serde_json::from_value(saved["tools"].clone()).ok())
+    .flatten();
+    agent.keep_sent_tools(sent_tools.unwrap_or_default());
+    choice["tools"] = serde_json::json!(agent.request_tools());
     if saved != choice {
         write_choice(&path, &choice);
     }
