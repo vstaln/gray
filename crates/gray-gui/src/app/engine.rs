@@ -417,7 +417,7 @@ impl Gray {
                 }
                 self.count_changes(key, cx);
                 if side == Some(0) {
-                    self.review.pr.stale = true;
+                    self.files_view.review.pr.stale = true;
                     self.refresh_changes(cx);
                 }
                 if !seen {

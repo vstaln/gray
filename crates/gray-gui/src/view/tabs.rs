@@ -73,7 +73,7 @@ impl Gray {
         let ink = ink(cx);
         let shade = self.dimming().unwrap_or(1.);
         let front = self.settings.is_none() && !self.home;
-        let counted = self.stats != (0, 0) && self.prefs.shows("changed_lines");
+        let counted = self.files_view.stats != (0, 0) && self.prefs.shows("changed_lines");
         let blank = ink.side.opacity(if over_art { 0. } else { shade });
         let mut tabs = h_flex()
             .id("tabs")
@@ -263,7 +263,7 @@ impl Gray {
                 )))
             })
             .when(front && (counted || self.prefs.shows("panel")), |s| {
-                let (added, removed) = self.stats;
+                let (added, removed) = self.files_view.stats;
                 let open = self.pane_view.pane.is_some();
                 let pane = self.pane_view.pane.unwrap_or("changes");
                 s.child(

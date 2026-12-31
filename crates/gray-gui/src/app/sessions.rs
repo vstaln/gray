@@ -350,8 +350,8 @@ impl Gray {
         if side == 0 {
             self.home = false;
             self.keep_note(cx);
-            self.changes = None;
-            self.stats = (0, 0);
+            self.files_view.changes = None;
+            self.files_view.stats = (0, 0);
         }
         self.leave(side);
         let before = std::mem::replace(&mut self.talks[side].key, key);
@@ -916,7 +916,7 @@ impl Gray {
         cx.spawn(async move |this, cx| {
             let files = task.await;
             let _ = this.update(cx, |this, cx| {
-                this.files = Some((cwd, files));
+                this.files_view.files = Some((cwd, files));
                 this.refill(Kinds::Files, cx);
             });
         })
@@ -924,13 +924,18 @@ impl Gray {
     }
 
     pub fn branches_loaded(&self) -> bool {
-        self.branches.is_some()
+        self.files_view.branches.is_some()
     }
 
     pub fn load_branches(&mut self, cx: &mut Context<Self>) {
         let cwd = self.conv_at(0).cwd.clone();
-        if self.branches.as_ref().is_some_and(|(dir, _)| *dir != cwd) {
-            self.branches = None;
+        if self
+            .files_view
+            .branches
+            .as_ref()
+            .is_some_and(|(dir, _)| *dir != cwd)
+        {
+            self.files_view.branches = None;
         }
         let dir = cwd.clone();
         let task = cx
@@ -943,8 +948,8 @@ impl Gray {
                     return;
                 }
                 let found = Some((cwd, found));
-                if this.branches != found {
-                    this.branches = found;
+                if this.files_view.branches != found {
+                    this.files_view.branches = found;
                     this.refill(Kinds::Branches, cx);
                 }
             });
@@ -1344,7 +1349,7 @@ impl Gray {
             "held": self.live,
             "queued": conv.queued.iter().map(|q| json!([q.text, format!("{:?}", q.relay)])).collect::<Vec<_>>(),
             "job": self.job.as_ref().map(|j| &j.text),
-            "changes": {"open": self.pane_view.pane == Some("changes"), "added": self.stats.0, "removed": self.stats.1},
+            "changes": {"open": self.pane_view.pane == Some("changes"), "added": self.files_view.stats.0, "removed": self.files_view.stats.1},
         });
         let path = PathBuf::from(path);
         let part = path.with_extension("part");

@@ -323,7 +323,7 @@ fn readable(branch: &str) -> String {
 
 impl Gray {
     fn look_pr(&mut self, key: Key, cx: &mut Context<Self>) {
-        let pr = &mut self.review.pr;
+        let pr = &mut self.files_view.review.pr;
         if pr.key.as_ref() != Some(&key) {
             pr.key = Some(key.clone());
             pr.view = None;
@@ -345,7 +345,7 @@ impl Gray {
         cx.spawn(async move |this, cx| {
             let view = task.await;
             let _ = this.update(cx, |this, cx| {
-                let pr = &mut this.review.pr;
+                let pr = &mut this.files_view.review.pr;
                 if pr.round != round {
                     return;
                 }
@@ -359,7 +359,7 @@ impl Gray {
                             .timer(Duration::from_secs(30))
                             .await;
                         let _ = this.update(cx, |this, cx| {
-                            this.review.pr.stale = true;
+                            this.files_view.review.pr.stale = true;
                             cx.notify();
                         });
                     })
@@ -379,7 +379,7 @@ impl Gray {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if std::mem::replace(&mut self.review.pr.busy, true) {
+        if std::mem::replace(&mut self.files_view.review.pr.busy, true) {
             return;
         }
         let creating = matches!(job, Job::Create(..));
@@ -389,7 +389,7 @@ impl Gray {
             Job::Ready(_) => "Ready for review",
             Job::Merge(..) => "Merged",
         };
-        self.review.pr.merging = None;
+        self.files_view.review.pr.merging = None;
         cx.notify();
         let (at, from) = (top.clone(), branch.clone());
         let task = cx
@@ -398,7 +398,7 @@ impl Gray {
         cx.spawn_in(window, async move |this, cx| {
             let done = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let pr = &mut this.review.pr;
+                let pr = &mut this.files_view.review.pr;
                 pr.busy = false;
                 pr.stale = true;
                 pr.round += 1;
@@ -428,7 +428,7 @@ impl Gray {
     }
 
     pub fn pr_line(&mut self, pane: &str, cx: &mut Context<Self>) -> Option<Div> {
-        if pane != "changes" || self.review.turn || !self.prefs.shows("pull_requests") {
+        if pane != "changes" || self.files_view.review.turn || !self.prefs.shows("pull_requests") {
             return None;
         }
         let top = self.desk().filter(|d| !d.detached)?.top.clone();
@@ -443,8 +443,8 @@ impl Gray {
             .border_t_1()
             .border_color(ink.line)
             .text_size(ink.size(13.));
-        let busy = self.review.pr.busy;
-        let found = match self.review.pr.view.as_ref()? {
+        let busy = self.files_view.review.pr.busy;
+        let found = match self.files_view.review.pr.view.as_ref()? {
             View::Say(said) => return Some(line.text_color(ink.mute).child(said.clone())),
             View::Found(found) => found,
         };
@@ -572,7 +572,7 @@ impl Gray {
                                 .disabled(busy || why.is_some())
                                 .when_some(why, |s, why| s.tooltip(why))
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.review.pr.merging = Some((number, sha.clone()));
+                                    this.files_view.review.pr.merging = Some((number, sha.clone()));
                                     cx.notify();
                                 })),
                         )
@@ -582,7 +582,7 @@ impl Gray {
                 s.child(div().text_color(ink.mute).child(why))
             })
         });
-        let asking = self.review.pr.merging.clone().filter(|_| open);
+        let asking = self.files_view.review.pr.merging.clone().filter(|_| open);
         let line = line.when_some(asking, |line, (number, sha)| {
             let into = pull.as_ref().map_or(&base, |p| &p.base);
             line.child(
@@ -601,7 +601,7 @@ impl Gray {
                             .small()
                             .label("Cancel")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.review.pr.merging = None;
+                                this.files_view.review.pr.merging = None;
                                 cx.notify();
                             })),
                     )
@@ -624,7 +624,7 @@ impl Gray {
         if !creatable {
             return Some(line);
         }
-        let forms = &self.review.pr.forms;
+        let forms = &self.files_view.review.pr.forms;
         let form = forms.iter().find(|f| f.top == top && f.branch == branch);
         let Some(form) = form else {
             let (top, branch) = (top.clone(), branch.clone());
@@ -648,7 +648,7 @@ impl Gray {
                                         .auto_grow(3, 8)
                                         .default_value(said.join("\n"))
                                 });
-                                this.review.pr.forms.push(Form {
+                                this.files_view.review.pr.forms.push(Form {
                                     top: top.clone(),
                                     branch: branch.clone(),
                                     title,
@@ -690,7 +690,8 @@ impl Gray {
                                         .label("Draft")
                                         .checked(draft)
                                         .on_change(cx.listener(move |this, on: &bool, _, cx| {
-                                            let mut forms = this.review.pr.forms.iter_mut();
+                                            let mut forms =
+                                                this.files_view.review.pr.forms.iter_mut();
                                             if let Some(f) =
                                                 forms.find(|f| f.top == at.0 && f.branch == at.1)
                                             {
@@ -720,7 +721,8 @@ impl Gray {
                                 .label("Cancel")
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.review
+                                    this.files_view
+                                        .review
                                         .pr
                                         .forms
                                         .retain(|f| f.top != gone.0 || f.branch != gone.1);

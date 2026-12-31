@@ -323,7 +323,7 @@ impl Gray {
                 }
                 let name = query.split_whitespace().collect::<Vec<_>>().join("-");
                 if picker.kind == Kinds::Branches
-                    && self.branches.is_some()
+                    && self.files_view.branches.is_some()
                     && !picker.all.iter().any(|c| c.title == name)
                 {
                     picker.shown.push(Choice {
@@ -488,7 +488,7 @@ impl Gray {
         });
         match kind {
             Kinds::Slash => self.slash_choices(None),
-            Kinds::Files => match &self.files {
+            Kinds::Files => match &self.files_view.files {
                 Some((cwd, files)) if *cwd == self.conv().cwd => files
                     .iter()
                     .map(|f| choice(GIcon::File, f, "", Act::Mention(f.clone())))
@@ -542,7 +542,11 @@ impl Gray {
             Kinds::Branches => {
                 let now = self.branch.as_deref();
                 let cwd = &self.conv_at(0).cwd;
-                let found = self.branches.iter().filter(|(dir, _)| dir == cwd);
+                let found = self
+                    .files_view
+                    .branches
+                    .iter()
+                    .filter(|(dir, _)| dir == cwd);
                 let mut out: Vec<Choice> = found
                     .flat_map(|(_, branches)| branches.iter().cloned())
                     .map(|(name, place)| match place {
@@ -1193,7 +1197,7 @@ impl Gray {
         {
             self.refocus(window, cx);
             cx.notify();
-        } else if self.review.open() && self.picker.is_none() {
+        } else if self.files_view.review.open() && self.picker.is_none() {
             self.close_note(window, cx);
         } else if self.search_inside() {
             self.shut(window, cx);

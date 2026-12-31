@@ -442,8 +442,8 @@ impl Gray {
                 self.settings = None;
                 self.pane_view.pane = (!open).then_some(id);
                 self.unfollow(open);
-                self.review.pr.stale = true;
-                self.review.reading = None;
+                self.files_view.review.pr.stale = true;
+                self.files_view.review.reading = None;
                 self.refresh_changes(cx);
                 self.refocus(window, cx);
                 if id == "browser" && !open {
@@ -508,7 +508,7 @@ impl Gray {
             }
             Act::Line(path, line) => {
                 self.act(Act::File(path), window, cx);
-                self.goto = Some(line);
+                self.files_view.goto = Some(line);
             }
             Act::Reveal(path) if remote::far(&path) => {
                 complain(remote::NOT_YET.into(), window, cx);

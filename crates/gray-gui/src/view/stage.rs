@@ -815,7 +815,7 @@ impl Render for Gray {
         let studio = self.studio_panel(beside, &ink);
         let full = full - if beside && studio.is_some() { WIDE } else { 0. };
         self.tall = f32::from(window.viewport_size().height) / scale();
-        if self.tree_of != self.conv_at(0).cwd {
+        if self.files_view.tree_of != self.conv_at(0).cwd {
             self.load_tree(cx);
         }
         if self.pane_view.pane == Some("changes") {

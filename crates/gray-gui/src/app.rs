@@ -5,7 +5,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::button::Button;
 use gpui_kit::component::color_picker::{ColorPickerEvent, ColorPickerState};
-use gpui_kit::component::diff::DiffState;
 use gpui_kit::component::input::{InputEvent, InputState, Position, TextareaState};
 use gpui_kit::component::notification::{Notification, NotificationType};
 use gpui_kit::component::{ActiveTheme, WindowExt};
@@ -23,7 +22,6 @@ use crate::connect::{Joining, OFFERS};
 use crate::content::Seek;
 use crate::engine::{Engine, EngineMsg, query, query_with_plugins};
 use crate::fallbacks::{Fallback, Fallbacks};
-use crate::files::{Node, Shown};
 use crate::find::Find;
 use crate::flash;
 use crate::follow::{self, Relay};
@@ -474,8 +472,6 @@ impl Picker {
     }
 }
 
-type BranchList = Vec<(String, Option<PathBuf>)>;
-
 pub struct Toggled {
     pub key: usize,
     pub row: Row,
@@ -605,21 +601,11 @@ pub struct Gray {
     pub(crate) closed: Vec<String>,
     pub last_find: String,
     broken: Vec<String>,
-    pub changes: Option<Entity<DiffState>>,
-    pub stats: (usize, usize),
-    pub review: Review,
-    files: Option<(PathBuf, Vec<String>)>,
-    branches: Option<(PathBuf, BranchList)>,
-    pub tree: Vec<Node>,
-    pub tree_of: PathBuf,
+    pub files_view: crate::files::FilesView,
     pub zen: bool,
     pub markdown_source: bool,
     pub previews: HashMap<String, (Option<crate::live::Stamp>, crate::live::Preview)>,
     pub tall: f32,
-    pub unfolded: BTreeSet<PathBuf>,
-    pub tree_shut: bool,
-    pub viewed: Option<(PathBuf, Shown)>,
-    pub goto: Option<usize>,
     pub watch: crate::watch::Watch,
     trail: Vec<String>,
     place: usize,
@@ -1122,18 +1108,20 @@ impl Gray {
             closed: Vec::new(),
             last_find: String::new(),
             broken: Vec::new(),
-            changes: None,
-            stats: (0, 0),
-            review: Review::default(),
-            files: None,
-            branches: None,
-            tree: Vec::new(),
-            tree_of: PathBuf::new(),
+            files_view: crate::files::FilesView {
+                files: None,
+                branches: None,
+                tree: Vec::new(),
+                tree_of: PathBuf::new(),
+                unfolded: BTreeSet::new(),
+                tree_shut: false,
+                viewed: None,
+                goto: None,
+                changes: None,
+                stats: (0, 0),
+                review: Review::default(),
+            },
             tall: 0.,
-            unfolded: BTreeSet::new(),
-            tree_shut: false,
-            viewed: None,
-            goto: None,
             watch: Default::default(),
             _subs: subs,
         };

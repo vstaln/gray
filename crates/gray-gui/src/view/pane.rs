@@ -31,6 +31,7 @@ impl Gray {
                 .into_any_element()
         };
         let file = self
+            .files_view
             .viewed
             .as_ref()
             .filter(|_| id == "file")
@@ -106,7 +107,7 @@ impl Gray {
                 }
                 None => (div(), note("The browser is closed")),
             },
-            "file" => match &self.viewed {
+            "file" => match &self.files_view.viewed {
                 Some((path, shown)) => {
                     let is_md = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
                         matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown")
@@ -144,14 +145,14 @@ impl Gray {
                             .unwrap_or_else(|| note("This picture cannot be shown")),
                         Shown::Nothing(said) => note(said),
                     };
-                    let near = path.strip_prefix(&self.tree_of).ok();
+                    let near = path.strip_prefix(&self.files_view.tree_of).ok();
                     let near = near.or(path.file_name().map(Path::new)).unwrap_or(path);
                     (titled(near.display().to_string()), body)
                 }
                 None => (div(), note("No file is open")),
             },
             _ => {
-                let body = match self.changes.clone() {
+                let body = match self.files_view.changes.clone() {
                     Some(state) => self.changes_body(state, window, cx),
                     None => note(self.no_changes()),
                 };
@@ -199,7 +200,7 @@ impl Gray {
             let (own, label) = match tab.as_str() {
                 "changes" => ("changes", "Changes"),
                 "live" => ("live", "Live"),
-                "file" if self.viewed.is_some() => ("file", "File"),
+                "file" if self.files_view.viewed.is_some() => ("file", "File"),
                 "browser" => ("browser", "Browser"),
                 "jobs" if id == "jobs" => ("jobs", "Background"),
                 "widget" if self.widget.is_some() => ("widget", "Widget"),
@@ -255,7 +256,8 @@ impl Gray {
                         )
                     })
                     .children(
-                        self.viewed
+                        self.files_view
+                            .viewed
                             .as_ref()
                             .filter(|(_, shown)| id == "file" && matches!(shown, Shown::Picture))
                             .into_iter()
