@@ -107,6 +107,16 @@ pub(crate) fn context_used(entries: &[SessionEntry]) -> (usize, bool) {
     (estimated, false)
 }
 
+fn unsaved_reply(before: &[SessionEntry], entries: &[SessionEntry], end: usize) -> Option<usize> {
+    let reply = &entries.get(end)?.message;
+    let said = reply.text_content();
+    let known = |e: &SessionEntry| {
+        e.message.role == Role::Assistant && e.message.text_content().trim() == said.trim()
+    };
+    (reply.role == Role::Assistant && !said.trim().is_empty() && !before.iter().any(known))
+        .then_some(end)
+}
+
 pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<Value> {
     let mut stops = interrupts.iter().peekable();
     let mut last = 0;
@@ -116,6 +126,7 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
     let mut answered: HashSet<usize> = HashSet::new();
     let mut prior_images: HashMap<String, String> = HashMap::new();
     let mut replay_end = None;
+    let mut unsaved = None;
     let mut boundary = 0;
     let mut since = 0;
     for (index, entry) in entries.iter().enumerate() {
@@ -155,10 +166,18 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
                 "summary": summary.map(|s| super::events::disclose(&s, super::events::SUMMARY_CAP)),
                 "at": entry.timestamp,
             }));
+            let end = replay_end.unwrap_or_else(|| {
+                index + kept.iter().take_while(|e| e.timestamp <= boundary).count()
+            });
+            unsaved = (end > index)
+                .then(|| unsaved_reply(&entries[since..index], entries, end))
+                .flatten();
             since = index + 1;
             continue;
         }
-        if replay_end.map_or(entry.timestamp <= boundary, |end| index <= end) {
+        if replay_end.map_or(entry.timestamp <= boundary, |end| index <= end)
+            && unsaved != Some(index)
+        {
             continue;
         }
         let at = entry.timestamp;
