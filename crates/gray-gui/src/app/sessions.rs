@@ -1267,11 +1267,11 @@ impl Gray {
             "unread": self.unread,
             "drafts": self.drafts,
             "pane": {
-                "view": self.pane,
-                "width": self.pane_width,
+                "view": self.pane_view.pane,
+                "width": self.pane_view.pane_width,
             },
             "grid": panes,
-            "drawer": self.drawer,
+            "drawer": self.pane_view.drawer,
             "worked": self.convs.iter().filter(|c| c.engine.is_some() && c.worked).count(),
             "session": conv.session,
             "folder": conv.cwd,
@@ -1344,7 +1344,7 @@ impl Gray {
             "held": self.live,
             "queued": conv.queued.iter().map(|q| json!([q.text, format!("{:?}", q.relay)])).collect::<Vec<_>>(),
             "job": self.job.as_ref().map(|j| &j.text),
-            "changes": {"open": self.pane == Some("changes"), "added": self.stats.0, "removed": self.stats.1},
+            "changes": {"open": self.pane_view.pane == Some("changes"), "added": self.stats.0, "removed": self.stats.1},
         });
         let path = PathBuf::from(path);
         let part = path.with_extension("part");

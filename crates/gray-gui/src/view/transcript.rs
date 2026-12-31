@@ -472,7 +472,7 @@ impl Gray {
                                 .child(format!("{changed} {files} changed")),
                         )
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            if this.pane != Some("changes") {
+                            if this.pane_view.pane != Some("changes") {
                                 this.act(Act::Pane("changes"), window, cx)
                             }
                         })),

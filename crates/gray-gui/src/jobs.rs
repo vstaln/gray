@@ -179,10 +179,10 @@ impl Gray {
     pub fn jobs_line(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conv = self.conv_at(side);
         let jobs = &conv.jobs.list;
-        let showing = self.pane == Some("jobs") && !self.home && self.settings.is_none();
+        let showing = self.pane_view.pane == Some("jobs") && !self.home && self.settings.is_none();
         let working = self.at_work(conv);
         let quiet = jobs.is_empty() && working.is_empty();
-        if quiet || showing && self.jobs_side == side {
+        if quiet || showing && self.pane_view.jobs_side == side {
             return None;
         }
         let busy = !working.is_empty();
@@ -292,8 +292,8 @@ impl Gray {
     }
 
     pub fn jobs_pane(&self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self.grid.slots().any(|s| s == self.jobs_side);
-        let side = if shown { self.jobs_side } else { 0 };
+        let shown = self.grid.slots().any(|s| s == self.pane_view.jobs_side);
+        let side = if shown { self.pane_view.jobs_side } else { 0 };
         let jobs = &self.conv_at(side).jobs;
         let agents = self.working_rows(side, ink, cx);
         let finished = self.finished(self.conv_at(side));

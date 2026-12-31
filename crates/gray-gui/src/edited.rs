@@ -79,7 +79,7 @@ fn counts(added: usize, removed: usize, ink: &Ink) -> Div {
 impl Gray {
     fn review_reply(&mut self, latest: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.scope(latest, cx);
-        if self.pane != Some("changes") {
+        if self.pane_view.pane != Some("changes") {
             self.act(Act::Pane("changes"), window, cx);
         }
     }

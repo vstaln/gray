@@ -181,7 +181,7 @@ impl Gray {
             .collect();
         let picked = self.review.picked.clone();
         let project = worktree::project_of(&cwd);
-        let shown = self.pane == Some("changes");
+        let shown = self.pane_view.pane == Some("changes");
         let asked = (cwd.clone(), picked.clone());
         if self.review.branch_of != cwd {
             self.review.branch_of = cwd.clone();
@@ -584,7 +584,7 @@ impl Gray {
         let controls = self.controls(cx);
         let (size, small) = (ink.size(14.), ink.size(12.));
         let diff = Diff::new(&state)
-            .line_number(self.pane_width >= NUMBERED)
+            .line_number(self.pane_view.pane_width >= NUMBERED)
             .hunk_separator(DiffHunkSeparator::LineInfo)
             .soft_wrap(true)
             .border_0()

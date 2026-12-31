@@ -123,7 +123,10 @@ impl Float {
 impl Gray {
     fn afloat(&self) -> Vec<Showing> {
         [
-            self.inspector.is_some().then_some(Showing::Subagent),
+            self.pane_view
+                .inspector
+                .is_some()
+                .then_some(Showing::Subagent),
             self.float.pictures.is_some().then_some(Showing::Pictures),
             self.float.job.is_some().then_some(Showing::Job),
         ]
@@ -138,7 +141,7 @@ impl Gray {
 
     fn sink(&mut self, what: Showing) {
         match what {
-            Showing::Subagent => self.inspector = None,
+            Showing::Subagent => self.pane_view.inspector = None,
             Showing::Pictures => self.float.pictures = None,
             Showing::Job => self.float.job = None,
         }

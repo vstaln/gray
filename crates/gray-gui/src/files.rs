@@ -420,7 +420,7 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         self.unfollow(false);
-        self.pane = Some("file");
+        self.pane_view.pane = Some("file");
         self.home = false;
         self.settings = None;
         if let Some(patch) = patch
@@ -552,7 +552,7 @@ impl Gray {
                                 false => Act::File(node.path.clone()),
                             };
                             let on = !this.home
-                                && this.pane == Some("file")
+                                && this.pane_view.pane == Some("file")
                                 && this.viewed.as_ref().is_some_and(|(p, _)| *p == node.path);
                             let mark = match node.folder {
                                 true if this.unfolded.contains(&node.path) => {

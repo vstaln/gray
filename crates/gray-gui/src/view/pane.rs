@@ -94,7 +94,7 @@ impl Gray {
                 (div(), body.into_any_element())
             }
             "jobs" => (div(), self.jobs_pane(&ink, cx)),
-            "browser" => match self.browser.clone() {
+            "browser" => match self.pane_view.browser.clone() {
                 Some(browser) => {
                     let bar = browser.update(cx, |browser, cx| browser.bar(cx));
                     let body = v_flex()
@@ -132,7 +132,7 @@ impl Gray {
                         Shown::Diff(state) => Diff::new(state)
                             .header_visible(false)
                             .hunk_separator(gpui_kit::component::diff::DiffHunkSeparator::LineInfo)
-                            .line_number(self.pane_width >= crate::changes::NUMBERED)
+                            .line_number(self.pane_view.pane_width >= crate::changes::NUMBERED)
                             .soft_wrap(true)
                             .border_0()
                             .bg(gpui_kit::transparent_black())

@@ -63,7 +63,7 @@ impl Gray {
             return self.settings.is_none() && self.boxed;
         }
         self.settings.is_none()
-            && self.pane.is_none()
+            && self.pane_view.pane.is_none()
             && !self.paired()
             && !self.conv_at(0).loading
             && self.talks[0].rows.is_empty()
@@ -264,8 +264,8 @@ impl Gray {
             })
             .when(front && (counted || self.prefs.shows("panel")), |s| {
                 let (added, removed) = self.stats;
-                let open = self.pane.is_some();
-                let pane = self.pane.unwrap_or("changes");
+                let open = self.pane_view.pane.is_some();
+                let pane = self.pane_view.pane.unwrap_or("changes");
                 s.child(
                     Button::new("panel")
                         .ghost()

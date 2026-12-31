@@ -160,8 +160,8 @@ impl Gray {
         if !plugins::owned(Owner::Themes) {
             self.studio = None;
         }
-        if !plugins::owned(Owner::Browser) && self.pane == Some("browser") {
-            self.pane = None;
+        if !plugins::owned(Owner::Browser) && self.pane_view.pane == Some("browser") {
+            self.pane_view.pane = None;
             self.unfollow(true);
         }
         if !self.prefs.limits_shown() {
@@ -174,7 +174,7 @@ impl Gray {
             self.home = false;
         }
         if !plugins::owned(Owner::Subagents) {
-            self.inspector = None;
+            self.pane_view.inspector = None;
             if self
                 .picker
                 .as_ref()
@@ -1089,8 +1089,8 @@ impl Gray {
         let row = json!({
             "sidebar": self.sidebar_view.sidebar,
             "width": self.sidebar_view.sidebar_width,
-            "pane": self.pane_width,
-            "terminal": self.drawer_height,
+            "pane": self.pane_view.pane_width,
+            "terminal": self.pane_view.drawer_height,
             "pinned": self.sidebar_view.pinned,
             "models": self.recent,
             "archived": self.archived,

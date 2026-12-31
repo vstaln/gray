@@ -116,6 +116,17 @@ pub enum Act {
     Zen,
 }
 
+pub struct PaneView {
+    pub pane: Option<&'static str>,
+    pub pane_width: f32,
+    pub drawer: bool,
+    pub drawer_height: f32,
+    pub jobs_side: usize,
+    pub browser: Option<Entity<Browser>>,
+    pub _browser_heard: Option<Subscription>,
+    pub inspector: Option<crate::inspector::Inspector>,
+}
+
 impl Gray {
     pub fn run(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         if !self.prefs.allowed(id) {
@@ -143,7 +154,7 @@ impl Gray {
         }
         if let Some(url) = id.strip_prefix("visit:") {
             let outside = !self.prefs.links_here() && !browser::local(url);
-            if outside || self.browser.is_none() && browser::find().is_none() {
+            if outside || self.pane_view.browser.is_none() && browser::find().is_none() {
                 return cx.open_url(url);
             }
             return self.act(Act::Visit(url.into()), window, cx);
@@ -315,11 +326,11 @@ impl Gray {
     }
 
     pub fn open_browser(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Browser> {
-        let browser = match &self.browser {
+        let browser = match &self.pane_view.browser {
             Some(browser) => browser.clone(),
             None => {
                 let browser = cx.new(|cx| Browser::new(window, cx));
-                self._browser_heard = Some(cx.subscribe_in(
+                self.pane_view._browser_heard = Some(cx.subscribe_in(
                     &browser,
                     window,
                     |this, _, said, window, cx| match said {
@@ -328,7 +339,7 @@ impl Gray {
                         }
                     },
                 ));
-                self.browser = Some(browser.clone());
+                self.pane_view.browser = Some(browser.clone());
                 browser
             }
         };
@@ -394,7 +405,7 @@ impl Gray {
                 | Act::Archived
                 | Act::Place(_)
         ) {
-            self.drawer = false;
+            self.pane_view.drawer = false;
         }
         let key = self.talks[self.at].key;
         match act {
@@ -421,14 +432,15 @@ impl Gray {
                 if id == "browser" && !plugins::owned(Owner::Browser) {
                     return;
                 }
-                let mut open = !self.home && self.settings.is_none() && self.pane == Some(id);
+                let mut open =
+                    !self.home && self.settings.is_none() && self.pane_view.pane == Some(id);
                 if id == "jobs" {
-                    open &= self.jobs_side == self.at;
-                    self.jobs_side = self.at;
+                    open &= self.pane_view.jobs_side == self.at;
+                    self.pane_view.jobs_side = self.at;
                 }
                 self.home = false;
                 self.settings = None;
-                self.pane = (!open).then_some(id);
+                self.pane_view.pane = (!open).then_some(id);
                 self.unfollow(open);
                 self.review.pr.stale = true;
                 self.review.reading = None;
@@ -444,7 +456,7 @@ impl Gray {
                 }
                 self.home = false;
                 self.settings = None;
-                self.pane = Some("browser");
+                self.pane_view.pane = Some("browser");
                 self.refocus(window, cx);
                 let browser = self.open_browser(window, cx);
                 browser.update(cx, |browser, cx| browser.visit(url, window, cx));
@@ -452,7 +464,7 @@ impl Gray {
             Act::Page(id) => self.show_page(id, window, cx),
             Act::PagePane(id) => {
                 self.pages.pane = Some(id);
-                self.pane = None;
+                self.pane_view.pane = None;
                 self.act(Act::Pane("plugin"), window, cx);
             }
             Act::PageJump(n) => self.page_jump(n, cx),
@@ -490,7 +502,7 @@ impl Gray {
                 }
                 self.home = false;
                 self.settings = None;
-                self.pane = Some("file");
+                self.pane_view.pane = Some("file");
                 self.view_file(path, cx);
                 self.refocus(window, cx);
             }
@@ -509,7 +521,7 @@ impl Gray {
             }
             Act::Placeable => self.open_picker(Kinds::Placeable, window, cx),
             Act::Unpane => {
-                self.pane = None;
+                self.pane_view.pane = None;
                 self.unfollow(true);
                 self.refocus(window, cx);
             }
@@ -540,7 +552,7 @@ impl Gray {
             }
             Act::Split(way) => {
                 self.split = Some((self.at, way));
-                if self.pane.take().is_some() {
+                if self.pane_view.pane.take().is_some() {
                     self.unfollow(true);
                 }
                 return self.open_picker(Kinds::Split, window, cx);
@@ -728,7 +740,7 @@ impl Gray {
             Act::Pick(kind) => return self.open_picker(kind, window, cx),
             Act::Sidebar => {
                 if window.viewport_size().width < px(NARROW) {
-                    self.drawer = !self.drawer;
+                    self.pane_view.drawer = !self.pane_view.drawer;
                 } else {
                     self.sidebar_view.sidebar = !self.sidebar_view.sidebar;
                     self.save_window(cx);
@@ -883,7 +895,7 @@ impl Gray {
             Act::Place(place) => {
                 self.machines.show(place);
                 self.settings = None;
-                self.drawer = window.viewport_size().width < px(NARROW);
+                self.pane_view.drawer = window.viewport_size().width < px(NARROW);
                 self.sidebar_view.sidebar = true;
             }
             Act::Pin(id) => {
@@ -1032,7 +1044,7 @@ impl Gray {
                     .post("background", json!({"type": "background"}));
             }
             Act::StopJob(id) => {
-                self.at = self.jobs_side;
+                self.at = self.pane_view.jobs_side;
                 self.conv_mut().stop_job(&id);
             }
             Act::Slash(line) if line == "btw" && picked == Some(Kinds::Slash) => {

@@ -556,7 +556,7 @@ impl Gray {
             return room;
         }
         let room = match paned {
-            true => room - pane_width(self.pane_width, room),
+            true => room - pane_width(self.pane_view.pane_width, room),
             false => room,
         };
         if self.cramped(&self.grid, room) {

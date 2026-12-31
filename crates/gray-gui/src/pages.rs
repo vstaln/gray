@@ -386,7 +386,7 @@ impl Gray {
 
     fn on_show(&self) -> Vec<Page> {
         let mut out = Vec::new();
-        let pane = self.pane == Some("plugin") && !self.home && !self.zen;
+        let pane = self.pane_view.pane == Some("plugin") && !self.home && !self.zen;
         if pane && self.settings.is_none() {
             out.extend(self.pane_page());
         }

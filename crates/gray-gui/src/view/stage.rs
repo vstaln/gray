@@ -71,7 +71,7 @@ impl Gray {
                 }
             }
             let piece = match id.as_str() {
-                "widget" if side == 0 && !blank && self.pane != Some("widget") => {
+                "widget" if side == 0 && !blank && self.pane_view.pane != Some("widget") => {
                     self.widget.as_ref().map(|text| {
                         printed(text, &ink)
                             .id("widget")
@@ -463,7 +463,7 @@ impl Gray {
                     }
                     let height = f32::from(drag.bounds.bottom() - drag.event.position.y) / scale();
                     let most = f32::from(drag.bounds.size.height) / scale() * 0.7;
-                    this.drawer_height = height.clamp(80., most.max(80.));
+                    this.pane_view.drawer_height = height.clamp(80., most.max(80.));
                     cx.notify();
                 }),
             )
@@ -696,7 +696,7 @@ impl Gray {
             let page = v_flex().size_full().child(self.home_view(hidden, room, cx));
             return motion::slid(SharedString::from(what), page, 10., moves).into_any_element();
         }
-        let Some(open) = self.pane else {
+        let Some(open) = self.pane_view.pane else {
             return div()
                 .size_full()
                 .flex()
@@ -744,7 +744,7 @@ impl Gray {
                                     .label(format!("Waiting for your answer \u{b7} {title}"))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         this.at = side;
-                                        this.pane = None;
+                                        this.pane_view.pane = None;
                                         this.refocus(window, cx);
                                         this.sync(cx);
                                     })),
@@ -754,7 +754,7 @@ impl Gray {
                 .into_any_element();
         }
         let right = self.prefs.pane_right();
-        let width = pane_width(self.pane_width, room);
+        let width = pane_width(self.pane_view.pane_width, room);
         let main = self.grid_view(room - width, cx);
         let inner = self.pane(open, hidden && !right, window, cx);
         let pane = div()
@@ -791,7 +791,7 @@ impl Gray {
                     .on_drag(PaneEdge, |_, _, _, cx| cx.new(|_| gpui_kit::Empty))
                     .on_click(cx.listener(|this, click: &ClickEvent, _, cx| {
                         if click.click_count() == 2 {
-                            this.pane_width = PANE;
+                            this.pane_view.pane_width = PANE;
                             this.save_window(cx);
                             cx.notify();
                         }
@@ -818,7 +818,7 @@ impl Render for Gray {
         if self.tree_of != self.conv_at(0).cwd {
             self.load_tree(cx);
         }
-        if self.pane == Some("changes") {
+        if self.pane_view.pane == Some("changes") {
             self.watch_busy(cx);
         }
         let zen = self.zen && !self.home && self.settings.is_none();
@@ -832,12 +832,12 @@ impl Render for Gray {
             };
         let hidden = !docked;
         let chat = !self.home && self.settings.is_none();
-        let aside = match self.pane.is_some() && chat && full >= TIGHT {
-            true => self.pane_width,
+        let aside = match self.pane_view.pane.is_some() && chat && full >= TIGHT {
+            true => self.pane_view.pane_width,
             false => 0.,
         };
-        self.pages.beside = docked || !zen && self.drawer && !wide;
-        let covered = self.pane.is_some() && !self.home && full < TIGHT;
+        self.pages.beside = docked || !zen && self.pane_view.drawer && !wide;
+        let covered = self.pane_view.pane.is_some() && !self.home && full < TIGHT;
         let veiled = (self.home && !self.boxed, covered, self.conv().loading);
         if self.veiled != veiled {
             self.veiled = veiled;
@@ -845,8 +845,8 @@ impl Render for Gray {
                 cx.on_next_frame(window, |this, window, cx| this.refocus(window, cx));
             }
         }
-        if let Some(browser) = &self.browser {
-            let shown = self.pane == Some("browser")
+        if let Some(browser) = &self.pane_view.browser {
+            let shown = self.pane_view.pane == Some("browser")
                 && !self.home
                 && self.settings.is_none()
                 && plugins::owned(Owner::Browser);
@@ -872,7 +872,11 @@ impl Render for Gray {
                     .child(browser.clone());
             }
         }
-        let shape = (room, self.pane_width, self.pane.is_some());
+        let shape = (
+            room,
+            self.pane_view.pane_width,
+            self.pane_view.pane.is_some(),
+        );
         if self.painted != shape {
             self.painted = shape;
             cx.on_next_frame(window, |_, _, cx| cx.notify());
@@ -911,7 +915,7 @@ impl Render for Gray {
         } else {
             self.stage(false, room, full < TIGHT, window, cx)
         };
-        let drawer = (!zen && self.drawer && !wide).then(|| {
+        let drawer = (!zen && self.pane_view.drawer && !wide).then(|| {
             div()
                 .absolute()
                 .inset_0()
@@ -922,7 +926,7 @@ impl Render for Gray {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _, cx| {
-                        this.drawer = false;
+                        this.pane_view.drawer = false;
                         cx.notify();
                     }),
                 )
@@ -1016,7 +1020,7 @@ impl Render for Gray {
                     } else {
                         x - from
                     };
-                    this.pane_width = pane_width(width, room);
+                    this.pane_view.pane_width = pane_width(width, room);
                     cx.notify();
                 }),
             )

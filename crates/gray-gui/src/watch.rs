@@ -422,12 +422,12 @@ impl Gray {
             this.side_of(key).is_some()
                 && this.known(key).is_some_and(|c| c.follow == Follow::Shown)
         };
-        let ours = self.pane == Some("live") && self.watch.code.is_some();
+        let ours = self.pane_view.pane == Some("live") && self.watch.code.is_some();
         if ours && self.watch.code.is_some_and(|key| shown(self, key)) {
             return;
         }
         if ours {
-            self.pane = None;
+            self.pane_view.pane = None;
             self.watch.code = None;
         }
         let full = f32::from(window.viewport_size().width) / scale();
@@ -436,10 +436,10 @@ impl Gray {
         } else {
             0.
         };
-        let room = full - side - self.pane_width;
+        let room = full - side - self.pane_view.pane_width;
         let fits = full >= TIGHT && room >= LEAST * self.grid.across() as f32;
-        if self.pane.is_none() && self.prefs.follows() && fits && shown(self, key) {
-            self.pane = Some("live");
+        if self.pane_view.pane.is_none() && self.prefs.follows() && fits && shown(self, key) {
+            self.pane_view.pane = Some("live");
             self.watch = Watch {
                 code: Some(key),
                 ..Watch::default()
@@ -468,7 +468,7 @@ impl Gray {
             step,
             ..Watch::default()
         };
-        if self.pane != Some("live") || self.home || self.settings.is_some() {
+        if self.pane_view.pane != Some("live") || self.home || self.settings.is_some() {
             self.act(Act::Pane("live"), window, cx);
         }
         cx.notify();
@@ -764,7 +764,7 @@ impl Gray {
                     Diff::new(&state)
                         .header_visible(false)
                         .hunk_separator(DiffHunkSeparator::LineInfo)
-                        .line_number(self.pane_width >= crate::changes::NUMBERED)
+                        .line_number(self.pane_view.pane_width >= crate::changes::NUMBERED)
                         .soft_wrap(true)
                         .border_0()
                         .bg(transparent_black())

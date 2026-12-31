@@ -1230,8 +1230,8 @@ impl Gray {
         {
             open.update(cx, |state, cx| state.set_open(false, cx));
             self.refocus(window, cx);
-        } else if let Some(browser) = &self.browser
-            && self.pane == Some("browser")
+        } else if let Some(browser) = &self.pane_view.browser
+            && self.pane_view.pane == Some("browser")
             && !self.home
             && self.settings.is_none()
             && browser.update(cx, |browser, cx| browser.escape(window, cx))
@@ -1243,10 +1243,10 @@ impl Gray {
             cx.notify();
         } else if self.conv().running && !self.home {
             self.act(Act::Stop, window, cx);
-        } else if self.drawer {
-            self.drawer = false;
+        } else if self.pane_view.drawer {
+            self.pane_view.drawer = false;
             cx.notify();
-        } else if self.pane.is_some() && !self.home {
+        } else if self.pane_view.pane.is_some() && !self.home {
             self.act(Act::Unpane, window, cx);
         } else if self.zen {
             self.zen = false;
@@ -1267,7 +1267,7 @@ impl Gray {
             self.home = false;
             self.settings = None;
         }
-        self.drawer = false;
+        self.pane_view.drawer = false;
         self.near = false;
         if matches!(kind, Kinds::Efforts | Kinds::Part(_)) {
             self.settings = None;

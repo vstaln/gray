@@ -997,7 +997,7 @@ impl Gray {
         let conv = self.conv();
         let (key, cwd) = (conv.key, conv.cwd.clone());
         let full = f32::from(window.viewport_size().width) / scale();
-        let covered = full < TIGHT && self.pane.is_some() && !self.choosing();
+        let covered = full < TIGHT && self.pane_view.pane.is_some() && !self.choosing();
         if covered {
             self.act(Act::Unpane, window, cx);
         }
@@ -1062,7 +1062,7 @@ impl Gray {
             div()
                 .relative()
                 .flex_none()
-                .h(px(self.drawer_height))
+                .h(px(self.pane_view.drawer_height))
                 .max_h(relative(0.7))
                 .border_t_1()
                 .border_color(ink.line)

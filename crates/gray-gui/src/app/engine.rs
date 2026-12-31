@@ -251,7 +251,7 @@ impl Gray {
                 if row["name"] == "bash" {
                     conv.ask_jobs();
                 }
-                if side == Some(0) && self.pane == Some("changes") {
+                if side == Some(0) && self.pane_view.pane == Some("changes") {
                     self.refresh_changes(cx);
                 }
             }
