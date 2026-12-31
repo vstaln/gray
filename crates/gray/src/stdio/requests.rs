@@ -3,9 +3,9 @@ use std::sync::atomic::Ordering;
 use serde_json::{Value, json};
 
 use crate::config::Config;
-use crate::session_store::{JsonlSessionStore, default_root};
 use crate::setup::accounts;
 use crate::setup::catalog::Fallback;
+use gray_sessions::session_store::{JsonlSessionStore, default_root};
 
 use super::{
     CURRENT_REQ, LAST_USAGE, Session, emit_result, emit_say, lock, mark_turn_interrupted,
@@ -658,7 +658,7 @@ pub(crate) async fn relocate(v: &Value, id: &Value) {
     };
     let store = JsonlSessionStore::new(root);
     match store
-        .relocate(&crate::session_store::SessionId::new(session), dir)
+        .relocate(&gray_sessions::session_store::SessionId::new(session), dir)
         .await
     {
         Ok(()) => emit_result(id, true, json!({"session": session, "cwd": dir})),
@@ -681,8 +681,8 @@ pub(crate) async fn history(
         anyhow::bail!("history needs session");
     };
     let root = default_root().ok_or_else(|| anyhow::anyhow!("session store unavailable"))?;
-    let sid = crate::session_store::SessionId::new(&target);
-    let interrupts = crate::session_store::read_interrupts(&root, &sid);
+    let sid = gray_sessions::session_store::SessionId::new(&target);
+    let interrupts = gray_sessions::session_store::read_interrupts(&root, &sid);
     let frozen = std::fs::read(root.join(format!("{target}.system.json")))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())

@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, watch};
 use super::{Hub, line, lock};
 use crate::Cli;
 use crate::config::Config;
-use crate::session_store::{JsonlSessionStore, SessionId, default_root};
+use gray_sessions::session_store::{JsonlSessionStore, SessionId, default_root};
 
 const MOST_ROWS: usize = 50_000;
 const MOST_BYTES: usize = 32 * 1024 * 1024;
@@ -590,7 +590,7 @@ impl Chat {
         let saved = async {
             let root = default_root().context("there is no place for saved chats")?;
             let id = SessionId::new(session.as_deref().unwrap_or_default());
-            let interrupts = crate::session_store::read_interrupts(&root, &id);
+            let interrupts = gray_sessions::session_store::read_interrupts(&root, &id);
             let window = crate::stdio::history::chosen_window(&root, id.as_str());
             let entries = JsonlSessionStore::new(root).read_transcript(&id).await?;
             let mut items = crate::stdio::history::items(&entries, &interrupts);

@@ -380,7 +380,7 @@ impl Tui {
             .and_then(|cut| {
                 history[..=cut]
                     .iter()
-                    .rposition(|m| crate::session_store::real_user_text(m).is_some())
+                    .rposition(|m| gray_sessions::session_store::real_user_text(m).is_some())
             })
             .unwrap_or(0);
         if start > 0 {

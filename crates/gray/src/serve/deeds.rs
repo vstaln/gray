@@ -11,7 +11,7 @@ use tokio::process::Command;
 
 use super::Hub;
 use crate::repl::dispatch::export_markdown;
-use crate::session_store::{
+use gray_sessions::session_store::{
     JsonlSessionStore, SessionId, SessionMeta, default_root, valid_session_id, write_title,
 };
 

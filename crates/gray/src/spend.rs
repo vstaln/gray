@@ -140,7 +140,7 @@ fn note(session: &str, provider: &str, model: &str, usage: &Usage, request: bool
             .unwrap_or_else(|e| e.into_inner())
             .clone()
             .filter(|_| provider.contains(':')),
-        helper: crate::session_store::session_origin_from_env().is_some(),
+        helper: gray_sessions::session_store::session_origin_from_env().is_some(),
         request,
         tokens: Tokens::of(usage),
     };

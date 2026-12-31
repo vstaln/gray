@@ -3,12 +3,12 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::session_store::{JsonlSessionStore, SessionId, SessionMeta};
 use gray_core::agent::{Agent, ToolContext};
 use gray_core::event::AgentEvent;
 use gray_core::input::{InputEnvelope, InputError};
 use gray_core::message::Message;
 use gray_core::redaction::{redact_for_disclosure, redact_message};
+use gray_sessions::session_store::{JsonlSessionStore, SessionId, SessionMeta};
 
 use crate::build_agent_plain;
 use crate::config::Config;
@@ -410,8 +410,8 @@ async fn run_print_mode_json_message(
                 row["hint"] = hint.into();
             }
 
-            if let Some(crate::session_store::SessionError::Locked { pid, .. }) =
-                error.downcast_ref::<crate::session_store::SessionError>()
+            if let Some(gray_sessions::session_store::SessionError::Locked { pid, .. }) =
+                error.downcast_ref::<gray_sessions::session_store::SessionError>()
             {
                 row["message"] = error.to_string().into();
                 if let Some(pid) = pid {
@@ -473,8 +473,8 @@ pub struct PrintFailure {
 impl PrintFailure {
     pub fn of(error: &anyhow::Error) -> Self {
         if matches!(
-            error.downcast_ref::<crate::session_store::SessionError>(),
-            Some(crate::session_store::SessionError::Locked { .. })
+            error.downcast_ref::<gray_sessions::session_store::SessionError>(),
+            Some(gray_sessions::session_store::SessionError::Locked { .. })
         ) {
             return Self {
                 code: "session_locked",
@@ -1219,7 +1219,7 @@ async fn run_print_inner(
     let (resume_target, needs_maintain): (Option<SessionId>, bool) = match session {
         Some(raw)
             if json.is_some()
-                && crate::session_store::valid_session_id(raw)
+                && gray_sessions::session_store::valid_session_id(raw)
                 && store.exists_on_disk(&SessionId::new(raw)).await =>
         {
             (Some(SessionId::new(raw)), true)
@@ -1350,7 +1350,7 @@ async fn run_print_inner(
                     cwd.clone(),
                     config.model.as_deref().unwrap_or("unset"),
                 )
-                .with_origin(crate::session_store::print_session_origin()),
+                .with_origin(gray_sessions::session_store::print_session_origin()),
             )
             .await?;
 

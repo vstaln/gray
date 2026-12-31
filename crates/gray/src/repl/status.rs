@@ -70,7 +70,7 @@ impl SessionTotals {
     }
 
     pub(crate) fn from_entries(
-        entries: &[crate::session_store::SessionEntry],
+        entries: &[gray_sessions::session_store::SessionEntry],
         model: &str,
     ) -> Self {
         crate::setup::context::warm_rates_from_disk_cache();

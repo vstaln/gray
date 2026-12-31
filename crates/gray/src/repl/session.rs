@@ -423,8 +423,8 @@ pub(crate) async fn handle_resume(
         Ok(guard) => guard,
         Err(e) => {
             let msg = match &e {
-                crate::session_store::SessionError::Locked { id, pid } => {
-                    crate::session_store::SessionError::locked_notice(id, *pid)
+                gray_sessions::session_store::SessionError::Locked { id, pid } => {
+                    gray_sessions::session_store::SessionError::locked_notice(id, *pid)
                 }
                 _ => e.to_string(),
             };
@@ -599,7 +599,7 @@ pub(crate) async fn persist_turn_messages(
                 )
                 .await
             {
-                use crate::session_store::SessionError;
+                use gray_sessions::session_store::SessionError;
                 let retryable = matches!(
                     &e,
                     SessionError::Io(_) | SessionError::Corrupt { .. } | SessionError::NotFound(_)
@@ -644,7 +644,7 @@ pub(crate) async fn ensure_session_state(
             cwd.to_path_buf(),
             config.model.clone().unwrap_or_else(|| "unset".into()),
         )
-        .with_origin(crate::session_store::session_origin_from_env());
+        .with_origin(gray_sessions::session_store::session_origin_from_env());
         if let Err(e) = store.create(meta).await {
             log::warn!(target: "gray_session", "session create failed: {e}");
         }
@@ -1316,7 +1316,7 @@ async fn save_full_history(
             Ok(())
         }
         Err(error) => {
-            use crate::session_store::SessionError;
+            use gray_sessions::session_store::SessionError;
             let retryable = matches!(
                 &error,
                 SessionError::Io(_) | SessionError::Corrupt { .. } | SessionError::NotFound(_)
@@ -1350,7 +1350,7 @@ async fn save_full_history(
 }
 
 async fn remint_missing_session(state: &SessionState) -> bool {
-    use crate::session_store::SessionMeta;
+    use gray_sessions::session_store::SessionMeta;
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/tmp"));
     let meta = SessionMeta::new(
         state.session_id.clone(),
@@ -1358,10 +1358,10 @@ async fn remint_missing_session(state: &SessionState) -> bool {
         cwd,
         "reminted",
     )
-    .with_origin(crate::session_store::session_origin_from_env());
+    .with_origin(gray_sessions::session_store::session_origin_from_env());
     match state.store.create(meta).await {
         Ok(_) => true,
-        Err(crate::session_store::SessionError::AlreadyExists(_)) => true,
+        Err(gray_sessions::session_store::SessionError::AlreadyExists(_)) => true,
         Err(_) => false,
     }
 }

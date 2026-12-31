@@ -8,8 +8,8 @@ use crate::composer::transcript::{
     split_synthetic_prompt,
 };
 use crate::config::Config;
-use crate::session_store::{Interrupt, SessionEntry, is_synthetic_user_text};
 use gray_core::{ContentBlock, Role};
+use gray_sessions::session_store::{Interrupt, SessionEntry, is_synthetic_user_text};
 
 pub(crate) fn tool_call_view(name: &str, args: &Value) -> (String, Value) {
     if gray_core::kit::is_kit_name(name)

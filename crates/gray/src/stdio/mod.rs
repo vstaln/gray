@@ -17,10 +17,10 @@ use protocol::{Event, Request};
 
 use crate::config::Config;
 use crate::repl::{self, SessionState, SessionTotals};
-use crate::session_store::{JsonlSessionStore, SessionId, SessionMeta, default_root};
 use gray_core::agent::Agent;
 use gray_core::event::Usage;
 use gray_core::message::Message;
+use gray_sessions::session_store::{JsonlSessionStore, SessionId, SessionMeta, default_root};
 
 pub(crate) use events::{
     emit, emit_ask, emit_panel, emit_picker, emit_say, emit_say_card, emit_say_in_turn,
@@ -900,7 +900,7 @@ pub async fn run_stdio_mode(
     type Resumed = (
         SessionId,
         SessionMeta,
-        Vec<crate::session_store::SessionEntry>,
+        Vec<gray_sessions::session_store::SessionEntry>,
         JsonlSessionStore,
     );
     let mut loaded: Option<Resumed> = None;
@@ -923,7 +923,7 @@ pub async fn run_stdio_mode(
         let mut best: Option<(
             SessionId,
             SessionMeta,
-            Vec<crate::session_store::SessionEntry>,
+            Vec<gray_sessions::session_store::SessionEntry>,
         )> = None;
         if let Some(c) = cwd_now.as_deref()
             && let Some(rid) = store.recall_validated(c).await

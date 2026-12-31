@@ -843,7 +843,7 @@ pub(crate) async fn dispatch_command(
                                         say(shared, "plugins changed, reloaded");
                                     }
                                 }
-                                let pending = crate::session_store::default_root()
+                                let pending = gray_sessions::session_store::default_root()
                                     .and_then(|r| r.parent().map(|h| h.join("pending-resume")));
                                 if let Some(path) = pending
                                     && let Ok(sid) = std::fs::read_to_string(&path)
