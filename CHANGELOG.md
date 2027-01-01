@@ -9,7 +9,7 @@
 - **Plugins can draw live pages in the desktop app:** games, maps and instruments that move and take the mouse and keyboard. `docs/plugins.md` shows how.
 - **`gray plugin docs` prints how to write a plugin,** so an agent can look it up offline.
 - **A usage tab, as an optional plugin:** plan limits, how full the chat is, memory and disk in the desktop app's side panel. Install it from `examples/plugins/usage`.
-- **Watch, as an optional plugin:** say "watch my pull request" and the chat is woken when a check fails, all checks pass, someone reviews or comments, or it is merged. Looking costs no tokens. It needs GitHub's `gh` and the gateway plugin. Install it from `examples/plugins/watch`.
+- **Watch, as an optional plugin:** say "watch my pull request" and the chat is woken when a check fails, all checks pass, someone reviews or comments, or it is merged. Say "tell me when this page changes" for web pages, prices and feeds. Looking costs no tokens. It needs the gateway plugin, and GitHub's `gh` for pull requests. Install it from `examples/plugins/watch`.
 - **Chats take one line in the desktop app,** with the title and the time, so about a third more fit. A chat that works or waits for you keeps a second line that says what it is doing or asking. Point at a chat to archive it in one click. Settings > Layout > Sidebar brings back the line with the model and folder.
 
 ### Changed

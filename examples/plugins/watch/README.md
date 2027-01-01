@@ -1,7 +1,8 @@
 # Watch
 
-Say "watch my pull request" in any chat. The chat is woken when the pull request
-needs it, and nothing runs in between: the looks cost no tokens.
+Say "watch my pull request" in any chat, or "tell me when this price drops". The
+chat is woken when there is news, and nothing runs in between: the looks cost no
+tokens.
 
 It is off until you install it, from a copy of this repository:
 
@@ -9,11 +10,13 @@ It is off until you install it, from a copy of this repository:
 gray plugin install examples/plugins/watch/gray-watch
 ```
 
-It needs Python 3, [GitHub's `gh`](https://cli.github.com) signed in, and the
-`gateway` plugin running (`gray gateway status`), which does the looking every
-five minutes. Gray does not run scheduled work on Windows itself yet.
+It needs Python 3 and the `gateway` plugin running (`gray gateway status`), which
+does the looking. Pull requests also need [GitHub's `gh`](https://cli.github.com),
+signed in. Gray does not run scheduled work on Windows itself yet.
 
-## What wakes the chat
+## Pull requests
+
+Looked at every five minutes. The chat is woken when:
 
 - a check fails, or all checks pass
 - someone reviews it or comments on it
@@ -22,6 +25,21 @@ five minutes. Gray does not run scheduled work on Windows itself yet.
 
 Say what you want done with the news, such as "watch PR 12 and fix what fails".
 Without that, Gray tells you what happened and changes nothing.
+
+## Pages and feeds
+
+Looked at every half hour, or as often as you say, down to five minutes. An RSS or
+Atom feed gives news for each new entry. A web page gives news when its text
+changes, with the lines that went and the lines that came.
+
+Busy pages change all the time. Name the words to stay near, such as "watch the
+lines around Price", and the rest of the page is left alone.
+
+Pages are read without a browser and without your sign-ins, so text that a page's
+scripts add later is missed. You are told when you set the watch if that leaves
+nothing to see.
+
+## With the app closed
 
 With the app closed, news for a chat waits until you open that chat. It all
 arrives then, in one message.
@@ -33,13 +51,13 @@ arrives then, in one message.
   run commands. You get a count with the next news. Ask to include everyone to
   change that for one pull request.
 - **Your own comments,** because Gray posts under your name too.
-- **More than 20 wakes a day** for one pull request. The rest waits until tomorrow.
+- **More than 20 wakes a day** for one pull request, or 6 for one page. The rest waits until tomorrow.
 
 ## When something is wrong
 
-The **Watching** page in the sidebar shows every watched pull request, when it
-was last looked at, and a button to stop. If GitHub refuses three looks in a
-row, the chat is told once. Being offline is not reported.
+The **Watching** page in the sidebar shows everything that is watched,
+when it was last looked at, and a button to stop. If a site refuses three looks in
+a row, or does not answer for a day, the chat is told once.
 
 Each watch is a folder in `~/.gray/watch`. `gray plugin remove watch` leaves
 them, and a watch whose plugin is gone says so once.
