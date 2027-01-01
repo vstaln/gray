@@ -5,7 +5,7 @@ import {log} from "./site.mjs";
 
 const which = process.env.BROWSER ?? "chromium";
 const binary = {chromium: "chromium", chrome: "google-chrome"}[which];
-const plugin = fs.realpathSync("examples/plugins/mybrowser/gray-mybrowser");
+const plugin = fs.realpathSync("examples/plugins/mybrowser/target/release/gray-mybrowser");
 const OUT = "/tmp/out";
 fs.mkdirSync(OUT, {recursive: true});
 const cfg = "/tmp/cfg", profile = `${cfg}/${binary}`;

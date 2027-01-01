@@ -3,12 +3,12 @@
 Ask "where is my order?" and Gray looks it up in the browser you already use,
 signed in as you. You say which sites it may use. When a site needs you, it waits.
 
-It works in Chrome, Edge, Brave, Vivaldi and Chromium on Linux and Mac. It needs
-Python 3 and nothing else, and is off until you install it, from a copy of this
-repository:
+It works in Chrome, Edge, Brave, Vivaldi and Chromium on Linux and Mac. It is off
+until you build and install it, from a copy of this repository:
 
 ```sh
-gray plugin install examples/plugins/mybrowser/gray-mybrowser
+cargo build --release --locked --manifest-path examples/plugins/mybrowser/Cargo.toml
+gray plugin install examples/plugins/mybrowser/target/release/gray-mybrowser
 gray mybrowser setup
 ```
 
