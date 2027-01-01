@@ -29,7 +29,7 @@ console.log(sh(`find "${cfg}" -name '*.json' | head; cat "${cfg}/${binary}/Nativ
 const ext = "/tmp/gray home/mybrowser/extension";
 
 const args = [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--no-sandbox",
-  "--host-resolver-rules=MAP *.test 127.0.0.1:8000", APP ? "--window-size=860,860" : "--window-size=1200,800", APP ? "--window-position=880,10" : "--window-position=20,20", "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable",
+  "--host-resolver-rules=MAP *.test 127.0.0.1:8000", "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable",
   "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "about:blank"];
 const browser = spawn(which === "chrome" ? "/opt/google/chrome/chrome" : binary, args, {env: {...env, XDG_CONFIG_HOME: "/tmp/elsewhere"}, stdio: ["ignore", "ignore", fs.openSync(`${OUT}/browser.log`, "w"), "pipe", "pipe"], detached: true});
 let pipeId = 0;
@@ -53,6 +53,12 @@ if (!hi) { shot("no-browser"); console.log(fs.readFileSync(`${OUT}/browser.log`,
 const added = await cdp("Extensions.loadUnpacked", {path: ext});
 console.log("extension", added);
 
+{
+  await sleep(3000);
+  const t = (await cdp("Target.getTargets")).targetInfos.find((t) => t.type === "page");
+  const {windowId} = await cdp("Browser.getWindowForTarget", {targetId: t.targetId});
+  console.log(await cdp("Browser.setWindowBounds", {windowId, bounds: APP ? {left: 875, top: 5, width: 870, height: 850} : {left: 20, top: 20, width: 1200, height: 800}}));
+}
 const targets = async () => (await cdp("Target.getTargets", {filter: [{}]})).targetInfos;
 const sessions = new Map();
 async function attach(t) {
