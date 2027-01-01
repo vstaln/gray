@@ -527,6 +527,12 @@ impl Gray {
             .filter(|c| c["sign_in"] == true)
             .map(|c| text_of(c, "name"))
             .collect();
+        self.picking.plugged = rows
+            .into_iter()
+            .flatten()
+            .filter(|c| c["source"] == "plugin" && c["sign_in"] != true)
+            .map(|c| text_of(c, "name"))
+            .collect();
         self.picking.commands = rows
             .into_iter()
             .flatten()
@@ -1094,6 +1100,7 @@ impl Gray {
             "terminal": self.pane_view.drawer_height,
             "pinned": self.sidebar_view.pinned,
             "models": self.recent,
+            "commands": self.picking.used,
             "archived": self.archived,
             "snoozed": snooze::written(&self.snoozed),
             "tabs": tabs,

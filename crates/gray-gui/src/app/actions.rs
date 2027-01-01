@@ -2,6 +2,9 @@ use super::*;
 
 #[derive(Clone)]
 pub enum Act {
+    /// A row of the slash menu: the command, and what it does.
+    Command(String, Box<Act>),
+    AllCommands,
     New,
     Main,
     Repo(PathBuf),
@@ -375,6 +378,19 @@ impl Gray {
     }
 
     pub fn act(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        let act = match act {
+            Act::Command(name, act) => {
+                self.ran(name, cx);
+                *act
+            }
+            Act::AllCommands => {
+                if let Some(picker) = &mut self.picking.picker {
+                    picker.lane = picker::ALL.into();
+                }
+                return self.filter(cx);
+            }
+            act => act,
+        };
         if let Act::StopSubagents(runs) = act {
             return self.stop_subagents(self.at, runs, cx);
         }
@@ -641,7 +657,7 @@ impl Gray {
                 self.stop_elsewhere(self.at, window, cx)
             }
             Act::Stop => self.stop_chat(key, window, cx),
-            Act::StopSubagents(_) => {}
+            Act::StopSubagents(_) | Act::Command(..) | Act::AllCommands => {}
             Act::Background => {
                 self.conv_mut()
                     .post("background", json!({"type": "background"}));

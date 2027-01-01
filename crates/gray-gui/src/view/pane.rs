@@ -540,6 +540,17 @@ impl Gray {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(button)
             });
+            let menu = picker.kind == Kinds::Slash;
+            let quiet = menu
+                && i != picker.at
+                && picker
+                    .shown
+                    .iter()
+                    .any(|c| matches!(c.act, Act::AllCommands));
+            let title = match menu && picker.slash_cmd.is_none() {
+                true => choice.title.trim_start_matches('/').to_string(),
+                false => choice.title.clone(),
+            };
             let slash = choice.title.starts_with('/') && !choice.detail.is_empty();
             let heading = (choice.group != group).then_some(choice.group);
             group = choice.group;
@@ -572,7 +583,7 @@ impl Gray {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.act(act.clone(), window, cx)
                             }))
-                            .when(!fonts && !split && !models, |s| {
+                            .when(!fonts && !split && !models && !menu, |s| {
                                 s.child(Icon::new(choice.icon).size(px(16.)).text_color(ink.mute))
                             })
                             .children(logo)
@@ -581,7 +592,7 @@ impl Gray {
                                     .min_w_0()
                                     .when(slash, |s| s.flex_none().max_w(relative(0.5)))
                                     .when(!slash, |s| s.flex_1())
-                                    .child(div().truncate().child(choice.title.clone()))
+                                    .child(div().truncate().child(title))
                                     .children(
                                         match &choice.act {
                                             Act::Subagent(run) => self.about_subagent(run),
@@ -616,6 +627,9 @@ impl Gray {
                                         .when(!slash, |s| s.flex_none().max_w(relative(share)))
                                         .when(agents, |s| s.w(px(190.)))
                                         .truncate()
+                                        .when(quiet, |s| {
+                                            s.invisible().group_hover("choice", |s| s.visible())
+                                        })
                                         .when(matches!(choice.act, Act::Folder(_)), |s| {
                                             s.text_ellipsis_start()
                                         })
@@ -623,6 +637,10 @@ impl Gray {
                                         .text_color(ink.mute)
                                         .child(choice.detail.clone()),
                                 )
+                            })
+                            .when(matches!(choice.act, Act::AllCommands), |s| {
+                                let more = Icon::new(choice.icon).size(px(14.));
+                                s.child(more.text_color(ink.mute))
                             })
                             .when(models && choice.icon == GIcon::Check, |s| {
                                 s.child(Icon::new(GIcon::Check).size(px(14.)))

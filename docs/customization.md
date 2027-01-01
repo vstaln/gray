@@ -437,6 +437,12 @@ the chosen one above anything already in the box. The shortcut is named
 `history`. That list is the one Gray in a terminal uses,
 `~/.gray/history.jsonl`.
 
+### The slash menu
+
+Typing `/` shows four commands from plugins and four of Gray's own. The ones you
+run most come first, and a description shows for the row you are on. Keep typing
+to search every command, or pick All commands for the whole list.
+
 ### Undo to a message
 
 Undo to here, beside Copy and Edit on a message you sent, takes that message and

@@ -8,6 +8,7 @@
 
 ### Changed
 - `/reload` also reloads plugins.
+- **The slash menu in the desktop app opens short:** four commands from plugins and four of Gray's own, the ones you run most first, and a row for all of them. Typing still searches every command.
 
 ## [0.3.0] - 2026-12-31
 
