@@ -54,6 +54,7 @@ import id.alignment.gray.screens.home.Heading
 import id.alignment.gray.screens.home.HomeDoors
 import id.alignment.gray.screens.home.Listed
 import id.alignment.gray.screens.home.RenameSheet
+import id.alignment.gray.screens.home.RoutinesScreen
 import id.alignment.gray.screens.home.SearchScreen
 import id.alignment.gray.screens.home.Shelf
 import id.alignment.gray.screens.home.Tabs
@@ -217,15 +218,16 @@ class ChatsScreen : Screen() {
             if (!wire.looking) put("new", Door("New", Icons.Plus) { tabs.fresh(nav) })
             put("search", Door("Search", Icons.Search) { nav.push(SearchScreen(wire, null)) })
             put("inbox", Door("Activity", Icons.Inbox) { nav.push(ActivityScreen(wire)) })
+            if (!wire.looking) put("routines", Door("Routines", Icons.Clock) { nav.push(RoutinesScreen(wire)) })
             HomeDoors.folders?.takeIf { !wire.looking }?.let { put("projects", Door("Projects", Icons.Folder) { nav.push(it(wire)) }) }
             HomeDoors.plugins?.let { put("plugins", Door("Plugins", Icons.Plug) { nav.push(it()) }) }
         }
         val order = Shelf.of(wire).items
-        if (order.isEmpty()) return listOfNotNull(made["new"], made["search"]) + pages
+        if (order.isEmpty()) return listOfNotNull(made["new"], made["search"], made["routines"]) + pages
         val own = order.mapNotNull { id ->
             made[id] ?: id.takeIf { it.startsWith('/') && !wire.looking }?.let { Door(it, Icons.SquareTerminal) { tabs.fresh(nav, text = "$id ") } }
         }
-        return (if (made.getValue("search") in own) own else own + made.getValue("search")) + pages
+        return own + listOfNotNull(made["search"], made["routines"]).filter { it !in own } + pages
     }
 }
 
