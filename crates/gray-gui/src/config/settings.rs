@@ -19,6 +19,7 @@ use crate::config::prefs::{
 };
 use crate::extend::pages;
 use crate::extend::plugins::{self, Details, Field, Offer, Owner};
+use crate::extend::skills;
 use crate::extend::views::{self, Place};
 use crate::look::gallery::miniature;
 use crate::look::theme::{Ink, Mode, Skin, hex, ink, titled};
@@ -1054,7 +1055,7 @@ impl Gray {
             return spinner(ink.mute).into_any_element();
         }
         let owned = |p: &plugins::Plugin| plugins::covers(&p.name, &name);
-        if self.plugin_page.plugins.iter().any(owned) {
+        if offer.owned || self.plugin_page.plugins.iter().any(owned) {
             return Icon::new(GIcon::Check)
                 .size(px(17.))
                 .text_color(ink.mute)
@@ -1150,17 +1151,17 @@ impl Gray {
                     .text_size(ink.size(13.))
                     .text_color(ink.mute)
                     .child(offer.summary.clone())
-                    .children(offer.maker.as_ref().map(|maker| {
-                        let checked = if offer.trusted { "" } else { "not " };
-                        div()
-                            .text_color(ink.text)
-                            .child(format!("By {maker}, {checked}checked by Gray"))
-                    })),
+                    .children(
+                        (offer.made.clone()).map(|made| div().text_color(ink.text).child(made)),
+                    ),
             )
     }
 
     fn shelves(&self, find: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let offers = &self.plugin_page.offers;
+        let offers = match self.skills {
+            true => &self.plugin_page.skills,
+            false => &self.plugin_page.offers,
+        };
         let mut out = v_flex().pt(ink.gap(8.)).gap(ink.gap(20.));
         let mut shown: Vec<&Offer> = Vec::new();
         if !find.is_empty() {
@@ -1170,6 +1171,27 @@ impl Gray {
                 .collect();
             found.sort_by_key(|(rank, _)| *rank);
             shown.extend(found.into_iter().map(|(_, o)| o));
+        } else if self.skills {
+            if !plugins::owned(Owner::Skills) {
+                out = out.child(
+                    h_flex()
+                        .gap(px(12.))
+                        .p(px(16.))
+                        .bg(ink.frame)
+                        .rounded(ink.round)
+                        .child(div().flex_1().child(
+                            "Gray reads skills through Essentials, which is off or not installed.",
+                        ))
+                        .child(
+                            Button::new("skills-need")
+                                .label("Show Essentials")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.act(Act::Details(Some("essentials".into())), window, cx)
+                                })),
+                        ),
+                );
+            }
+            shown.extend(offers);
         } else {
             let kinds = plugins::categories().map(|(id, title)| (title, id));
             let aisles = [("All", "")].into_iter().chain(kinds);
@@ -1185,7 +1207,12 @@ impl Gray {
             }
         }
         if shown.is_empty() {
-            return out.child(self.no_plugins("No plugins found", "Clear search", Act::Unfind, cx));
+            let none = if self.skills {
+                "No skills found"
+            } else {
+                "No plugins found"
+            };
+            return out.child(self.no_plugins(none, "Clear search", Act::Unfind, cx));
         }
         let cards = shown.into_iter().map(|o| self.offer_card(o, ink, cx));
         out.child(
@@ -1223,7 +1250,8 @@ impl Gray {
     }
 
     fn plugin_details(&self, of: &Details, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let Some(offer) = self.plugin_page.offers.iter().find(|o| o.name == of.name) else {
+        let mut offers = (self.plugin_page.offers.iter()).chain(&self.plugin_page.skills);
+        let Some(offer) = offers.find(|o| o.name == of.name) else {
             let back = Act::Details(None);
             return self.no_plugins("No plugin has that name", "All plugins", back, cx);
         };
@@ -1238,8 +1266,18 @@ impl Gray {
                     )
                     .into_any_element()
             }
+            _ if skills::removable(&of.name) && !self.plugin_page.busy.contains(&of.name) => {
+                let act = Act::Change("remove", of.name.clone());
+                Button::new("remove-skill")
+                    .label("Remove")
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)),
+                    )
+                    .into_any_element()
+            }
             _ => self.offer_end(offer, ink, cx),
         };
+        let skill = of.name.starts_with(skills::KIND);
         let heading = v_flex()
             .flex_1()
             .min_w_0()
@@ -1280,11 +1318,17 @@ impl Gray {
             ),
             (
                 "Access",
-                text("Everything you can do on this computer".into()),
+                text(match skill {
+                    true => {
+                        "Instructions and scripts for your agent, which can do what you can".into()
+                    }
+                    false => "Everything you can do on this computer".into(),
+                }),
             ),
             ("Needs", text(of.needs.join(", "))),
             ("Commands", text(of.commands.join(", "))),
             ("Version", text(of.version.clone())),
+            ("License", text(of.license.clone())),
             ("Code", source),
         ];
         let facts = facts
@@ -1311,7 +1355,11 @@ impl Gray {
                     Button::new("all-plugins")
                         .ghost()
                         .icon(Icon::new(GIcon::ChevronLeft))
-                        .label("All plugins")
+                        .label(if self.skills {
+                            "All skills"
+                        } else {
+                            "All plugins"
+                        })
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.act(Act::Details(None), window, cx)
                         })),
@@ -1424,8 +1472,12 @@ impl Gray {
         if let Some(details) = &self.plugin_page.details {
             return self.plugin_details(details, ink, cx);
         }
-        let places = [("Installed", false), ("Browse", true)]
-            .map(|(name, on)| (name.to_string(), self.shelf == on, Act::Shelf(on)));
+        let places = [
+            ("Installed", !self.shelf, Act::Shelf(false)),
+            ("Browse", self.shelf && !self.skills, Act::Shelf(true)),
+            ("Skills", self.shelf && self.skills, Act::Skills),
+        ]
+        .map(|(name, on, act)| (name.to_string(), on, act));
         let mut out = v_flex().pt(ink.gap(16.)).child(
             h_flex()
                 .pb(ink.gap(8.))

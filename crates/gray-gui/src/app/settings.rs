@@ -6,6 +6,7 @@ pub struct PluginPage {
     pub optioned: BTreeSet<String>,
     pub parts: HashMap<String, Vec<plugins::Part>>,
     pub offers: Vec<plugins::Offer>,
+    pub skills: Vec<plugins::Offer>,
     pub confirm: Option<(&'static str, String)>,
     pub details: Option<plugins::Details>,
     pub scroll: ScrollHandle,
@@ -213,6 +214,7 @@ impl Gray {
     pub fn replug(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.plugin_page.plugins = plugins::list();
         self.plugin_page.offers = plugins::offers();
+        self.plugin_page.skills = crate::extend::skills::offers();
         actions::reload(cx);
         pages::reload();
         crate::art::brands::reload();

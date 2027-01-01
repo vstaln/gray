@@ -104,6 +104,7 @@ pub enum Act {
     Change(&'static str, String),
     Shelf(bool),
     Aisle(&'static str),
+    Skills,
     Details(Option<String>),
     Unfind,
     Confirm(Option<(&'static str, String)>),
@@ -641,11 +642,18 @@ impl Gray {
             Act::Change(verb, name) => self.change_plugin(verb, name, window, cx),
             Act::Shelf(on) => {
                 self.shelf = on;
+                self.skills = false;
                 self.plugin_page.details = None;
                 cx.notify();
             }
             Act::Aisle(id) => {
                 self.aisle = id;
+                cx.notify();
+            }
+            Act::Skills => {
+                self.shelf = true;
+                self.skills = true;
+                self.plugin_page.details = None;
                 cx.notify();
             }
             Act::Unfind => self
@@ -1088,6 +1096,7 @@ impl Gray {
             .finder
             .update(cx, |i, cx| i.set_value(title, window, cx));
         self.shelf = false;
+        self.skills = false;
         self.plugin_page.details = None;
         self.plugin_page.optioned = BTreeSet::from([name]);
         self.act(Act::Tab(Tab::Plugins), window, cx);
