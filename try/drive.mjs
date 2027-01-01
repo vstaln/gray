@@ -31,7 +31,7 @@ const ext = "/tmp/gray home/mybrowser/extension";
 const args = [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--no-sandbox",
   "--host-resolver-rules=MAP *.test 127.0.0.1:8000", APP ? "--window-size=860,860" : "--window-size=1200,800", APP ? "--window-position=880,10" : "--window-position=20,20", "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable",
   "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "about:blank"];
-const browser = spawn(which === "chrome" ? "/opt/google/chrome/chrome" : binary, args, {env, stdio: ["ignore", "ignore", fs.openSync(`${OUT}/browser.log`, "w"), "pipe", "pipe"], detached: true});
+const browser = spawn(which === "chrome" ? "/opt/google/chrome/chrome" : binary, args, {env: {...env, XDG_CONFIG_HOME: "/tmp/elsewhere"}, stdio: ["ignore", "ignore", fs.openSync(`${OUT}/browser.log`, "w"), "pipe", "pipe"], detached: true});
 let pipeId = 0;
 const pipeWait = new Map();
 let held = "";
