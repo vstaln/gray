@@ -44,6 +44,15 @@ enum Told {
     Drawn(Look),
 }
 
+struct Answer {
+    shapes: Vec<Shape>,
+    chat: Option<String>,
+}
+
+struct Opens(String);
+
+impl EventEmitter<Opens> for Live {}
+
 pub(super) struct Live {
     page: Page,
     argv: Vec<String>,
@@ -61,6 +70,14 @@ pub(super) struct Live {
 fn stamp(files: &[PathBuf]) -> Vec<Option<SystemTime>> {
     let changed = |f: &PathBuf| std::fs::metadata(f).and_then(|m| m.modified()).ok();
     files.iter().map(changed).collect()
+}
+
+fn opens(answer: &Value, events: &Value) -> Option<String> {
+    let mut events = events.as_array()?.iter();
+    let chat = answer["open"].as_str()?;
+    let named = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    let pressed = events.any(|e| e["mouse"] == "down" || e["down"] == true);
+    (pressed && !chat.is_empty() && chat.chars().all(named)).then(|| chat.into())
 }
 
 fn num(said: &Value) -> f32 {
@@ -261,7 +278,7 @@ fn gather(events: &mut Vec<Value>, event: Value) {
 fn play(
     mut command: Command,
     told: Receiver<Told>,
-    show: async_channel::Sender<Result<Vec<Shape>, String>>,
+    show: async_channel::Sender<Result<Answer, String>>,
 ) {
     let made = command
         .stdin(Stdio::piped())
@@ -351,8 +368,11 @@ fn play(
         let fps = answer["fps"].as_f64().unwrap_or(60.).clamp(0., 120.);
         due = (fps > 0.).then(|| now + Duration::from_secs_f64(1. / fps.max(0.01)));
         let shapes = answer["draw"].as_array().into_iter().flatten();
-        let shapes: Vec<Shape> = shapes.filter_map(shape).collect();
-        if show.send_blocking(Ok(shapes)).is_err() {
+        let answer = Answer {
+            shapes: shapes.filter_map(shape).collect(),
+            chat: opens(&answer, &ask["events"]),
+        };
+        if show.send_blocking(Ok(answer)).is_err() {
             drop(stdin);
             end(child, &said);
             return;
@@ -405,7 +425,12 @@ impl Live {
             while let Ok(said) = shown.recv().await {
                 let kept = this.update(cx, |this, cx| {
                     match said {
-                        Ok(shapes) => this.shapes = Rc::new(shapes),
+                        Ok(answer) => {
+                            this.shapes = Rc::new(answer.shapes);
+                            if let Some(chat) = answer.chat {
+                                cx.emit(Opens(chat));
+                            }
+                        }
                         Err(why) => this.failed = Some(why),
                     }
                     cx.notify();
@@ -596,6 +621,10 @@ impl Gray {
             }
             let whole = page.place.is_empty();
             let live = cx.new(|cx| Live::new(page, argv, cx));
+            cx.subscribe_in(&live, window, |this, _, Opens(chat), window, cx| {
+                this.act(Act::Open(chat.clone()), window, cx)
+            })
+            .detach();
             if whole && !self.searching() && self.picking.picker.is_none() {
                 live.read(cx).focus.clone().focus(window, cx);
             }
