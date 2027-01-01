@@ -28,10 +28,10 @@ console.log(sh(`'${plugin}' page`));
 console.log(sh(`find "${cfg}" -name '*.json' | head; cat "${cfg}/${binary}/NativeMessagingHosts/id.alignment.gray.browser.json"`));
 const ext = "/tmp/gray home/mybrowser/extension";
 
-const args = [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=9333", "--no-sandbox",
+const args = [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--no-sandbox",
   "--host-resolver-rules=MAP *.test 127.0.0.1:8000", APP ? "--window-size=860,860" : "--window-size=1200,800", APP ? "--window-position=880,10" : "--window-position=20,20", "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable",
   "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "about:blank"];
-const browser = spawn(binary, args, {env, stdio: ["ignore", "ignore", fs.openSync(`${OUT}/browser.log`, "w"), "pipe", "pipe"], detached: true});
+const browser = spawn(which === "chrome" ? "/opt/google/chrome/chrome" : binary, args, {env, stdio: ["ignore", "ignore", fs.openSync(`${OUT}/browser.log`, "w"), "pipe", "pipe"], detached: true});
 let pipeId = 0;
 const pipeWait = new Map();
 let held = "";
@@ -47,7 +47,9 @@ const cdp = (method, params = {}, sessionId) => new Promise((done) => {
   pipeWait.set(id, (m) => { pipeWait.delete(id); done(m.error ? {error: m.error} : m.result); });
   browser.stdio[3].write(JSON.stringify({id, method, params, sessionId}) + "\0");
 });
-console.log(await cdp("Browser.getVersion"));
+const hi = await Promise.race([cdp("Browser.getVersion"), sleep(20000)]);
+console.log(hi);
+if (!hi) { shot("no-browser"); console.log(fs.readFileSync(`${OUT}/browser.log`, "utf8").slice(-3000)); process.exit(1); }
 const added = await cdp("Extensions.loadUnpacked", {path: ext});
 console.log("extension", added);
 
