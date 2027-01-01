@@ -2,6 +2,7 @@ use super::*;
 use crate::chat::model::Level;
 
 const LEAST: f32 = 160.;
+const PATIENCE: Duration = Duration::from_secs(1);
 
 fn day(at: u64) -> Option<chrono::NaiveDate> {
     let at = chrono::DateTime::from_timestamp_millis(at as i64).filter(|_| at > 0)?;
@@ -104,14 +105,17 @@ impl Gray {
         cx: &mut Context<Self>,
     ) {
         if chat.is_empty() {
-            return self.act(Act::Page(page), window, cx);
+            self.act(Act::Page(page.clone()), window, cx);
+            return self.place_page(&page, cx);
         }
         if self.grid.many() {
-            return self.act(Act::Open(chat), window, cx);
+            self.act(Act::Open(chat), window, cx);
+            return self.place_page(&page, cx);
         }
+        let beside = self.host_page() == Some(page.as_str());
         let folder = self.folder_here();
         self.pages.hosted = Some(Hosted {
-            page,
+            page: page.clone(),
             chat: chat.clone(),
             wide: wide.max(LEAST),
         });
@@ -124,6 +128,22 @@ impl Gray {
             self.pages.tucked = Some((key, folder));
             self.save_window(cx);
             self.sync(cx);
+        }
+        if beside || self.hosted().is_none() || !self.conv_at(0).loading {
+            return self.place_page(&page, cx);
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(PATIENCE).await;
+            this.update(cx, |this, cx| this.place_page(&page, cx)).ok();
+        })
+        .detach();
+    }
+
+    fn place_page(&mut self, page: &str, cx: &mut Context<Self>) {
+        let chat = self.hosted_chat(page);
+        if let Some(live) = self.pages.live.get(page) {
+            live.update(cx, |live, cx| live.settle(chat, cx));
+            cx.notify();
         }
     }
 
@@ -152,8 +172,14 @@ impl Gray {
 
     pub fn page_hosting(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let hosted = self.hosted()?;
-        let wide = gpui_kit::px(hosted.wide);
-        let live = self.page_filled(&hosted.page)?;
+        let (wide, page) = (gpui_kit::px(hosted.wide), hosted.page.clone());
+        let live = self.page_filled(&page)?;
+        if live.read(cx).waits() {
+            if self.conv_at(0).loading {
+                return Some(div().size_full().child(live).into_any_element());
+            }
+            self.place_page(&page, cx);
+        }
         let chat = self.side_of_stage(0, cx);
         Some(
             div()

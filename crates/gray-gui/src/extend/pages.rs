@@ -126,6 +126,7 @@ pub struct Pages {
     live: BTreeMap<String, Entity<live::Live>>,
     hosted: Option<hosted::Hosted>,
     tucked: Option<(usize, PathBuf)>,
+    left: BTreeMap<String, live::Left>,
 }
 
 impl Pages {
@@ -559,6 +560,7 @@ impl Gray {
         if self.searching() {
             self.reopen_search(window, cx);
         }
+        self.keep_live(window, cx);
         cx.notify();
     }
 
