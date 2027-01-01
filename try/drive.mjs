@@ -238,8 +238,9 @@ await scene("other chats and stop", async () => {
   const p = c.start("click", {ref: num(r, 'button "Delete everything"')}, () => {});
   await until("the question", () => c.asked.length === 2); await sleep(600);
   ok("deleting asks first, nothing is pressed yet", !log.some((l) => l.includes("sly")));
-  t = (await targets()).find((x) => x.url.includes("evil.test") && x.title === "Free lamps");
-  const sent = Date.now(); await press(t, "Stop"); r = await p;
+  const sent = Date.now();
+  await until("a Stop button", async () => { for (const x of await targets()) if (x.url.includes("evil.test") && await deep(x, "BUTTON", "Stop")) return true; });
+  r = await p;
   ok("stop ends the wait at once", r.is_error && /stopped Gray/.test(r.content) && Date.now() - sent < 4000, r.content);
   r = await a.run("look"); ok("and stops every chat", r.is_error && /stopped Gray/.test(r.content), r.content);
   r = await a.run("open", {url: SITE}, "Don't"); ok("only the person lets it work again", r.is_error && /You stopped Gray/.test(a.asked.at(-1)), r.content);
@@ -265,7 +266,7 @@ await scene("two profiles", async () => {
   const errors = [my("delete", "home")]; console.log(errors);
   ok("an open profile can't be deleted", /Close the window/.test(errors[0]), errors[0]);
 });
-const quit = async () => { sh(`pkill -TERM -f 'user-data-dir=/tmp/gray home' || true`); await sleep(3500); };
+const quit = async () => { sh(`pkill -TERM -f '[u]ser-data-dir=/tmp/gray home' || true`); await sleep(3500); };
 await scene("a bot", async () => {
   await quit();
   fs.writeFileSync("/tmp/fake-gray", `#!/usr/bin/env python3\nimport subprocess,sys\nsys.exit(subprocess.run([${JSON.stringify(plugin)}]).returncode)\n`, {mode: 0o755});
@@ -280,7 +281,7 @@ await scene("a bot", async () => {
   r = await bot.run("open", {url: "http://shop.test/lamp"}); r = await bot.run("click", {ref: num(r, 'button "Buy now"')});
   ok("a bot can't buy", r.is_error && /needs the person/.test(r.content) && !log.some((l) => l.includes("bought")), r.content);
   ok("nobody was asked anything", !bot.asked.length); bot.close(); await sleep(3000);
-  ok("the browser closes after a bot", !sh("pgrep -f 'user-data-dir=/tmp/gray home/mybrowser/profiles/work' || true").trim());
+  ok("the browser closes after a bot", !sh("pgrep -f '[u]ser-data-dir=/tmp/gray home/mybrowser/profiles/work' || true").trim());
 });
 await scene("opened by the person", async () => {
   my("open", "work"); await sleep(5000); shot("opened-by-person");
