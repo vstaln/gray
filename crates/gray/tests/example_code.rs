@@ -163,7 +163,7 @@ impl Drop for Chat {
 fn gray_takes_the_plugin() {
     let home = tempfile::tempdir().unwrap();
     let said = Command::new(GRAY)
-        .args(["plugin", "check", PLUGIN])
+        .args(["plugin", "install", "--yes", PLUGIN])
         .env("GRAY_HOME", home.path())
         .output()
         .unwrap();
