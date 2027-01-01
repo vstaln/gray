@@ -2,11 +2,8 @@ use super::{SessionId, valid_session_id};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
-/// Which chat the desktop app calls General, next to the sessions folder.
 const MAIN_CHAT: &str = "main-chat.json";
 
-/// What a plugin asks of a chat it keeps. A field left out stays as it is, and
-/// an empty one goes back to Gray's own setting.
 #[derive(Debug, Default, Clone)]
 pub struct StandingChange {
     pub by: Option<String>,
@@ -24,8 +21,6 @@ fn read_json(path: &Path) -> Option<Map<String, Value>> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-/// What is set for a standing chat, or `None` for an ordinary one. A file that
-/// cannot be read still marks the chat, so damage never makes it disposable.
 pub fn read_standing(root: &Path, id: &str) -> Option<Map<String, Value>> {
     let path = standing_path(root, id);
     (valid_session_id(id) && path.is_file()).then(|| read_json(&path).unwrap_or_default())
@@ -37,7 +32,6 @@ fn is_general(root: &Path, id: &str) -> bool {
         .is_some_and(|said| said.get("session").and_then(Value::as_str) == Some(id))
 }
 
-/// A chat that goes on for good: General, or one a plugin keeps.
 pub fn is_standing(root: &Path, id: &str) -> bool {
     read_standing(root, id).is_some() || is_general(root, id)
 }
@@ -74,7 +68,6 @@ pub fn keep_standing(
     Ok(set)
 }
 
-/// Makes a standing chat an ordinary one again. Its history stays.
 pub fn release_standing(root: &Path, id: &SessionId) -> std::io::Result<bool> {
     if !valid_session_id(id.as_str()) {
         return Ok(false);
