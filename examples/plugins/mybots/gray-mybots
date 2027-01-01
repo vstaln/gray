@@ -297,6 +297,11 @@ def run_at(bot, when):
     return note
 
 
+def daily(bot, most=None):
+    said = ask_gray("cron", "limit", chat_of(bot), *([] if most is None else [str(most)]))
+    return json.loads(next(line for line in said.splitlines() if line.startswith("{")))
+
+
 def rename(bot, name):
     save(bot["id"], name=name)
     if has_chat(bot):
@@ -1050,6 +1055,7 @@ class Page:
         self.turn, self.speed, self.until, self.grip = REST - 200, 0, None, None
         self.leans, self.moves, self.spent, self.touched = {}, False, 0, 0
         self.saving, self.open = None, None
+        self.today, self.asked = {}, 0
 
     # What is on disk
 
@@ -1095,7 +1101,7 @@ class Page:
         name, *rest = act
         if name != "remove":
             self.sure = None
-        if name != "type" and self.edit in ("name", "job", "when"):
+        if name != "type" and self.edit in ("name", "job", "when", "most"):
             self.finish()
         if name not in ("type", "ask"):
             self.edit = None
@@ -1173,11 +1179,21 @@ class Page:
         elif kind == "when" and self.bot() and text != self.bot()["when"] and not self.saving:
             self.saving = (self.on, text, [])
             threading.Thread(target=self.plan, args=(self.bot(), text, self.saving[2]), daemon=True).start()
+        elif kind == "most" and self.bot() and text.isdigit() and int(text):
+            threading.Thread(target=self.count, args=(self.bot(), int(text)), daemon=True).start()
         elif kind == "color" and self.bot():
             if color(text, None):
                 self.change(clean({"color": text}, self.bot()["look"]))
             else:
                 self.note = "A color looks like #ff8b3d."
+
+    def count(self, bot, most=None):
+        try:
+            self.today[bot["id"]] = daily(bot, most)
+        except (OSError, ValueError, StopIteration) as e:
+            self.today.pop(bot["id"], None)
+            if most:
+                self.note = f"Could not change the limit: {e}"[:140]
 
     def plan(self, bot, when, done):
         try:
@@ -1203,8 +1219,8 @@ class Page:
             self.send() if self.edit == "wish" else self.finish()
         elif key == "backspace":
             self.text = self.text[:-1]
-        elif text and text.isprintable():
-            limit = {"name": 40, "job": 400, "when": 80, "wish": 600, "color": 9}[self.edit]
+        elif text and text.isprintable() and (self.edit != "most" or text.isdigit()):
+            limit = {"name": 40, "job": 400, "when": 80, "most": 3, "wish": 600, "color": 9}[self.edit]
             self.text = (self.text + text)[:limit]
 
     def heard(self, events):
@@ -1331,6 +1347,10 @@ class Page:
         if self.saving and self.saving[2]:
             self.note, self.saving = self.saving[2][0], None
             self.read(True)
+        bot = self.bot()
+        if bot and bot["when"] and has_chat(bot) and (self.on, int(self.now / 15)) != self.asked:
+            self.asked = self.on, int(self.now / 15)
+            threading.Thread(target=self.count, args=(bot,), daemon=True).start()
         self.out, self.hits = [], []
         if self.until is None and self.turn == REST - 200:
             self.until = REST
@@ -1439,7 +1459,20 @@ class Page:
         if self.hit(x - 6, y - 4, w + 12, 27, ("type", "when")) or field:
             self.box(x - 6, y - 4, w + 12, 27, "text:0.08" if field else "text:0.05", 4)
         self.write(x, y, 13, when if field else short(when, w, 13), "text" if field or bot["when"] else "mute")
-        y += 33
+        y += 25
+        today = self.today.get(self.on)
+        if bot["when"] and today and today["per_day"]:
+            field = self.edit == "most"
+            most = (self.text + "▏" if field else str(today["per_day"]))
+            if today["stopped"]:
+                said = f"Stopped for today, after {today['runs']} runs. Limit: {most} a day"
+            else:
+                said = f"Up to {most} runs a day, {today['runs']} so far today"
+            if self.hit(x - 6, y - 4, w + 12, 27, ("type", "most")) or field:
+                self.box(x - 6, y - 4, w + 12, 27, "text:0.08" if field else "text:0.05", 4)
+            self.write(x, y, 13, short(said, w, 13), "text" if field else "warn" if today["stopped"] else "mute")
+            y += 25
+        y += 8
         third = (w - 16) / 3
         self.button(x, y, third, "Shuffle", ("shuffle",))
         self.button(x + third + 8, y, third, "Undo", ("undo",), off=not self.undo.get(self.on))
@@ -1554,6 +1587,8 @@ def one_of(key):
 WHEN = TEXT | {"description": "When it does its job by itself: every 1h, daily 9am, weekdays 9:00, every "
                               "monday 6pm, or a cron line. Set it only if the person asked for that, since "
                               "each run uses their model. Empty stops it"}
+MOST = {"type": "integer", "minimum": 1, "description": "The most times a day it may work by itself. 24 "
+        "unless changed. Only when the person asks for another number"}
 LOOK = {
     "form": one_of("form"), "mark": one_of("mark"), "top": one_of("top"), "foot": one_of("foot"),
     "room": one_of("room"), "color": TEXT | {"description": f"#rrggbb, or {', '.join(COLORS)}"},
@@ -1569,7 +1604,7 @@ def tool(called, label, about, needs=(), **fields):
 
 
 MANIFEST = {
-    "name": "mybots", "display_name": "My bots", "version": "0.3.0",
+    "name": "mybots", "display_name": "My bots", "version": "0.4.0",
     "description": "Bots cast in concrete, each with a job and a chat of its own, that you can change by hand or by asking",
     "protocol": "1.0", "commands": [], "hooks": ["agent/before_start"], "capabilities": [],
     "tools": [
@@ -1577,10 +1612,12 @@ MANIFEST = {
              "the session of their chat, and look."),
         tool("bot_guide", "Read the bot guide", "How to build a bot that the lists do not cover."),
         tool("bot_make", "Made a bot", "Make a bot. Without a look it gets one that suits its job.", ["name"],
-             name=TEXT, job=TEXT | {"description": "What it does, in a sentence"}, when=WHEN, **LOOK),
+             name=TEXT, job=TEXT | {"description": "What it does, in a sentence"}, when=WHEN,
+             runs_a_day=MOST, **LOOK),
         tool("bot_change", "Changed a bot", "Change a bot's name, job or look. Leave out what stays. "
              "The person sees it at once on the Bots page.", ["bot"],
-             bot=TEXT | {"description": "Its name or id"}, name=TEXT, job=TEXT, when=WHEN, **LOOK),
+             bot=TEXT | {"description": "Its name or id"}, name=TEXT, job=TEXT, when=WHEN,
+             runs_a_day=MOST, **LOOK),
     ],
     "pages": [{"id": "bots", "title": "My bots", "icon": "bot", "argv": ["page"],
                "description": "Your bots, and how they look"}],
@@ -1595,17 +1632,25 @@ def wanted(args):
 
 
 def plan(bot, args):
+    said = ""
+    if most := args.get("runs_a_day"):
+        try:
+            said = f" At most {daily(bot, max(int(most), 1))['per_day']} runs a day."
+        except (ValueError, StopIteration) as e:
+            said = f" But the runs a day were not set: {e}."
     if "when" not in args:
-        return ""
+        return said
     try:
         note = run_at(bot, args["when"])
     except ValueError as e:
-        return f" But when it works was not set: {e}."
+        return f"{said} But when it works was not set: {e}."
     how = f" It works by itself: {args['when']}." if args["when"] else " It works only when asked."
-    return f"{how} {note}".rstrip()
+    return f"{said}{how} {note}".rstrip()
 
 
-def call(name, args):
+def call(name, args, session=None):
+    if args.get("runs_a_day") and session and any(b.get("session") == session for b in everyone()):
+        raise ValueError("a bot cannot change a limit on runs. The person can, on the My bots page")
     if name == "bot_guide":
         return GUIDE
     if name == "bot_list":
@@ -1645,7 +1690,8 @@ def serve():
         elif ask["method"] == "tool/call":
             params = ask.get("params") or {}
             try:
-                answer = {"result": {"content": call(params.get("name"), params.get("args") or {})}}
+                answer = {"result": {"content": call(params.get("name"), params.get("args") or {},
+                                                       (params.get("session") or {}).get("id"))}}
             except (ValueError, TypeError, OSError) as e:
                 answer = {"result": {"content": f"That did not work: {e}", "is_error": True}}
         else:
