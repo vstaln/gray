@@ -86,6 +86,22 @@ const MASK_MIN_BYTES: usize = 2_048;
 
 const MASK_MIN_SAVED_TOKENS: usize = 4_096;
 
+pub(crate) fn reload_note(changes: &[crate::agent::PluginChange]) -> String {
+    use crate::agent::PluginState;
+    let mut note = context_prefix("plugins");
+    for change in changes {
+        note.push_str(&format!("- {change}\n"));
+    }
+    let any = |is: fn(&PluginState) -> bool| changes.iter().any(|c| is(&c.state));
+    if any(|s| matches!(s, PluginState::Running { replaced: true, .. })) {
+        note.push_str("The flags of a reloaded plugin's tools may differ: `kit <name> --help`.\n");
+    }
+    if any(|s| matches!(s, PluginState::Failed { .. })) {
+        note.push_str("Gray tries a failed one again as soon as its files change.\n");
+    }
+    note.trim_end().to_string()
+}
+
 impl Agent {
     pub(crate) fn scrubbed_messages(&self) -> Vec<Message> {
         if self.masked_prefix == 0 && self.contaminated.is_empty() {
@@ -523,6 +539,23 @@ impl Agent {
         out
     }
 
+    /// Reloads plugins in the middle of a reply. Returns what to tell the person.
+    async fn take_over_plugins(&mut self, ctx: &ToolContext) -> Vec<String> {
+        let Some(changes) = self.reload_plugins(false).await else {
+            return Vec::new();
+        };
+        let bridged = self.kit_bridge.is_some();
+        self.ensure_kit_bridge();
+        if !bridged && let Some(bridge) = &self.kit_bridge {
+            bridge.set_turn(Some(ctx.clone()));
+        }
+        let first_line = |text: String| text.lines().next().unwrap_or_default().to_string();
+        changes
+            .iter()
+            .map(|c| first_line(format!("Plugin {c}")))
+            .collect()
+    }
+
     async fn run_turn_body(
         &mut self,
         ctx: ToolContext,
@@ -574,6 +607,9 @@ impl Agent {
                 self.replayed_len(),
             )
             .await;
+        }
+        for message in self.take_over_plugins(&ctx).await {
+            emit!(AgentEvent::Notice { message });
         }
         self.gather_context().await;
 
@@ -734,6 +770,9 @@ impl Agent {
                 self.surface_running_jobs(&ctx);
             }
 
+            for message in self.take_over_plugins(&ctx).await {
+                emit!(AgentEvent::Notice { message });
+            }
             self.toolbox_prepare();
 
             let mut request_messages = self.scrubbed_messages();

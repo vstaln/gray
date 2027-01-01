@@ -17,11 +17,13 @@ mod live;
 pub mod lock;
 pub mod profile;
 mod provider;
+mod reload;
 pub mod scan;
 pub mod sidecar;
 
 pub use lazy::cached_manifest;
 pub use live::LiveRegistry;
+pub use reload::{Installed, request_reload};
 pub use sidecar::{refresh_dynamic_tools, set_active_model};
 
 pub use sidecar::{
@@ -507,6 +509,21 @@ pub trait Plugin: Send + Sync {
     }
 
     fn set_global(&self, _global: bool) {}
+
+    /// Stops this plugin for good once the calls it is answering are done.
+    async fn retire(&self, _reason: &str) {
+        self.shutdown().await;
+    }
+
+    /// The lock entry and files this plugin was started from.
+    fn installed(&self) -> Option<Installed> {
+        None
+    }
+
+    fn set_installed(&self, _installed: Installed) {}
+
+    /// From now on a reload replaces this plugin, not its own process.
+    fn set_managed(&self) {}
 }
 
 pub fn merge_manifests(manifests: Vec<Manifest>) -> HashMap<String, String> {
@@ -577,17 +594,30 @@ pub fn dynamic_commands() -> Vec<(String, String, String)> {
         .clone()
 }
 
+/// Gray's side of one plugin. Everything that holds the adapter sees the new
+/// version as soon as a reload replaces the plugin behind it.
 pub struct PluginHookAdapter {
     name: String,
-    plugin: Arc<dyn Plugin>,
+    plugin: std::sync::RwLock<Arc<dyn Plugin>>,
     cwd: String,
+}
+
+struct Stopped(String);
+
+impl Plugin for Stopped {
+    fn manifest(&self) -> Manifest {
+        Manifest {
+            name: self.0.clone(),
+            ..Manifest::default()
+        }
+    }
 }
 
 impl PluginHookAdapter {
     pub fn new(plugin: Arc<dyn Plugin>, cwd: impl Into<String>) -> Self {
         Self {
             name: plugin.manifest().name,
-            plugin,
+            plugin: std::sync::RwLock::new(plugin),
             cwd: cwd.into(),
         }
     }
@@ -600,30 +630,55 @@ impl PluginHookAdapter {
         set_input_hooks(&hooks);
         hooks
     }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn plugin(&self) -> Arc<dyn Plugin> {
+        self.plugin
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub(crate) fn replace(&self, plugin: Arc<dyn Plugin>) -> Arc<dyn Plugin> {
+        std::mem::replace(
+            &mut self.plugin.write().unwrap_or_else(|e| e.into_inner()),
+            plugin,
+        )
+    }
+
+    pub(crate) fn stop(&self) -> Arc<dyn Plugin> {
+        self.replace(Arc::new(Stopped(self.name.clone())))
+    }
 }
 
 #[async_trait]
 impl PluginHooks for PluginHookAdapter {
+    fn reloadable(&self) -> bool {
+        true
+    }
     fn repin_session(&self, id: &str) {
-        self.plugin.set_session_id(id);
+        self.plugin().set_session_id(id);
     }
     fn claims(&self, hook: &str) -> bool {
-        self.plugin.manifest().claims(hook)
+        self.plugin().manifest().claims(hook)
     }
     fn is_global(&self) -> bool {
-        self.plugin.is_global()
+        self.plugin().is_global()
     }
     fn context_source(&self) -> &str {
         &self.name
     }
     async fn prompt_context(&self) -> Option<String> {
-        self.plugin.prompt_context(&self.cwd).await
+        self.plugin().prompt_context(&self.cwd).await
     }
     async fn tool_before(&self, name: &str, args: &Value) -> ToolBefore {
-        self.plugin.tool_before(name, args).await
+        self.plugin().tool_before(name, args).await
     }
     fn commands(&self) -> Vec<PluginCommand> {
-        let m = self.plugin.manifest();
+        let m = self.plugin().manifest();
         let mut out: Vec<PluginCommand> = m
             .commands
             .iter()
@@ -650,14 +705,14 @@ impl PluginHooks for PluginHookAdapter {
         argv: Vec<String>,
         raw: Option<String>,
     ) -> Option<CommandOutcome> {
-        match self.plugin.run_command(name, argv, raw).await? {
+        match self.plugin().run_command(name, argv, raw).await? {
             CommandOutcome::Say(s) if s.is_empty() => None,
             CommandOutcome::Prompt(s) if s.is_empty() => None,
             o => Some(o),
         }
     }
     async fn pre_tool(&self, name: &str, args: &Value) {
-        self.plugin
+        self.plugin()
             .on_event(CoreEvent::PreTool {
                 name: name.to_string(),
                 args: args.clone(),
@@ -665,7 +720,7 @@ impl PluginHooks for PluginHookAdapter {
             .await;
     }
     async fn post_tool(&self, name: &str, output: &ToolOutput) {
-        self.plugin
+        self.plugin()
             .on_event(CoreEvent::PostTool {
                 name: name.to_string(),
                 output: output.clone(),
@@ -673,7 +728,7 @@ impl PluginHooks for PluginHookAdapter {
             .await;
     }
     async fn turn_end(&self, usage: &Usage, info: &gray_core::agent::TurnEndInfo) {
-        self.plugin
+        self.plugin()
             .on_event(CoreEvent::TurnEnd {
                 usage: *usage,
                 info: info.clone(),
@@ -681,34 +736,34 @@ impl PluginHooks for PluginHookAdapter {
             .await;
     }
     async fn user_return(&self, away_secs: u64) {
-        self.plugin
+        self.plugin()
             .on_event(CoreEvent::UserReturn { away_secs })
             .await;
     }
     async fn session_start(&self, interactive: bool) {
-        self.plugin
+        self.plugin()
             .on_event(CoreEvent::SessionStart { interactive })
             .await;
     }
     async fn input_submit(&self, text: &str) -> InputSubmit {
-        self.plugin.input_submit(text).await
+        self.plugin().input_submit(text).await
     }
     async fn input_key(&self, press: &KeyPress) -> Option<KeyReply> {
-        self.plugin.input_key(press).await
+        self.plugin().input_key(press).await
     }
     async fn input_mention(&self, query: &str) -> Vec<Mention> {
-        self.plugin.input_mention(query).await
+        self.plugin().input_mention(query).await
     }
     async fn agent_before_start(&self) -> Option<String> {
-        self.plugin.agent_before_start().await
+        self.plugin().agent_before_start().await
     }
     async fn context_build(&self, messages: &[Message]) -> Option<Vec<Message>> {
-        self.plugin.context_build(messages).await
+        self.plugin().context_build(messages).await
     }
     async fn tool_after(&self, name: &str, output: &ToolOutput) -> Option<ToolOutput> {
-        self.plugin.tool_after(name, output).await
+        self.plugin().tool_after(name, output).await
     }
     async fn shutdown(&self) {
-        self.plugin.shutdown().await;
+        self.plugin().shutdown().await;
     }
 }

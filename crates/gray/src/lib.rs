@@ -1088,6 +1088,9 @@ pub enum PluginCmd {
         all: bool,
     },
 
+    #[command(about = "Print the guide to writing and changing plugins")]
+    Docs,
+
     #[command(about = "Sync plugins for the active profile (default, bare, or custom)")]
     Sync {
         #[arg(

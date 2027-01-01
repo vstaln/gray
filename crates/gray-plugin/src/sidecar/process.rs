@@ -128,6 +128,28 @@ pub fn sidecar_stderr_path() -> Option<std::path::PathBuf> {
     )
 }
 
+/// What this program wrote to the shared log after its last start here.
+pub(crate) fn last_stderr(prog: &str) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    const READ: u64 = 16 * 1024;
+    const SHOWN: usize = 800;
+    let mut file = std::fs::File::open(sidecar_stderr_path()?).ok()?;
+    let len = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(READ))).ok()?;
+    let mut bytes = Vec::new();
+    file.take(READ).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    let (_, said) = text.rsplit_once(&spawn_mark(prog))?;
+    let said = said.split("\n--- spawn ").next()?.trim();
+    let skip = said.chars().count().saturating_sub(SHOWN);
+    let said: String = said.chars().skip(skip).collect();
+    (!said.is_empty()).then_some(said)
+}
+
+fn spawn_mark(prog: &str) -> String {
+    format!("--- spawn {prog} (Gray pid {})\n", std::process::id())
+}
+
 fn sidecar_stderr(prog: &str) -> std::process::Stdio {
     use std::io::Write;
     let Some(path) = sidecar_stderr_path() else {
@@ -146,7 +168,7 @@ fn sidecar_stderr(prog: &str) -> std::process::Stdio {
         .open(&path)
     {
         Ok(mut f) => {
-            let _ = writeln!(f, "--- spawn {prog} (Gray pid {})", std::process::id());
+            let _ = f.write_all(spawn_mark(prog).as_bytes());
             std::process::Stdio::from(f)
         }
         Err(_) => std::process::Stdio::inherit(),

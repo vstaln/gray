@@ -185,6 +185,7 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
         }
         super::ReplCommand::Reload => {
             super::customize::handle_reload(Some(&ctx.tui));
+            gray_plugin::request_reload();
         }
         super::ReplCommand::Hehe => {
             let reverting = crate::mascot::mascot_shown();
