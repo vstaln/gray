@@ -723,6 +723,11 @@ pub(crate) struct LateContext {
 pub trait PluginHooks: Send + Sync {
     fn repin_session(&self, _id: &str) {}
 
+    /// A plugin's hooks, which a reload replaces. Gray's own stay.
+    fn reloadable(&self) -> bool {
+        false
+    }
+
     fn claims(&self, _hook: &str) -> bool {
         false
     }
@@ -1263,7 +1268,10 @@ impl Agent {
     /// Takes over plugins that changed on disk, and tells the model about it.
     pub async fn reload_plugins(&mut self, asked: bool) -> Option<Vec<PluginChange>> {
         let reload = self.executor.reload_plugins(asked).await?;
+        let own = self.hooks.drain(..).filter(|h| !h.reloadable());
+        let own: Vec<_> = own.collect();
         self.hooks = reload.hooks;
+        self.hooks.extend(own);
         self.tool_labels = reload.tool_labels.into_iter().collect();
         self.tool_previews = reload.tool_previews.into_iter().collect();
         self.refresh_tools();

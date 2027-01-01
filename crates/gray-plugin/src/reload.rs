@@ -27,8 +27,11 @@ pub fn request_reload() {
 struct Stamp {
     entry: crate::lock::LockEntry,
     parts: serde_json::Value,
-    files: Vec<(PathBuf, Option<SystemTime>, u64)>,
+    command: Vec<FileStamp>,
+    beside: Vec<FileStamp>,
 }
+
+type FileStamp = (PathBuf, Option<SystemTime>, u64);
 
 impl Stamp {
     fn of(w: &Wanted) -> Self {
@@ -40,20 +43,20 @@ impl Stamp {
             .map(|all| all[&w.name].clone())
             .unwrap_or_default();
         let argv = match builder::claude_dir(w) {
-            Some(dir) => [".claude-plugin/plugin.json", "hooks/hooks.json"]
+            Some(dir) => crate::claude_code::hook_files(&dir)
                 .iter()
-                .map(|f| dir.join(f).to_string_lossy().into_owned())
+                .map(|f| f.to_string_lossy().into_owned())
                 .collect(),
             None => builder::lock_argv(w).unwrap_or_default(),
         };
-        let files = crate::lazy::code_files(&argv)
-            .into_iter()
-            .map(|(path, meta)| (path, meta.modified().ok(), meta.len()))
-            .collect();
+        let files = crate::lazy::code_files(&argv);
+        let stamp =
+            |(path, meta): (PathBuf, std::fs::Metadata)| (path, meta.modified().ok(), meta.len());
         Self {
             entry: w.entry.clone(),
             parts,
-            files,
+            command: files.command.into_iter().map(stamp).collect(),
+            beside: files.beside.into_iter().map(stamp).collect(),
         }
     }
 }
@@ -72,17 +75,25 @@ impl Installed {
             stamp: Stamp::of(w),
         }
     }
+
+    /// The same once the plugin runs. Scripts it wrote beside itself as it
+    /// started are not a new version, but another command in its place is.
+    pub(crate) fn started(mut self, w: &Wanted) -> Self {
+        self.stamp.beside = Stamp::of(w).beside;
+        self
+    }
 }
 
 pub(crate) struct Reloader {
     handler: Option<HostHandler>,
     cwd: PathBuf,
     session: std::sync::Mutex<String>,
-    gate: tokio::sync::Mutex<Seen>,
+    /// Held from reading the running plugins until the new ones are in place.
+    pub(crate) gate: tokio::sync::Mutex<Seen>,
 }
 
 #[derive(Default)]
-struct Seen {
+pub(crate) struct Seen {
     /// What was last acted on for each name, whether it worked or not. `None`:
     /// the lock file no longer asks for it.
     done: BTreeMap<String, Option<Stamp>>,
@@ -159,10 +170,10 @@ impl Reloader {
     /// again what failed.
     pub(crate) async fn run(
         &self,
+        seen: &mut Seen,
         slots: &mut Vec<Arc<PluginHookAdapter>>,
         asked: bool,
     ) -> Option<Vec<PluginChange>> {
-        let mut seen = self.gate.lock().await;
         let asked = REQUESTED.swap(false, Ordering::Relaxed) || asked;
         let (wanted, unreadable) = match builder::wanted_now(&self.cwd) {
             Ok(found) => found,
@@ -182,7 +193,8 @@ impl Reloader {
         let mut next: BTreeMap<String, Option<(Stamp, Wanted)>> = seen
             .done
             .iter()
-            .filter(|(name, stamp)| stamp.is_some() && !unreadable.contains(name))
+            .filter(|(name, stamp)| stamp.is_some() || seen.waiting.contains(*name))
+            .filter(|(name, _)| !unreadable.contains(name))
             .map(|(name, _)| (name.clone(), None))
             .collect();
         for w in wanted {
@@ -203,6 +215,13 @@ impl Reloader {
             if running.is_some_and(|i| Some(&i.stamp) == stamp.as_ref()) {
                 seen.done.insert(name.clone(), stamp);
                 seen.waiting.remove(&name);
+                builder::set_spawn_outcome(
+                    &name,
+                    Some(SpawnOutcome {
+                        name: name.clone(),
+                        error: None,
+                    }),
+                );
                 continue;
             }
             let held = !asked && at.is_some_and(|at| is_guard(slots[at].plugin().as_ref()));
@@ -220,7 +239,6 @@ impl Reloader {
                 }
                 (Some((_, w)), at) => self.take_over(slots, at, &w).await,
             };
-            // A plugin that writes its own files as it starts is not a new version.
             let settled = match (&state, stamp) {
                 (PluginState::Running { .. }, _) => slots.iter().find_map(|s| {
                     let installed = s.plugin().installed()?;

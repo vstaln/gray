@@ -315,7 +315,15 @@ impl Transport {
     }
 
     pub(super) async fn finish_requests(&self) {
-        while !self.pending.lock().await.map.is_empty() {
+        // A request whose caller is gone, as after an interrupted reply, counts as done.
+        while !self
+            .pending
+            .lock()
+            .await
+            .map
+            .values()
+            .all(|tx| tx.is_closed())
+        {
             tokio::time::sleep(DRAIN_POLL).await;
         }
     }

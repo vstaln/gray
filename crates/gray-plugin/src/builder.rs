@@ -662,6 +662,7 @@ pub(crate) async fn spawn_lock_plugin(
     handler: &Option<HostHandler>,
     cached: bool,
 ) -> Result<Arc<dyn Plugin>, Failure> {
+    let before = crate::Installed::of(w);
     let plugin = match claude_dir(w) {
         Some(dir) => Arc::new(
             crate::claude_code::ClaudeCodePlugin::load(&w.name, &dir)
@@ -675,7 +676,7 @@ pub(crate) async fn spawn_lock_plugin(
         }
     };
     plugin.set_global(w.global);
-    plugin.set_installed(crate::Installed::of(w));
+    plugin.set_installed(before.started(w));
     Ok(plugin)
 }
 

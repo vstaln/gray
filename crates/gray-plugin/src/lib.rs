@@ -656,6 +656,9 @@ impl PluginHookAdapter {
 
 #[async_trait]
 impl PluginHooks for PluginHookAdapter {
+    fn reloadable(&self) -> bool {
+        true
+    }
     fn repin_session(&self, id: &str) {
         self.plugin().set_session_id(id);
     }

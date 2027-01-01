@@ -110,8 +110,9 @@ impl Live {
         let Some(reloader) = &self.reloader else {
             return;
         };
+        let mut seen = reloader.gate.lock().await;
         let mut slots = self.read().slots.clone();
-        let Some(changes) = reloader.run(&mut slots, asked).await else {
+        let Some(changes) = reloader.run(&mut seen, &mut slots, asked).await else {
             return;
         };
         let (static_, _) = from_plugins_with(self.bash.clone(), &plugins_of(&slots));

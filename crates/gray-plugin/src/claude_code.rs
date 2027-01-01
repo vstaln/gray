@@ -68,6 +68,14 @@ pub fn read_manifest(dir: &Path) -> Option<ClaudeManifest> {
     })
 }
 
+/// The files a Claude Code plugin's hooks are read from.
+pub(crate) fn hook_files(dir: &Path) -> Vec<PathBuf> {
+    let declared = read_manifest(dir).map(|m| m.hooks).unwrap_or_default();
+    std::iter::once(dir.join(".claude-plugin").join("plugin.json"))
+        .chain(declared.iter().filter_map(|rel| confined_rel(dir, rel)))
+        .collect()
+}
+
 fn confined_rel(dir: &Path, rel: &str) -> Option<PathBuf> {
     let p = Path::new(rel);
     if p.is_absolute() {

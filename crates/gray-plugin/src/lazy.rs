@@ -23,9 +23,16 @@ const SCRIPTS: &[&str] = &[
 
 const MAX_CODE_FILES: usize = 200;
 
-/// The files a plugin's code is in: its command, scripts named in its arguments
-/// and, for a `plugin.sh`, the scripts and builds beside it.
-pub(crate) fn code_files(argv: &[String]) -> Vec<(std::path::PathBuf, std::fs::Metadata)> {
+type CodeFile = (std::path::PathBuf, std::fs::Metadata);
+
+/// The files a plugin's code is in: its command with the scripts named in its
+/// arguments and, for a `plugin.sh`, the scripts and builds beside it.
+pub(crate) struct CodeFiles {
+    pub(crate) command: Vec<CodeFile>,
+    pub(crate) beside: Vec<CodeFile>,
+}
+
+pub(crate) fn code_files(argv: &[String]) -> CodeFiles {
     let files_in = |dir: &std::path::Path| {
         let mut paths: Vec<_> = std::fs::read_dir(dir)
             .into_iter()
@@ -41,41 +48,51 @@ pub(crate) fn code_files(argv: &[String]) -> Vec<(std::path::PathBuf, std::fs::M
         path.extension()
             .is_some_and(|e| SCRIPTS.iter().any(|s| e.eq_ignore_ascii_case(s)))
     };
-    let mut paths: Vec<std::path::PathBuf> = argv.iter().map(std::path::PathBuf::from).collect();
-    let prog = paths.first().cloned().unwrap_or_default();
-    if prog.file_name().is_some_and(|n| n == "plugin.sh")
+    let read = |path: std::path::PathBuf| {
+        let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+        Some((path, meta))
+    };
+    let command: Vec<std::path::PathBuf> = argv
+        .iter()
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_absolute() || path.components().count() > 1)
+        .collect();
+    let mut beside = Vec::new();
+    if let Some(prog) = command.first()
+        && prog.file_name().is_some_and(|n| n == "plugin.sh")
         && let Some(dir) = prog.parent()
     {
         for path in files_in(dir) {
             if path.is_dir() {
                 let target = TARGET_TRIPLES.iter().any(|t| path.ends_with(t));
-                paths.extend(
+                beside.extend(
                     files_in(&path)
                         .into_iter()
                         .filter(|p| target || is_script(p)),
                 );
             } else if is_script(&path) {
-                paths.push(path);
+                beside.push(path);
             }
         }
+        beside.retain(|path| !command.contains(path));
     }
-    paths.sort();
-    paths.dedup();
-    paths
-        .into_iter()
-        .filter(|path| path.is_absolute() || path.components().count() > 1)
-        .filter_map(|path| {
-            let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
-            Some((path, meta))
-        })
-        .take(MAX_CODE_FILES)
-        .collect()
+    CodeFiles {
+        command: command.into_iter().filter_map(read).collect(),
+        beside: beside
+            .into_iter()
+            .filter_map(read)
+            .take(MAX_CODE_FILES)
+            .collect(),
+    }
 }
 
 fn plugin_mtime(argv: &[String]) -> Option<std::time::SystemTime> {
     std::fs::metadata(argv.first()?).ok()?;
-    code_files(argv)
+    let files = code_files(argv);
+    files
+        .command
         .iter()
+        .chain(&files.beside)
         .filter_map(|(_, meta)| meta.modified().ok())
         .max()
 }
