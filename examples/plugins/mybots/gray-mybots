@@ -20,11 +20,15 @@ CHOICES = {
     "mark": ["eye", "slot", "door", "gem", "windows", "bar", "dot", "none"],
     "top": ["none", "crane", "fins", "horn", "cube", "mast", "slab", "dish"],
     "foot": ["block", "legs", "blade", "stairs", "cone", "flat"],
-    "room": ["yard", "plaster", "tint", "bold", "dusk", "tiles", "night"],
+    "room": ["yard", "plaster", "tint", "bold", "dusk", "tiles", "night", "slate"],
+    "style": ["concrete", "thread"],
+    "weave": ["crossed", "close", "open", "twisted"],
+    "stand": ["plinth", "tripod", "pins"],
 }
 NAMES = ["Pip", "Juno", "Moss", "Biscuit", "Nova", "Tofu", "Scout", "Pixel", "Olive", "Ziggy",
          "Waffle", "Comet", "Bean", "Echo", "Maple", "Gizmo", "Plum", "Rusty", "Dot", "Kiwi"]
-TABS = ["form", "color", "mark", "top", "foot", "room"]
+TABS = {"concrete": ["form", "color", "mark", "top", "foot", "room", "style"],
+        "thread": ["form", "color", "weave", "stand", "room", "style"]}
 MOST_PARTS, MOST_SIDES = 24, 420
 # What a job looks like when nobody said: words in the job, and the shape that stands for it.
 JOBS = [
@@ -93,6 +97,49 @@ def solids(said):
     return out
 
 
+def frames(said):
+    """A shape in thread that somebody made themselves, checked one by one."""
+    if not isinstance(said, list) or len(said) > MOST_PARTS:
+        raise ValueError(f"strung is a list of at most {MOST_PARTS}")
+    out, names = [], set()
+    for part in said:
+        kind = part.get("shape") if isinstance(part, dict) else None
+        if kind == "hoop":
+            size = part.get("size")
+            size = [size, size] if isinstance(size, (int, float)) else list(size or ())[:2]
+            if len(size) != 2:
+                raise ValueError("size of a hoop is how far it reaches from its middle")
+            arc = list(part.get("arc") or (0, 360))[:2]
+            kept = {"at": three(part.get("at"), -60, 120, "at"), "size": [number(v, 0.5, 60) for v in size],
+                    "turn": three(part.get("turn") or [0, 0, 0], -360, 360, "turn"),
+                    "arc": [number(v, -360, 720) for v in arc]}
+            if len(arc) != 2:
+                raise ValueError("arc is where a hoop starts and ends, in degrees")
+        elif kind == "bar":
+            kept = {"from": three(part.get("from"), -60, 120, "from"), "to": three(part.get("to"), -60, 120, "to")}
+        elif kind == "threads":
+            start, end = str(part.get("from")), str(part.get("to"))
+            if start not in names or end not in names:
+                raise ValueError("threads go from one named hoop or bar to another that comes before them")
+            kept = {"from": start, "to": end, "count": int(number(part.get("count", 60), 2, 120)),
+                    "twist": number(part.get("twist", 0), -360, 360), "times": number(part.get("times", 1), -6, 6)}
+        elif kind in ("ball", "block"):
+            kept = {"at": three(part.get("at"), -60, 120, "at")}
+            kept["size"] = (number(part.get("size"), 0.5, 40) if kind == "ball"
+                            else three(part.get("size"), 1, 120, "size"))
+        else:
+            raise ValueError("a part in thread has a shape: hoop, bar, threads, ball or block")
+        if kind in ("hoop", "bar"):
+            kept["name"] = str(part.get("name") or len(out))[:20]
+            names.add(kept["name"])
+        if part.get("paint") in ("body", "accent"):
+            kept["paint"] = part["paint"]
+        out.append({"shape": kind, **kept})
+    if sum(part.get("count", 0) for part in out) > 400:
+        raise ValueError("that has too many threads")
+    return out
+
+
 PLAIN = {"form": "disc", "mark": "eye", "top": "none", "foot": "block", "room": "yard",
          "color": COLORS["brick"]}
 
@@ -103,6 +150,8 @@ def clean(said, before=None):
     for key, value in said.items():
         if key == "parts" and value is not None:
             look[key] = solids(value)
+        elif key == "strung" and value is not None:
+            look[key] = frames(value)
         elif value is None or value == "":
             continue
         elif key in CHOICES:
@@ -121,12 +170,24 @@ def clean(said, before=None):
         raise ValueError("form own needs parts")
     if look["form"] != "own":
         look.pop("parts", None)
+    if said.get("strung"):
+        look["style"] = "thread"
+    elif said.get("form"):
+        look.pop("strung", None)
+    if (said.get("style") or said.get("strung")) and not said.get("room"):
+        # Bright thread needs a dark wall, and concrete a sunny yard.
+        usual = {"yard": "slate"} if styled(look) == "thread" else {"slate": "yard"}
+        look["room"] = usual.get(look["room"], look["room"])
     return look
+
+
+def styled(look):
+    return look.get("style") or "concrete"
 
 
 def surprise(seed=None):
     pick = random.Random(seed)
-    look = {key: pick.choice(those) for key, those in CHOICES.items()}
+    look = {key: pick.choice(those) for key, those in CHOICES.items() if key != "style"}
     if pick.random() < 0.4:
         look["top"] = "none"
     look["color"], look["accent"] = pick.sample(list(COLORS.values()), 2)
@@ -147,8 +208,11 @@ def suited(job, others=(), seed=None):
         look["form"] = pick.choice([f for f in CHOICES["form"] if f not in taken] or CHOICES["form"])
     used = {other["color"] for other in others}
     look["color"] = pick.choice([c for c in COLORS.values() if c not in used] or list(COLORS.values()))
-    look.pop("accent", None)
-    return clean(look | {"room": "yard"})
+    for key in ("accent", "weave", "stand"):
+        look.pop(key, None)
+    look = clean(look | {"room": "yard"})
+    # A new bot goes along with the others when they all have the other style.
+    return clean({"style": "thread"}, look) if others and all(styled(o) == "thread" for o in others) else look
 
 
 # The bots on disk --------------------------------------------------------------------
@@ -844,6 +908,7 @@ def room(kind, base, accent, dark, x, y, w, h, round_):
         "plaster": ("#33302d", "#413d39") if dark else ("#cfc5b5", "#e0d8ca"),
         "tint": (mix(base, page, 0.72), mix(base, page, 0.6 if dark else 0.82)),
         "bold": (accent, mix(accent, "#000000" if dark else "#ffffff", 0.18)),
+        "slate": ("#1a242b", "#232f37") if dark else ("#24333d", "#31424d"),
         "dusk": ("#e8896a", "#5b4a78"), "night": ("#15172a", "#252844"),
         "tiles": ("#2c3537", "#39464a") if dark else ("#b9c9c6", "#d5dfdb"),
     }[kind]
@@ -871,6 +936,8 @@ def room(kind, base, accent, dark, x, y, w, h, round_):
 def standing(said, dark, x, y, w, h, round_, turn, fine, share=1.0):
     """A card with a bot on it. The look comes as JSON and the turn in degrees."""
     look = json.loads(said)
+    if styled(look) == "thread":
+        return strung(look, dark, x, y, w, h, round_, turn, fine, share)
     base = look["color"]
     accent = look.get("accent") or partner(base)
     shape = model(json.dumps(parts_of(look), sort_keys=True))
@@ -1037,9 +1104,255 @@ def standing(said, dark, x, y, w, h, round_, turn, fine, share=1.0):
     return ",".join(out)
 
 
+# Thread ---------------------------------------------------------------------------------
+# The second style: taut colored thread on hoops and bars of brass, so every surface is made of
+# straight lines. It needs nothing but lines, sorted from the back to the front.
+
+
+def flat(name, z, size, **more):
+    return {"shape": "hoop", "name": name, "at": [0, 0, z], "size": [size, size], "turn": [0, 0, 0],
+            "arc": [0, 360], **more}
+
+
+def facing(name, y, z, size, **more):
+    return {**flat(name, z, size), "at": [0, y, z], "turn": [90, 0, 0], **more}
+
+
+def bar(name, start, end):
+    return {"shape": "bar", "name": name, "from": start, "to": end}
+
+
+def threads(start, end, twist=0, count=64, times=1, paint="body"):
+    return {"shape": "threads", "from": start, "to": end, "twist": twist, "count": count, "times": times,
+            "paint": paint}
+
+
+def ball(at, size, paint="accent"):
+    return {"shape": "ball", "at": at, "size": size, "paint": paint}
+
+
+def spun(kind):
+    """The parts of a form, and the points that its stand has to hold."""
+    if kind == "disc":
+        return [facing("a", -15, 58, 37), facing("b", 15, 58, 37), threads("a", "b", 120, 72),
+                ball([0, 0, 58], 9)], [[0, -15, 21], [0, 15, 21]]
+    if kind == "ring":
+        return [facing("a", 0, 58, 38), facing("b", -13, 58, 17), facing("c", 13, 58, 17),
+                threads("a", "b", 70, 72), threads("a", "c", -70, 72, paint="accent")], [[0, 0, 20]]
+    if kind == "drum":
+        return [flat("a", 24, 27), flat("b", 92, 27), threads("a", "b", 100, 72), ball([0, 0, 58], 7)], [[0, 0, 24]]
+    if kind == "hopper":
+        return [flat("a", 92, 38), flat("b", 46, 15), flat("c", 20, 0.8), threads("a", "b", 110, 72),
+                threads("b", "c", 0, 36, paint="accent")], [[0, 0, 20]]
+    if kind == "tower":
+        return [bar("a", [-18, 0, 16], [-18, 0, 98]), bar("b", [-44, 0, 64], [46, 0, 82]),
+                bar("c", [-18, 0, 98], [-18, 0, 72]), bar("d", [-18, 0, 16], [-18, 0, 68]),
+                bar("e", [-18, 0, 69], [46, 0, 82]), bar("f", [-18, 0, 69], [-44, 0, 64]),
+                threads("c", "e", 0, 30), threads("c", "f", 0, 18), threads("d", "e", 0, 34, paint="accent"),
+                bar("g", [43, 0, 81], [43, 0, 52]), ball([43, 0, 46], 7, "body")], [[-18, 0, 16]]
+    if kind == "fan":
+        return [facing("a", 0, 36, 50, arc=[-12, 192]), facing("b", -9, 36, 9, arc=[0, 360]),
+                facing("c", 9, 36, 9), threads("a", "b", 40, 84), threads("a", "c", -40, 60, paint="accent")], [[0, 0, 27]]
+    if kind == "steps":
+        wide = [12, 24, 36, 46]
+        bars = [bar(str(i), [-w, 9 * (-1) ** i, 24 + i * 22], [w, 9 * (-1) ** i, 24 + i * 22]) for i, w in enumerate(wide)]
+        return [*bars, threads("0", "1", 0, 26, paint="accent"), threads("1", "2", 0, 38), threads("2", "3", 0, 50),
+                bar("p", [0, 9, 24], [0, -9, 90])], [[0, 9, 24]]
+    if kind == "arch":
+        return [facing("a", -11, 48, 42, arc=[0, 180]), facing("b", 11, 48, 22, arc=[0, 180]),
+                bar("c", [42, -11, 12], [42, -11, 48]), bar("d", [22, 11, 12], [22, 11, 48]),
+                bar("e", [-42, -11, 12], [-42, -11, 48]), bar("f", [-22, 11, 12], [-22, 11, 48]),
+                threads("a", "b", 0, 72), threads("c", "d", 0, 20), threads("e", "f", 0, 20),
+                ball([0, 0, 44], 7)], [[-32, 0, 12], [32, 0, 12]]
+    if kind == "cliff":
+        return [bar("a", [-46, -9, 92], [-4, 3, 24]), bar("b", [46, -9, 84], [4, 3, 24]), bar("c", [0, 5, 20], [0, 20, 90]),
+                threads("a", "c", 0, 40), threads("b", "c", 0, 40), threads("a", "b", 0, 34, -1, "accent")], [[0, 5, 20]]
+    if kind == "stack":
+        sizes, height = [31, 15, 31, 15], [20, 44, 68, 92]
+        return [*(flat(str(i), z, r) for i, (r, z) in enumerate(zip(sizes, height))), threads("0", "1", 70, 50),
+                threads("1", "2", 70, 50, paint="accent"), threads("2", "3", 70, 50)], [[0, 0, 20]]
+    if kind == "ball":
+        return [facing("a", 0, 58, 38), threads("a", "a", 0, 110, 2),
+                flat("b", 58, 38), ball([0, 0, 58], 5)], [[0, 0, 20]]
+    lines = [bar("a", [0, 0, 58], [0, 0, 98]), bar("b", [0, 0, 58], [40, 0, 58]), bar("c", [0, 0, 58], [0, 0, 18]),
+             bar("d", [0, 0, 58], [-40, 0, 58])]
+    return [*lines, *(threads(p, q, 0, 30, -1, paint) for p, q, paint in
+                      (("a", "b", "body"), ("b", "c", "accent"), ("c", "d", "body"), ("d", "a", "accent")))], [[0, 0, 18]]
+
+
+def woven(look):
+    """All the parts of a bot in thread: its form, or its own, with the weave and the stand."""
+    if look.get("strung"):
+        parts, feet = look["strung"], None
+    else:
+        parts, feet = spun(look["form"] if look["form"] in CHOICES["form"] else "disc")
+    weave, out = look.get("weave") or "crossed", []
+    for part in parts:
+        if part["shape"] == "threads":
+            if weave in ("open", "crossed"):
+                part = part | {"count": max(round(part["count"] * (0.55 if weave == "open" else 0.7)), 2)}
+            elif weave == "twisted":
+                part = part | {"twist": part["twist"] * 1.35 or 30}
+            if weave == "crossed" and part["twist"]:
+                out.append(part | {"twist": -part["twist"]})
+        out.append(part)
+    if feet is None:
+        return out
+    stand = look.get("stand") or "plinth"
+    left, right = min(p[0] for p in feet), max(p[0] for p in feet)
+    mid, deep = (left + right) / 2, max(p[1] for p in feet)
+    if stand == "plinth":
+        out.append({"shape": "block", "at": [mid, 0, 5], "size": [right - left + 30, 2 * deep + 20, 10]})
+        out += [bar("", [p[0] * 0.9 + mid * 0.1, p[1] * 0.6, 10], p) for p in feet]
+    elif stand == "pins":
+        for p in feet:
+            out += [bar("", [p[0] + side * 7, p[1], 0], p) for side in (-1, 1)]
+    elif right - left > 20:  # Two legs on each side.
+        out += [bar("", [p[0] * 1.25, side * 20, 0], p) for p in feet for side in (-1, 1)]
+    else:
+        for i in range(3):
+            turn = math.radians(90 + i * 120)
+            near = min(feet, key=lambda p: -p[1] if i == 0 else p[1] + abs(p[0] - math.cos(turn) * 60))
+            out.append(bar("", [mid + math.cos(turn) * (26 + right - mid), math.sin(turn) * 24, 0], near))
+    return out
+
+
+@functools.lru_cache(256)
+def loom(said, fine):
+    """Every line of a bot in thread, as ends, paint and thickness, with its balls and blocks."""
+    lines, solid_, ways = [], [], {}
+    for part in json.loads(said):
+        kind = part["shape"]
+        if kind == "hoop":
+            (ax, ay, az), (w, h) = (math.radians(v) for v in part["turn"]), part["size"]
+            (start, end), at = part["arc"], part["at"]
+
+            def way(t, w=w, h=h, start=start, end=end, at=at, turn=(ax, ay, az)):
+                a = math.radians(start + (end - start) * t)
+                x, y, z = w * math.cos(a), h * math.sin(a), 0
+                y, z = y * math.cos(turn[0]) - z * math.sin(turn[0]), y * math.sin(turn[0]) + z * math.cos(turn[0])
+                x, z = x * math.cos(turn[1]) + z * math.sin(turn[1]), z * math.cos(turn[1]) - x * math.sin(turn[1])
+                x, y = x * math.cos(turn[2]) - y * math.sin(turn[2]), x * math.sin(turn[2]) + y * math.cos(turn[2])
+                return at[0] + x, at[1] + y, at[2] + z
+            closed = abs(end - start) >= 360
+            many = max(round((48 if fine else 26) * min(abs(end - start), 360) / 360), 4)
+            dots = [way(i / many) for i in range(many + 1)]
+            lines += [(a, b, "brass", 1.5) for a, b in zip(dots, dots[1:])]
+        elif kind == "bar":
+            start, end, closed = part["from"], part["to"], False
+
+            def way(t, a=start, b=end):
+                return tuple(p + (q - p) * t for p, q in zip(a, b))
+            dots = [way(i / 4) for i in range(5)]
+            lines += [(a, b, "brass", 1.5) for a, b in zip(dots, dots[1:])]
+        elif kind == "threads":
+            (one, round_), (two, other) = ways[part["from"]], ways[part["to"]]
+            many = part["count"] if fine else max(part["count"] // 2, 2)
+            for i in range(many):
+                t = i / many if round_ else i / (many - 1)
+                u = t * part["times"] + part["twist"] / 360 if other else t if part["times"] > 0 else 1 - t
+                a, b = one(t), two(u % 1 if other else u)
+                if math.dist(a, b) < 0.5:
+                    continue
+                cut = 3 if fine else 1
+                dots = [tuple(p + (q - p) * k / cut for p, q in zip(a, b)) for k in range(cut + 1)]
+                lines += [(p, q, part.get("paint") or "body", 0.42) for p, q in zip(dots, dots[1:])]
+        else:
+            solid_.append(part)
+        if kind in ("hoop", "bar"):
+            ways[part["name"]] = way, closed
+    points = [p for line in lines for p in line[:2]] or [(0, 0, 50)]
+    return lines, solid_, max(p[2] for p in points), max(math.hypot(p[0], p[1]) for p in points)
+
+
+def vivid(hex_):
+    """Thread catches more light than concrete."""
+    h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb(hex_)))
+    least = 0.55 if 0.2 < h < 0.45 or 0.75 < h < 0.9 else 0.78  # Green and purple turn to neon first.
+    l, s = (max(l, 0.63), min(max(s, least), 0.95)) if s > 0.2 else (max(l, 0.72), s)
+    return "#" + "".join(f"{round(c * 255):02x}" for c in colorsys.hls_to_rgb(h, l, s))
+
+
+def strung(look, dark, x, y, w, h, round_, turn, fine, share):
+    base, accent = look["color"], look.get("accent") or partner(look["color"])
+    lines, solids_, tall, wide = loom(json.dumps(woven(look), sort_keys=True), fine)
+    out, frame, shade = room(look["room"], base, accent, dark, x, y, w, h, round_)
+    out = list(out)
+    tall, wide = max(tall, 20), max(wide, 10)
+    size = min(h * 0.76 / tall, w * 0.44 / wide) * share
+    ca, sa = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    ct, st = math.cos(TILT), math.sin(TILT)
+    cx, low, half = x + w / 2, y + h * 0.53 + tall * size / 2 * 1.02, tall / 2
+
+    def see(p):
+        a, b, c = ca * p[0] - sa * p[1], sa * p[0] + ca * p[1], p[2] - half
+        deep = b * ct - c * st
+        k = size * FAR / (FAR + deep)
+        return cx + a * k, low - half * size - (b * st + c * ct) * k, deep
+
+    kx, ky = ca * KEY[0] + sa * KEY[1], -sa * KEY[0] + ca * KEY[1]
+
+    def fallen(p):
+        return see((p[0] - kx / KEY[2] * p[2], p[1] - ky / KEY[2] * p[2], 0))[:2]
+
+    dim = shade + ("66" if fine else "55")
+    for a, b, paint, thick in lines:
+        if paint == "brass" or fine:
+            (px, py), (qx, qy) = fallen(a), fallen(b)
+            if x < min(px, qx) and max(px, qx) < x + w and y < min(py, qy) and max(py, qy) < y + h:
+                wide_ = max(thick * size * (1.6 if paint == "brass" else 1), 0.6)
+                out.append(f'["line","{dim}",{wide_:.1f},[{px:.1f},{py:.1f},{qx:.1f},{qy:.1f}]]')
+    tints = {"body": linear(vivid(base)), "accent": linear(vivid(accent)), "brass": linear("#c08f3a")}
+    seen = []
+    for a, b, paint, thick in lines:
+        p, q = see(a), see(b)
+        deep = (p[2] + q[2]) / 2
+        glow = max(min(1.0 - deep / wide * 0.42, 1.35), 0.42)
+        made = "#" + "".join(f"{round(255 * min(c * glow, 1) ** (1 / 2.2)):02x}" for c in tints[paint])
+        wide_ = max(thick * 2 * size, 0.9 if fine else 0.7)
+        if paint == "brass":  # Longer by a hair, so that no gap shows where two pieces meet.
+            long = math.hypot(q[0] - p[0], q[1] - p[1]) or 1
+            dx, dy = (q[0] - p[0]) / long * wide_ * 0.3, (q[1] - p[1]) / long * wide_ * 0.3
+            p, q = (p[0] - dx, p[1] - dy), (q[0] + dx, q[1] + dy)
+        seen.append((deep, f'["line","{made}",{wide_:.1f},[{p[0]:.1f},{p[1]:.1f},{q[0]:.1f},{q[1]:.1f}]]'))
+        if paint == "brass" and fine:
+            off = wide_ * 0.18
+            seen.append((deep - 0.01, f'["line","{mix(made, "#ffe9b0", 0.55 if glow > 0.8 else 0.25)}",{wide_ * 0.3:.1f},'
+                         f'[{p[0] - off:.1f},{p[1] - off:.1f},{q[0] - off:.1f},{q[1] - off:.1f}]]'))
+    for part in solids_:
+        at = part["at"]
+        if part["shape"] == "ball":
+            px, py, deep = see(at)
+            r, tint = part["size"] * size, vivid(accent if part.get("paint") != "body" else base)
+            spots = [(0, 0, 1, mix(tint, "#000000", 0.28)), (-0.1, -0.12, 0.86, tint), (-0.3, -0.36, 0.3, mix(tint, "#ffffff", 0.5))]
+            seen.append((deep, ",".join(f'["circle",{px + a * r:.1f},{py + b * r:.1f},{k * r:.1f},"{c}"]'
+                                        for a, b, k, c in spots)))
+            continue
+        # A block of walnut. The stand is under everything, so its own sides are enough to sort.
+        a, b, c = (v / 2 for v in part["size"])
+        up = [(at[0] + i * a, at[1] + j * b, at[2] + c) for i, j in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+        down = [(p[0], p[1], at[2] - c) for p in up]
+        drawn, deep = [], see(at)[2]
+        for i in range(4):
+            p, q = up[i], up[(i + 1) % 4]
+            out_x, out_y = q[1] - p[1], p[0] - q[0]
+            near = (sa * out_x + ca * out_y) / (math.hypot(out_x, out_y) or 1)
+            if near < 0:
+                sun = max(kx * out_x + ky * out_y, 0) / (math.hypot(out_x, out_y) or 1)
+                tint = mix("#3a2015", "#a0683c", 0.15 + sun)
+                drawn.append(fill(tint, [see(v)[:2] for v in (p, q, down[(i + 1) % 4], down[i])]))
+        drawn.append(fill("#8a5a34", [see(v)[:2] for v in up]))
+        seen.append((deep, ",".join(drawn)))
+    seen.sort(key=lambda each: -each[0])
+    return ",".join(out + [said for _, said in seen])
+
+
 # Asking the AI -------------------------------------------------------------------------
 
-GUIDE = f"""Bots are small brutalist monuments: heavy blocks of pigmented concrete with one bright part and no face. A look is JSON with any of these keys:
+GUIDE = f"""Bots have one of two styles and never a face. Keep the style they have unless another one is asked for.
+- style: concrete, small brutalist monuments of heavy pigmented blocks with one bright part, or thread, taut colored thread on brass hoops and bars, like old mathematical models
+
+A look is JSON. In concrete it has any of these keys:
 - form: {", ".join(CHOICES["form"])}, or own
 - mark, the bright part set into the front: {", ".join(CHOICES["mark"])}
 - top: {", ".join(CHOICES["top"])}
@@ -1056,7 +1369,18 @@ When none of these is close to what was asked, build it: form "own" with parts, 
 - cut: true takes this shape out of every part listed BEFORE it. Use it for slots, doors and hollows, then add a bright part in the hollow
 Stay within x -45 to 45, y -25 to 25 and z 0 to 100. The front is at negative y, so a mark on a body 30 deep sits around y = -15. Rest on the floor and let parts overlap a little so nothing floats. At most 6 balls.
 Example, a toaster: {{"color": "cement", "accent": "#ff5a2a", "parts": [{{"shape": "block", "at": [0, 0, 32], "size": [78, 36, 52]}}, {{"shape": "block", "at": [-22, 0, 4], "size": [14, 30, 10]}}, {{"shape": "block", "at": [22, 0, 4], "size": [14, 30, 10]}}, {{"shape": "block", "at": [0, 0, 56], "size": [58, 10, 24], "cut": true}}, {{"shape": "block", "at": [-4, 0, 60], "size": [44, 6, 34], "paint": "accent"}}, {{"shape": "block", "at": [41, 0, 40], "size": [8, 10, 7], "paint": "dark"}}]}}
-Aim for one strong silhouette that says what the bot does, recognizable when it is tiny: few, big, heavy shapes, no smiling face, one bright accent."""
+Aim for one strong silhouette that says what the bot does, recognizable when it is tiny: few, big, heavy shapes, no smiling face, one bright accent.
+
+In thread it has style "thread", color (the thread), accent (a second thread and the ball), room (slate suits it best), form (the same names, or a strung list of its own) and:
+- weave: {", ".join(CHOICES["weave"])}
+- stand: {", ".join(CHOICES["stand"])}
+When no form is close to what was asked, build it with strung, a list of at most {MOST_PARTS} parts in the same space. It replaces form, weave and stand, so let it reach the floor:
+- {{"shape": "hoop", "name": "a", "at": [x, y, z], "size": how far it reaches from its middle, or [across, up], "turn": [x, y, z], "arc": [0, 360]}}. It lies flat until turned, and [90, 0, 0] makes it face you. An arc of [0, 180] is the upper half
+- {{"shape": "bar", "name": "b", "from": [x, y, z], "to": [x, y, z]}}
+- {{"shape": "threads", "from": "a", "to": "b", "count": 60, "twist": degrees, "paint": "body" or "accent"}} runs thread from one hoop or bar to another, evenly. A twist of 60 to 130 between two hoops makes a waist. "times": 2 from a hoop to itself draws a heart-shaped net, "times": -1 between two bars runs it crosswise
+- {{"shape": "ball", "at": [x, y, z], "size": its radius, "paint": "accent"}} and {{"shape": "block", "at": [x, y, z], "size": [width, depth, height]}}, a foot of dark wood
+At most 400 threads. The shape should read as its outline: two to five hoops or bars, a waist or a fan, and air between.
+Example, a lighthouse: {{"style": "thread", "color": "#ff5a36", "strung": [{{"shape": "block", "at": [0, 0, 5], "size": [44, 30, 10]}}, {{"shape": "hoop", "name": "low", "at": [0, 0, 12], "size": 22}}, {{"shape": "hoop", "name": "high", "at": [0, 0, 72], "size": 11}}, {{"shape": "hoop", "name": "roof", "at": [0, 0, 90], "size": 11}}, {{"shape": "hoop", "name": "tip", "at": [0, 0, 100], "size": 0.8}}, {{"shape": "threads", "from": "low", "to": "high", "count": 60, "twist": 40}}, {{"shape": "threads", "from": "roof", "to": "tip", "count": 30}}, {{"shape": "ball", "at": [0, 0, 81], "size": 6}}]}}"""
 
 
 def gray():
@@ -1111,7 +1435,7 @@ class Asking:
             else:
                 self.look = clean(said.get("look") if isinstance(said.get("look"), dict) else said,
                                   self.before)
-                model(json.dumps(parts_of(self.look), sort_keys=True))
+                prepare(self.look)
         except subprocess.TimeoutExpired:
             self.stop()
             self.why = "That took too long, so it was stopped."
@@ -1127,6 +1451,13 @@ class Asking:
             os.killpg(self.run.pid, signal.SIGTERM) if os.name == "posix" else self.run.kill()
         except (OSError, AttributeError):
             pass
+
+
+def prepare(look):
+    """Works out what takes long, once. It raises an error when the look can not be drawn."""
+    if styled(look) == "thread":
+        return loom(json.dumps(woven(look), sort_keys=True), False)
+    return model(json.dumps(parts_of(look), sort_keys=True))
 
 
 @functools.lru_cache(400)
@@ -1250,7 +1581,18 @@ class Page:
             key, value = rest
             self.change(clean({key: value}, bot["look"]))
         elif name == "shuffle":
-            self.change(surprise())
+            self.change(clean({"style": styled(bot["look"]), "room": bot["look"]["room"]}, surprise()))
+        elif name == "all":
+            said = {"style": styled(bot["look"]), "room": bot["look"]["room"]}
+            for other in self.bots:
+                look = clean(said, other["look"])
+                if other["id"] != self.on and look != other["look"]:
+                    self.undo.setdefault(other["id"], []).append(other["look"])
+                    try:
+                        save(other["id"], look=look)
+                    except (OSError, ValueError) as e:
+                        self.note = f"Could not save: {e}"[:140]
+            self.read(True)
         elif name == "undo" and self.undo.get(self.on):
             self.change(self.undo[self.on].pop(), remember=False)
         elif name == "type":
@@ -1411,7 +1753,7 @@ class Page:
                 self.moves = True
                 self.box(x, y, w, h, "text:0.06", round_)
                 return
-            model(json.dumps(parts_of(look), sort_keys=True))
+            prepare(look)
             self.spent += time.perf_counter() - began
             self.ready = {said} if len(self.ready) > 120 else self.ready | {said}
         self.out.append(small(said, self.dark, *(round(n, 1) for n in (x, y, w, h)), round_, turn, False))
@@ -1560,38 +1902,47 @@ class Page:
             good = self.note.startswith("Done")
             self.write(x + 2, y, 13, short(self.note, w, 13), "mute" if good else "warn")
         y += 28
-        across = len(TABS) if w >= 460 else 4
+        style = styled(look)
+        tabs = TABS[style]
+        now = self.tab if self.tab in tabs else "form"
+        across = len(tabs) if w >= 460 else 4
         each = w / across
-        for i, tab in enumerate(TABS):
+        for i, tab in enumerate(tabs):
             tx, ty = x + i % across * each, y + i // across * 36
-            on = self.tab == tab
+            on = now == tab
             if self.hit(tx, ty, each - 4, 32, ("tab", tab)) or on:
                 self.box(tx, ty, each - 4, 32, "text:0.12" if on else "text:0.05", 4)
             self.write(tx + (each - 4) / 2, ty + 8, 13, tab.capitalize(), "text" if on else "mute", "center")
-        y += ((len(TABS) - 1) // across + 1) * 36 + 12
-        if self.tab == "color":
+        y += ((len(tabs) - 1) // across + 1) * 36 + 12
+        if now == "color":
             return self.colors(x, y, w, look)
-        if look["form"] == "own" and self.tab in ("mark", "top", "foot"):
+        if look["form"] == "own" and now in ("mark", "top", "foot") or look.get("strung") and now in ("weave", "stand"):
             self.write(x + 2, y + 6, 13, short("This one has its own shape. Pick a form to use these.", w, 13), "mute")
             return y + 40
-        those = CHOICES[self.tab]
+        those = CHOICES[now]
         across = max(min(int((w + 10) / 112), 4), 2)
         size = (w + 10) / across - 10
         high = min(size, 128)
         for i, value in enumerate(those):
             cx, cy = x + i % across * (size + 10), y + i // across * (high + 34)
-            on = look[self.tab] == value
-            over = self.hit(cx, cy, size, high + 24, ("set", self.tab, value))
+            on = look.get(now, CHOICES[now][0]) == value and not (now == "form" and look.get("strung"))
+            over = self.hit(cx, cy, size, high + 24, ("set", now, value))
             if on or over:
                 self.box(cx - 3, cy - 3, size + 6, high + 6, "accent" if on else "text:0.18", 19)
                 self.box(cx - 1, cy - 1, size + 2, high + 2, "page", 17)
-            shown = clean({self.tab: value}, look)
+            shown = clean({now: value}, look)
             self.card(shown, cx, cy, size, high, 16)
             self.write(cx + size / 2, cy + high + 7, 12, value.capitalize(), "text" if on else "mute", "center")
-        return y + ((len(those) - 1) // across + 1) * (high + 34)
+        y += ((len(those) - 1) // across + 1) * (high + 34)
+        if now == "style" and len(self.bots) > 1:
+            self.button(x, y + 4, 190, "Use for all my bots", ("all",),
+                        off=all(styled(b["look"]) == style for b in self.bots))
+            y += 44
+        return y
 
     def colors(self, x, y, w, look):
-        for key, title in (("color", "Concrete"), ("accent", "Bright part")):
+        for key, title in (("color", "Thread" if styled(look) == "thread" else "Concrete"),
+                           ("accent", "Second thread" if styled(look) == "thread" else "Bright part")):
             self.write(x, y, 13, title, "mute")
             y += 26
             size, gap = 42, 10
@@ -1642,6 +1993,9 @@ LOOK = {
     "form": one_of("form"), "mark": one_of("mark"), "top": one_of("top"), "foot": one_of("foot"),
     "room": one_of("room"), "color": TEXT | {"description": f"#rrggbb, or {', '.join(COLORS)}"},
     "accent": TEXT | {"description": "The one bright part"},
+    "style": one_of("style"), "weave": one_of("weave"), "stand": one_of("stand"),
+    "strung": TEXT | {"description": "JSON list of hoops, bars and threads, for a shape of its own in thread. "
+                                     "Read bot_guide first"},
     "parts": TEXT | {"description": "JSON list of solids, to build a shape that is not in the lists. "
                                     "Read bot_guide first"},
 }
@@ -1653,8 +2007,8 @@ def tool(called, label, about, needs=(), **fields):
 
 
 MANIFEST = {
-    "name": "mybots", "display_name": "My bots", "version": "0.3.0",
-    "description": "Bots cast in concrete, each with a job, that you can change by hand or by asking",
+    "name": "mybots", "display_name": "My bots", "version": "0.4.0",
+    "description": "Bots in concrete or in thread, each with a job, that you can change by hand or by asking",
     "protocol": "1.0", "commands": [], "hooks": [], "capabilities": [],
     "tools": [
         tool("bot_list", "Listed bots", "The person's bots: id, name, job and look."),
@@ -1663,7 +2017,7 @@ MANIFEST = {
              name=TEXT, job=TEXT | {"description": "What it does, in a sentence"}, **LOOK),
         tool("bot_change", "Changed a bot", "Change a bot's name, job or look. Leave out what stays. "
              "The person sees it at once on the Bots page.", ["bot"],
-             bot=TEXT | {"description": "Its name or id"}, name=TEXT, job=TEXT, **LOOK),
+             bot=TEXT | {"description": "Its name or id, or all to give every bot the same style or room"}, name=TEXT, job=TEXT, **LOOK),
     ],
     "pages": [{"id": "bots", "title": "My bots", "icon": "bot", "argv": ["page"],
                "description": "Your bots, and how they look"}],
@@ -1672,8 +2026,9 @@ MANIFEST = {
 
 def wanted(args):
     said = {key: args[key] for key in ("color", "accent", *CHOICES) if args.get(key)}
-    if args.get("parts"):
-        said["parts"] = json.loads(args["parts"]) if isinstance(args["parts"], str) else args["parts"]
+    for key in ("parts", "strung"):
+        if args.get(key):
+            said[key] = json.loads(args[key]) if isinstance(args[key], str) else args[key]
     return said
 
 
@@ -1687,6 +2042,14 @@ def call(name, args):
         bot = make(args.get("name", ""), args.get("job"), wanted(args))
         return f"Made {bot['name']} ({bot['id']})."
     if name == "bot_change":
+        if str(args.get("bot")).strip().lower() == "all" and not any(b["name"].lower() == "all" for b in everyone()):
+            said = {key: args[key] for key in ("style", "room") if args.get(key)}
+            if not said or len(said) + 1 < len([v for v in args.values() if v]):
+                raise ValueError("for all bots at once, only the style and the room can change")
+            those = everyone()
+            for bot in those:
+                save(bot["id"], look=clean(said, bot["look"]))
+            return f"Changed {len(those)} bots: {', '.join(said)}."
         bot, changed = find(args.get("bot")), {}
         if said := wanted(args):
             changed["look"] = clean(said, bot["look"])

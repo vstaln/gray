@@ -21,10 +21,17 @@ themselves yet: a bot here has no chat, memory or schedule of its own. This is
 also not the Bots page of the `mcp` plugin, which connects assistants such as
 Hermes and OpenClaw.
 
+Concrete is one of two styles. The other is thread: taut colored thread on hoops and
+bars of brass, like old mathematical models. Give it to one bot or to all of them
+under Style. Nothing is lost when you change back.
+
+![The same bots in thread](thread.png)
+
 ## Changing a look
 
-- **By hand:** 12 forms, 8 marks, 8 tops, 6 feet, 7 rooms and any color. Each
+- **By hand:** 12 forms, 8 marks, 8 tops, 6 feet, 8 rooms and any color. Each
   choice is shown on your own bot. Shuffle picks for you and Undo goes back.
+- **In thread:** the same 12 forms, 4 weaves, 3 stands, 8 rooms and two colors of thread.
 - **By asking, on the page:** type "a lighthouse" and press Ask AI. It runs one
   request with the model and account Gray already uses, so it counts as normal
   use. It can build shapes that are not in the lists.
@@ -66,5 +73,6 @@ It needs Python 3 and nothing else. The text boxes take typing only: the app
 keeps Ctrl shortcuts such as paste for itself.
 
 The shapes and their code were made for Gray. Ideas came from looking at
-[Yugoslav monuments](https://www.themarginalian.org/2011/07/05/spomenik-jan-kempenaers/)
-and [Liliana Ovalle's cast sculptures](https://www.dezeen.com/2016/12/18/liliana-ovalles-mini-concrete-sculptures-brutalist-buildings/).
+[Yugoslav monuments](https://www.themarginalian.org/2011/07/05/spomenik-jan-kempenaers/),
+[Liliana Ovalle's cast sculptures](https://www.dezeen.com/2016/12/18/liliana-ovalles-mini-concrete-sculptures-brutalist-buildings/)
+and the Science Museum's [string models](https://collection.sciencemuseumgroup.org.uk/objects/co59720/hyperbolic-paraboloid-string-surface-model).

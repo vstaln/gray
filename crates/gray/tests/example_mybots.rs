@@ -290,6 +290,56 @@ fn jobs_look_different_and_the_page_rests() {
     assert_eq!(fps[399], 1., "and then stands still");
 }
 
+#[test]
+fn bots_can_change_to_thread_and_back() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let mut chat = Talk::start(home, &[]);
+    for name in ["One", "Two"] {
+        let made = json!({"name": name, "form": "arch", "mark": "door", "color": "brick"});
+        chat.call("bot_make", made);
+    }
+    let before = bot(home, "one")["look"].clone();
+    let said = chat.call("bot_change", json!({"bot": "all", "style": "thread"}));
+    assert_eq!(said["content"], "Changed 2 bots: style.");
+    for id in ["one", "two"] {
+        assert_eq!(bot(home, id)["look"]["style"], "thread");
+        assert_eq!(bot(home, id)["look"]["room"], "slate");
+    }
+    let said = chat.call("bot_change", json!({"bot": "all", "form": "disc"}));
+    assert_eq!(
+        said["is_error"], true,
+        "only the style and the room, for all"
+    );
+    chat.call("bot_make", json!({"name": "Three", "job": "Answers mail"}));
+    assert_eq!(
+        bot(home, "three")["look"]["style"],
+        "thread",
+        "a new one goes along"
+    );
+
+    let own = json!([{"shape": "hoop", "name": "a", "at": [0, 0, 10], "size": 20},
+        {"shape": "hoop", "name": "b", "at": [0, 0, 90], "size": 8},
+        {"shape": "threads", "from": "a", "to": "b", "twist": 90}]);
+    let own = json!({"bot": "two", "strung": own.to_string()});
+    assert!(chat.call("bot_change", own)["is_error"].is_null());
+    let loose = json!([{"shape": "threads", "from": "a", "to": "b"}]).to_string();
+    let said = chat.call("bot_change", json!({"bot": "two", "strung": loose}));
+    assert_eq!(
+        said["is_error"], true,
+        "threads need something to hold them"
+    );
+
+    let mut page = Talk::start(home, &["live"]);
+    let lines = |drawn: &[Value]| drawn.iter().filter(|s| s[0] == "line").count();
+    assert!(lines(&page.frame(json!([]))) > 300);
+
+    chat.call("bot_change", json!({"bot": "one", "style": "concrete"}));
+    let mut after = bot(home, "one")["look"].clone();
+    after.as_object_mut().unwrap().remove("style");
+    assert_eq!(after, before, "nothing is lost on the way");
+}
+
 /// Every shape the page offers, built and drawn. It works them out on all cores.
 #[test]
 fn every_shape_can_be_drawn() {
