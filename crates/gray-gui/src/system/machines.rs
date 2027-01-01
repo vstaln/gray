@@ -980,8 +980,11 @@ impl Gray {
                 true
             }
             "hello" => {
-                conv.loading = false;
+                let unread = std::mem::take(&mut conv.loading) && conv.session.is_some();
                 conv.welcome(row);
+                if unread {
+                    conv.post("history", json!({"type": "history"}));
+                }
                 true
             }
             "answered" => {
