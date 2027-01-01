@@ -106,7 +106,7 @@ fn a_chat_makes_and_restyles_bots() {
     let home = tempfile::tempdir().unwrap();
     let home = home.path();
     let mut chat = Talk::start(home, &[]);
-    let made = json!({"name": "Scout", "job": "Reads the news", "body": "cat", "color": "sky"});
+    let made = json!({"name": "Scout", "job": "Reads the news", "form": "arch", "color": "cobalt"});
     let said = chat.call("bot_make", made);
     assert_eq!(said["content"], "Made Scout (scout).");
     let again = chat.call("bot_make", json!({"name": "Scout"}));
@@ -114,37 +114,34 @@ fn a_chat_makes_and_restyles_bots() {
 
     let file = home.join("mybots/scout/bot.json");
     let mut kept = bot(home, "scout");
-    assert_eq!(kept["look"]["color"], "#3da9ff");
+    assert_eq!(kept["look"]["color"], "#3559b8");
     kept["memory"] = json!("somebody else's");
     fs::write(&file, kept.to_string()).unwrap();
 
-    let change = json!({"bot": "scout", "hat": "crown", "color": "#A05CFF"});
+    let change = json!({"bot": "scout", "top": "crane", "color": "#A05CFF"});
     assert!(chat.call("bot_change", change)["is_error"].is_null());
     let now = bot(home, "scout");
-    assert_eq!(now["look"]["hat"], "crown");
+    assert_eq!(now["look"]["top"], "crane");
     assert_eq!(now["look"]["color"], "#a05cff");
-    assert_eq!(now["look"]["body"], "cat", "what was not named stays");
+    assert_eq!(now["look"]["form"], "arch", "what was not named stays");
     assert_eq!(now["memory"], "somebody else's", "unknown keys stay");
 
-    let own = json!({"outline": [20, 40, 50, 30, 80, 40, 80, 90, 20, 90], "face": [50, 60, 20, 1],
-        "front": [["circle", 70, 80, 3, "#ff0000"]]});
-    let own = json!({"bot": "Scout", "drawing": own.to_string()});
+    let own = json!([{"shape": "block", "at": [0, 0, 30], "size": [70, 30, 60]},
+        {"shape": "disc", "at": [0, -15, 35], "size": [30, 20, 30], "cut": true}]);
+    let own = json!({"bot": "Scout", "parts": own.to_string()});
     assert!(chat.call("bot_change", own)["is_error"].is_null());
-    assert_eq!(bot(home, "scout")["look"]["body"], "own");
-    chat.call("bot_change", json!({"bot": "scout", "body": "ghost"}));
+    assert_eq!(bot(home, "scout")["look"]["form"], "own");
+    chat.call("bot_change", json!({"bot": "scout", "form": "drum"}));
     let look = &bot(home, "scout")["look"];
-    assert!(
-        look["outline"].is_null() && look["front"].is_null(),
-        "{look}"
-    );
+    assert!(look["parts"].is_null(), "{look}");
 
     for wrong in [
-        json!({"bot": "nobody", "hat": "crown"}),
-        json!({"bot": "scout", "hat": "anvil"}),
+        json!({"bot": "nobody", "top": "crane"}),
+        json!({"bot": "scout", "top": "crown"}),
         json!({"bot": "scout", "color": "url(x)"}),
-        json!({"bot": "scout", "drawing": "{\"outline\": [1, 2]}"}),
-        json!({"bot": "scout", "drawing": "{\"front\": [[\"image\", \"/etc/passwd\"]]}"}),
-        json!({"bot": "scout", "drawing": "not json"}),
+        json!({"bot": "scout", "parts": "[{\"shape\": \"block\"}]"}),
+        json!({"bot": "scout", "parts": "[{\"shape\": \"/etc/passwd\"}]"}),
+        json!({"bot": "scout", "parts": "not json"}),
     ] {
         let before = bot(home, "scout");
         let said = chat.call("bot_change", wrong.clone());
@@ -165,13 +162,13 @@ fn the_page_makes_names_restyles_and_removes_a_bot() {
         names.filter(|n| !n.starts_with('.')).collect::<Vec<_>>()
     };
     let id = dirs().pop().unwrap();
-    let drawn = page.press("Hat");
-    assert!(text(&drawn, "Crown").is_some());
-    page.press("Crown");
-    assert_eq!(bot(home, &id)["look"]["hat"], "crown");
-    page.press("Beanie");
+    let drawn = page.press("Top");
+    assert!(text(&drawn, "Crane").is_some());
+    page.press("Crane");
+    assert_eq!(bot(home, &id)["look"]["top"], "crane");
+    page.press("Horn");
     page.press("Undo");
-    assert_eq!(bot(home, &id)["look"]["hat"], "crown");
+    assert_eq!(bot(home, &id)["look"]["top"], "crane");
 
     page.press("Add what this bot does");
     page.type_text("Waters plants");
@@ -201,11 +198,11 @@ fn asking_the_ai_changes_the_look_and_a_bad_answer_does_not() {
         fs::set_permissions(home.join("gray.new"), fs::Permissions::from_mode(0o755)).unwrap();
         fs::rename(home.join("gray.new"), &gray).unwrap();
     };
-    Talk::start(home, &[]).call("bot_make", json!({"name": "Scout", "body": "ball"}));
+    Talk::start(home, &[]).call("bot_make", json!({"name": "Scout", "form": "ball"}));
     let mut page = Talk::start(home, &["live"]);
     let wish = |page: &mut Talk, said: &str, until: &str| {
         answers(said);
-        page.press("Describe a look: a grumpy toaster, a sleepy moon");
+        page.press("Describe a look: a lighthouse, a heavy toaster");
         page.type_text("a red star");
         page.press("Ask AI");
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -219,21 +216,21 @@ fn asking_the_ai_changes_the_look_and_a_bad_answer_does_not() {
             std::thread::sleep(Duration::from_millis(50));
         }
     };
-    let good = r##"Sure: {"body": "star", "color": "#ff0000"}"##;
+    let good = r##"Sure: {"form": "ring", "color": "#ff0000"}"##;
     wish(&mut page, good, "Done.");
-    assert_eq!(bot(home, "scout")["look"]["body"], "star");
+    assert_eq!(bot(home, "scout")["look"]["form"], "ring");
     let asked = fs::read_to_string(home.join("asked")).unwrap();
     assert!(asked.contains("The person asked: a red star"), "{asked}");
     page.press("Undo");
-    assert_eq!(bot(home, "scout")["look"]["body"], "ball");
+    assert_eq!(bot(home, "scout")["look"]["form"], "ball");
 
     wish(
         &mut page,
-        r#"{"body": "spaceship"}"#,
+        r#"{"form": "spaceship"}"#,
         "The drawing could not",
     );
     wish(&mut page, "I cannot do that.", "That did not work");
-    assert_eq!(bot(home, "scout")["look"]["body"], "ball");
+    assert_eq!(bot(home, "scout")["look"]["form"], "ball");
 }
 
 #[test]
@@ -314,4 +311,43 @@ fn the_bots_plugin_installs_as_a_page() {
     assert_eq!(manifest["capabilities"], json!([]));
     let page: Value = serde_json::from_str(&gray(&["mybots", "page"])).unwrap();
     assert_eq!(page["live"]["fill"], true);
+}
+
+#[test]
+fn jobs_look_different_and_the_page_rests() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let mut chat = Talk::start(home, &[]);
+    let jobs = [
+        "Watches prices",
+        "Answers mail",
+        "Builds the app",
+        "Plans my week",
+    ];
+    let mut forms = Vec::new();
+    for (i, job) in jobs.iter().enumerate() {
+        chat.call("bot_make", json!({"name": format!("b{i}"), "job": job}));
+        forms.push(bot(home, &format!("b{i}"))["look"]["form"].to_string());
+    }
+    forms.sort();
+    forms.dedup();
+    assert_eq!(forms.len(), jobs.len(), "{forms:?}");
+
+    // A bot from before they were concrete keeps its color and everything else.
+    let old = json!({"name": "Old", "job": "", "made": "2026", "memory": 1,
+        "look": {"body": "cat", "hat": "crown", "color": "#123456"}});
+    fs::create_dir(home.join("mybots/old")).unwrap();
+    fs::write(home.join("mybots/old/bot.json"), old.to_string()).unwrap();
+    let said = chat.call("bot_list", json!({}));
+    assert!(said["content"].as_str().unwrap().contains("#123456"));
+
+    let mut page = Talk::start(home, &["live"]);
+    let mut fps = Vec::new();
+    for i in 0..400 {
+        let ask = json!({"width": 1000, "height": 800, "time": f64::from(i) / 30., "dark": true,
+            "still": false, "focused": true, "events": []});
+        fps.push(page.ask(ask)["fps"].as_f64().unwrap());
+    }
+    assert_eq!(fps[5], 30., "it turns when the page opens");
+    assert_eq!(fps[399], 1., "and then stands still");
 }
