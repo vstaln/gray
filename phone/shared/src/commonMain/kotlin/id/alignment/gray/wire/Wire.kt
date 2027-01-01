@@ -22,6 +22,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -83,6 +84,9 @@ class Wire(
     private var count = 0L
     private var tries = 0
     private var heard = 0L
+    private var joined = 0L
+    private val fell = Channel<Unit>(Channel.CONFLATED)
+    private var doubt: Job? = null
     private val waiting = HashMap<Long, CompletableDeferred<JsonObject>>()
     private val subs = HashMap<Long, (JsonObject) -> Unit>()
     private val terms = HashMap<String, (JsonObject) -> Unit>()
@@ -105,7 +109,7 @@ class Wire(
                     since > 45_000 -> drop("The connection timed out.")
                     ready -> beat()
                 }
-                delay(if (ready) 15_000 else 1_000)
+                withTimeoutOrNull(if (ready) 15_000 else 1_000) { fell.receive() }
             }
         }
     }
@@ -120,13 +124,27 @@ class Wire(
     fun hurry() {
         if (link == Link.Refused || nowhere) return
         tries = 0
-        if (ready && now() - heard > 25_000) drop(null)
+        if (ready && now() - heard > 25_000) drop(null) else if (ready) check()
         if (!ready) {
             keeper?.cancel()
             keeper = null
             if (socket != null) drop(null)
         }
         start()
+    }
+
+    /** The clock behind [heard] stands still while the phone sleeps, so a line that looks fresh can be long dead. */
+    private fun check() {
+        val line = socket
+        val asked = now()
+        if (!tell("term_list")) return
+        doubt?.cancel()
+        doubt = scope.launch {
+            delay(5_000)
+            if (socket !== line || heard >= asked) return@launch
+            drop("The connection timed out.")
+            hurry()
+        }
     }
 
     fun watch(act: (Boolean) -> Unit): () -> Unit {
@@ -248,7 +266,10 @@ class Wire(
         waiting.clear()
         subs.clear()
         terms.clear()
-        if (was) watchers.toList().forEach { it(false) }
+        if (was) {
+            if (now() - joined > 5_000) fell.trySend(Unit)
+            watchers.toList().forEach { it(false) }
+        }
     }
 
     private fun hear(line: Line, said: JsonObject) {
@@ -270,6 +291,7 @@ class Wire(
             }
             "welcome" -> {
                 tries = 0
+                joined = now()
                 link = Link.Ready(said)
                 beat()
                 watchers.toList().forEach { it(true) }
