@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bots with a face: a roster and a customizer, by hand or by asking."""
+"""Bots cast in concrete: a roster and a customizer, by hand or by asking."""
 import colorsys, functools, json, math, os, random, re, shutil, signal, subprocess, sys
 import tempfile, threading, time
 from datetime import datetime, timezone
@@ -9,25 +9,34 @@ HOME = Path(os.environ.get("GRAY_HOME") or Path.home() / ".gray")
 BOTS = HOME / "mybots"  # The mcp plugin keeps its connected assistants in "bots".
 
 COLORS = {
-    "tomato": "#ff5d52", "tangerine": "#ff8b3d", "honey": "#ffc53d", "lime": "#a6d854",
-    "leaf": "#36c47c", "teal": "#17b8b4", "sky": "#3da9ff", "indigo": "#6271ff",
-    "grape": "#a05cff", "bubblegum": "#ff79c0", "sand": "#dcb891", "snow": "#eef1f6",
-    "ink": "#454b5c",
+    "brick": "#c2492e", "coral": "#ee6a50", "ochre": "#d99a26", "sun": "#f4c430",
+    "moss": "#5f8f4e", "pine": "#2f7560", "sea": "#2a8fa3", "cobalt": "#3559b8",
+    "plum": "#8a4a86", "rose": "#e0719a", "bone": "#d8cdb8", "cement": "#a5a29a",
+    "coal": "#3b3c42",
 }
 CHOICES = {
-    "body": ["pebble", "ball", "block", "hexagon", "drop", "ghost", "cloud", "star", "cat",
-             "bunny", "chip", "bubble"],
-    "eyes": ["pills", "round", "happy", "sleepy", "sparkle", "one", "visor", "glasses"],
-    "mouth": ["none", "smile", "open", "flat", "cat", "tongue", "teeth", "frown"],
-    "hat": ["none", "antenna", "leaf", "crown", "cap", "beanie", "halo", "bow", "party",
-            "headphones", "horns", "flower"],
-    "pattern": ["plain", "belly", "spots", "stripes", "split", "dipped", "blush", "patch"],
-    "backdrop": ["soft", "bold", "dots", "rays", "hills", "stars", "waves", "grid"],
+    "form": ["disc", "hopper", "tower", "fan", "steps", "arch", "cliff", "drum", "ring", "stack",
+             "ball", "cross"],
+    "mark": ["eye", "slot", "door", "gem", "windows", "bar", "dot", "none"],
+    "top": ["none", "crane", "fins", "horn", "cube", "mast", "slab", "dish"],
+    "foot": ["block", "legs", "blade", "stairs", "cone", "flat"],
+    "room": ["plaster", "tint", "bold", "dusk", "tiles", "night"],
 }
 NAMES = ["Pip", "Juno", "Moss", "Biscuit", "Nova", "Tofu", "Scout", "Pixel", "Olive", "Ziggy",
          "Waffle", "Comet", "Bean", "Echo", "Maple", "Gizmo", "Plum", "Rusty", "Dot", "Kiwi"]
-TABS = ["body", "color", "eyes", "mouth", "hat", "pattern", "backdrop"]
-MOST_SHAPES, MOST_POINTS = 24, 120
+TABS = ["form", "color", "mark", "top", "foot", "room"]
+MOST_PARTS, MOST_SIDES = 24, 420
+# What a job looks like when nobody said: words in the job, and the shape that stands for it.
+JOBS = [
+    ("mail|inbox|letter|messag|reply|write|post|news|digest", "hopper", "slot", "none", "legs"),
+    ("remind|calendar|schedul|daily|morning|time|plan|week", "fan", "dot", "none", "block"),
+    ("build|code|deploy|ship|test|fix|bug|pull request|release", "tower", "door", "crane", "flat"),
+    ("watch|monitor|alert|check|guard|track|price", "disc", "eye", "none", "block"),
+    ("research|find|search|dig|read|learn|summar", "steps", "gem", "none", "flat"),
+    ("money|invoice|budget|bill|pay|tax|shop|buy|order", "stack", "bar", "cube", "flat"),
+    ("clean|sort|file|tidy|backup|archive|store", "arch", "windows", "slab", "flat"),
+    ("talk|chat|call|support|help|answer|team", "ring", "none", "horn", "stairs"),
+]
 
 # What a bot looks like ---------------------------------------------------------------
 
@@ -47,58 +56,58 @@ def number(said, low, high):
     return round(min(max(said, low), high), 2)
 
 
-def points(said, least):
-    if not isinstance(said, list) or len(said) % 2 or not least * 2 <= len(said) <= MOST_POINTS * 2:
-        raise ValueError(f"points are {least} to {MOST_POINTS} pairs: [x, y, x, y, ...]")
-    return [number(n, -10, 110) for n in said]
+def three(said, low, high, what):
+    if not isinstance(said, list) or len(said) != 3:
+        raise ValueError(f"{what} is three numbers")
+    return [number(n, low, high) for n in said]
 
 
-def ink(said):
-    if said in ("body", "dark", "light", "accent"):
-        return said
-    found = color(said, None)
-    if not found:
-        raise ValueError(f"{said!r} is not a color")
-    return found
-
-
-def drawing(said):
-    """Shapes someone drew themselves, checked one by one."""
-    if not isinstance(said, list) or len(said) > MOST_SHAPES:
-        raise ValueError(f"a drawing is a list of at most {MOST_SHAPES} shapes")
+def solids(said):
+    """Parts somebody made themselves, checked one by one."""
+    if not isinstance(said, list) or len(said) > MOST_PARTS:
+        raise ValueError(f"parts is a list of at most {MOST_PARTS}")
     out = []
-    for shape in said:
-        if not isinstance(shape, list) or not shape:
-            raise ValueError("a shape is a list that starts with its name")
-        kind, rest = shape[0], shape[1:]
-        sizes = {"circle": (4, 4), "rect": (5, 6), "line": (3, 3), "fill": (2, 2)}
-        if kind not in sizes or not sizes[kind][0] <= len(rest) <= sizes[kind][1]:
-            raise ValueError(f"{shape!r} is not circle, rect, line or fill as described")
-        spot = lambda *at: [number(rest[i], -10, 110) for i in at]
-        if kind == "circle":
-            out.append([kind, *spot(0, 1), number(rest[2], 0.5, 60), ink(rest[3])])
-        elif kind == "rect":
-            size = [number(rest[i], 0.5, 120) for i in (2, 3)]
-            round_ = number(rest[5], 0, 60) if len(rest) == 6 else 0
-            out.append([kind, *spot(0, 1), *size, ink(rest[4]), round_])
-        elif kind == "line":
-            out.append([kind, ink(rest[0]), number(rest[1], 0.5, 12), points(rest[2], 2)])
-        else:
-            out.append([kind, ink(rest[0]), points(rest[1], 3)])
+    for part in said:
+        if not isinstance(part, dict) or part.get("shape") not in SIDES:
+            raise ValueError(f"a part has a shape: {', '.join(SIDES)}")
+        kept = {"shape": part["shape"], "at": three(part.get("at"), -60, 120, "at"),
+                "size": three(part.get("size"), 1, 120, "size")}
+        if part.get("turn") and any(three(part["turn"], -360, 360, "turn")):
+            kept["turn"] = three(part["turn"], -360, 360, "turn")
+        if part.get("narrow") is not None:
+            kept["narrow"] = number(part["narrow"], 0.02, 3)
+        if part.get("cut") is True:
+            kept["cut"] = True
+        paint = part.get("paint") or "body"
+        if paint not in ("body", "accent", "dark", "light"):
+            paint = color(paint, None)
+            if not paint:
+                raise ValueError(f"{part['paint']!r} is not a color")
+        if paint != "body":
+            kept["paint"] = paint
+        out.append(kept)
+    if out and all(part.get("cut") for part in out):
+        raise ValueError("there is nothing to cut from")
+    if sum(SIDES[part["shape"]] for part in out) > MOST_SIDES:
+        raise ValueError("that has too many round parts")
     return out
+
+
+PLAIN = {"form": "disc", "mark": "eye", "top": "none", "foot": "block", "room": "plaster",
+         "color": COLORS["brick"]}
 
 
 def clean(said, before=None):
     """A look that can always be drawn. Raises ValueError and says what is wrong."""
-    look = dict(before or {"body": "pebble", "color": COLORS["sky"], "eyes": "pills",
-                           "mouth": "smile", "hat": "none", "pattern": "plain",
-                           "backdrop": "soft"})
+    look = dict(before or PLAIN)
     for key, value in said.items():
-        if value is None or value == "":
+        if key == "parts" and value is not None:
+            look[key] = solids(value)
+        elif value is None or value == "":
             continue
-        if key in CHOICES:
+        elif key in CHOICES:
             value = str(value).strip().lower()
-            if value not in CHOICES[key] and not (key == "body" and value == "own"):
+            if value not in CHOICES[key] and not (key == "form" and value == "own"):
                 raise ValueError(f"{key} is one of {', '.join(CHOICES[key])}")
             look[key] = value
         elif key in ("color", "accent"):
@@ -106,33 +115,39 @@ def clean(said, before=None):
             if not found:
                 raise ValueError(f"{key} is #rrggbb or one of {', '.join(COLORS)}")
             look[key] = found
-        elif key == "outline":
-            look[key] = points(value, 4) if value else None
-        elif key == "face":
-            if not isinstance(value, list) or len(value) != 4:
-                raise ValueError("face is [x, y, gap, size]")
-            limits = ((15, 85), (15, 85), (8, 44), (0.5, 1.8))
-            look[key] = [number(n, *limit) for n, limit in zip(value, limits)]
-        elif key in ("behind", "front"):
-            look[key] = drawing(value)
-    if look["body"] == "own" and not look.get("outline"):
-        raise ValueError("body own needs an outline")
-    if "body" in said and said["body"] not in (None, "", "own") and "outline" not in said:
-        look.pop("outline", None)
-        look.pop("face", None)
-        # What was drawn around a shape of its own goes with that shape.
-        if (before or {}).get("body") == "own":
-            for key in {"behind", "front"} - said.keys():
-                look.pop(key, None)
-    return {key: value for key, value in look.items() if value not in (None, [])}
+    if said.get("parts"):
+        look["form"] = "own"
+    if look["form"] == "own" and not look.get("parts"):
+        raise ValueError("form own needs parts")
+    if look["form"] != "own":
+        look.pop("parts", None)
+    return look
 
 
 def surprise(seed=None):
     pick = random.Random(seed)
     look = {key: pick.choice(those) for key, those in CHOICES.items()}
-    if pick.random() < 0.3:
-        look["hat"] = "none"
-    look["color"] = pick.choice(list(COLORS.values()))
+    if pick.random() < 0.4:
+        look["top"] = "none"
+    look["color"], look["accent"] = pick.sample(list(COLORS.values()), 2)
+    if abs(light(look["color"]) - light(look["accent"])) < 0.15:
+        look.pop("accent")
+    return clean(look)
+
+
+def suited(job, others=(), seed=None):
+    """A look that says what the job is, and is not one that another bot already has."""
+    pick, taken = random.Random(seed), {look["form"] for look in others}
+    look = surprise(pick.random())
+    for words, form, mark, top, foot in JOBS:
+        if form not in taken and re.search(rf"\b({words})", job.lower()):
+            look |= {"form": form, "mark": mark, "top": top, "foot": foot}
+            break
+    else:
+        look["form"] = pick.choice([f for f in CHOICES["form"] if f not in taken] or CHOICES["form"])
+    used = {other["color"] for other in others}
+    look["color"] = pick.choice([c for c in COLORS.values() if c not in used] or list(COLORS.values()))
+    look.pop("accent", None)
     return clean(look)
 
 
@@ -156,15 +171,19 @@ def load(path):
     except (OSError, ValueError, TypeError, AttributeError):
         return None
     try:
-        bot["look"] = clean(bot.get("look") or surprise(bot["id"]))
-    except (ValueError, TypeError, AttributeError):
-        bot["look"] = surprise(bot["id"])
+        look = bot["look"]
+        if "form" not in look:  # Nothing yet, or a face from before they were concrete.
+            look = suited(bot["job"], seed=bot["id"]) | {k: v for k, v in look.items() if k == "color"}
+        bot["look"] = clean(look)
+    except (KeyError, ValueError, TypeError, AttributeError):
+        bot["look"] = suited(bot["job"], seed=bot["id"])
     return bot
 
 
 def everyone():
     found = (load(path) for path in BOTS.glob("[!.]*/bot.json"))
-    return sorted(filter(None, found), key=lambda b: (str(b.get("made", "")), b["id"]))
+    since = lambda b: str(b.get("created_at") or b.get("made") or "")
+    return sorted(filter(None, found), key=lambda b: (since(b), b["id"]))
 
 
 def save(name, /, **changed):
@@ -178,6 +197,8 @@ def make(name, job="", look=None):
     name = " ".join(str(name).split())[:40]
     if not name:
         raise ValueError("a bot needs a name")
+    job = " ".join(str(job or "").split())[:400]
+    look = clean(look or {}, suited(job, [b["look"] for b in everyone()]))
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:30] or "bot"
     BOTS.mkdir(parents=True, exist_ok=True)
     for n in range(1, 1000):
@@ -188,9 +209,8 @@ def make(name, job="", look=None):
         except FileExistsError:
             continue
     made = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-    write(home / "bot.json", {"version": 1, "id": home.name, "name": name, "made": made,
-                              "job": " ".join(str(job or "").split())[:400],
-                              "look": look or surprise()})
+    write(home / "bot.json", {"version": 1, "id": home.name, "name": name, "created_at": made,
+                              "job": job, "look": look})
     return load(home / "bot.json")
 
 
@@ -295,528 +315,625 @@ def brief(session):
             "or did in a few lines, and when nothing needs them, say that in one.")
 
 
-# Drawing: a small set of shapes, in a box of 100 by 100 with the floor at 92 ------------
+# Shapes ---------------------------------------------------------------------------------
+# x goes right, y goes away from you and z goes up, with the floor at 0. A bot is about 100 tall.
+
+SIDES = {"block": 6, "wedge": 5, "disc": 26, "drum": 26, "ball": 60}
 
 
-def rgb(hex_):
-    return [int(hex_[i:i + 2], 16) for i in (1, 3, 5)]
+def part(shape, at, size, turn=None, narrow=None, cut=False, paint="body"):
+    said = {"shape": shape, "at": list(at), "size": list(size), "paint": paint, "cut": cut}
+    return said | {"turn": turn or (0, 0, 0), "narrow": 1 if narrow is None else narrow}
+
+
+def foot(kind):
+    """The parts, and how high they lift what stands on them."""
+    if kind == "block":
+        return [part("block", (0, 0, 12), (36, 28, 26), narrow=0.8)], 22
+    if kind == "legs":
+        return [part("block", (-17, 0, 13), (12, 30, 28), narrow=1.5),
+                part("block", (17, 0, 13), (12, 30, 28), narrow=1.5)], 24
+    if kind == "blade":
+        return [part("block", (0, 0, 13), (9, 34, 28), narrow=1.4)], 24
+    if kind == "stairs":
+        return [part("block", (0, 0, 4), (66, 44, 8)), part("block", (0, 0, 12), (46, 34, 8)),
+                part("block", (0, 0, 19), (28, 26, 10))], 22
+    if kind == "cone":
+        return [part("drum", (0, 0, 12), (20, 20, 26), narrow=2)], 23
+    return [], 0
+
+
+def form(kind, z):
+    """The parts, then where a mark and a top go: front, height and width."""
+    if kind == "disc":
+        return ([part("disc", (0, 0, z + 37), (78, 26, 78)),
+                 part("block", (46, 0, z + 2), (48, 60, 48), (0, 28, 0), cut=True)],
+                (-4, -13, z + 40, 1), (-4, z + 73))
+    if kind == "hopper":
+        return [part("block", (0, 0, z + 31), (52, 36, 62), narrow=1.55)], (0, -23, z + 36, 1.05), (0, z + 61)
+    if kind == "tower":
+        return [part("block", (0, 0, z + 38), (38, 32, 78), narrow=0.74)], (0, -14, z + 30, 0.56), (0, z + 75)
+    if kind == "fan":
+        blades = []
+        for i in range(5):
+            lean, far = -76 + i * 36, 26 + i * 4
+            a = math.radians(lean)
+            blades.append(part("block", (math.sin(a) * far * 0.9, i * 1.5, z + 16 + math.cos(a) * far * 0.9),
+                               (10, 24 - i * 2, far * 1.7), (0, lean, 0), 2.1))
+        return [part("disc", (0, 0, z + 16), (30, 28, 30)), *blades], (0, -14, z + 16, 0.55), (0, z + 54)
+    if kind == "steps":
+        sizes = ((22, 16), (38, 15), (56, 16), (76, 18))
+        out, up = [], z
+        for i, (w, h) in enumerate(sizes):
+            out.append(part("block", ((-3, 2, -2, 1)[i], 0, up + h / 2), (w, w * 0.42 + 14, h)))
+            up += h - 0.2
+        return out, (0, -22, z + 50, 0.7), (1, up - 1)
+    if kind == "arch":
+        return ([part("block", (0, 0, z + 34), (76, 32, 68)),
+                 part("disc", (0, 0, z + 24), (40, 50, 40), cut=True),
+                 part("block", (0, 0, z + 8), (40, 50, 36), cut=True)], (0, -16, z + 55, 0.42), (0, z + 67))
+    if kind == "cliff":
+        return [part("wedge", (0, 0, z + 35), (74, 36, 70)),
+                part("block", (-31, 0, z + 41), (16, 30, 82))], (-20, -18, z + 32, 0.62), (-31, z + 81)
+    if kind == "drum":
+        return [part("drum", (0, 0, z + 31), (62, 62, 62))], (0, -31, z + 33, 0.85), (0, z + 61)
+    if kind == "ring":
+        return ([part("disc", (0, 0, z + 38), (82, 26, 82)), part("disc", (0, 0, z + 40), (42, 60, 42), cut=True)],
+                (0, -13, z + 9, 0.3), (0, z + 77))
+    if kind == "stack":
+        return [part("block", (0, 0, z + 12), (64, 40, 24), (0, 0, -6)),
+                part("block", (-5, 0, z + 35), (54, 36, 24), (0, 0, 9)),
+                part("block", (4, 0, z + 57), (66, 38, 22), (0, 0, -3))], (-3, -19, z + 35, 0.5), (4, z + 67)
+    if kind == "ball":
+        return [part("ball", (0, 0, z + 34), (76, 66, 74))], (0, -30, z + 36, 0.8), (0, z + 68)
+    return [part("block", (0, 0, z + 36), (28, 28, 76)),
+            part("block", (0, 0, z + 42), (80, 24, 26))], (0, -14, z + 42, 0.5), (0, z + 73)
+
+
+def mark(kind, x, y, z, k):
+    """The one bright thing, set into the front."""
+    if kind == "eye":
+        return [part("disc", (x, y, z), (46 * k, 10 * k, 46 * k), cut=True),
+                part("disc", (x, y, z), (32 * k, 22 * k, 32 * k), cut=True),
+                part("disc", (x, y + 11 * k, z), (20 * k, 12 * k, 20 * k), paint="accent")]
+    if kind == "slot":
+        return [part("block", (x, y, z + 6 * k), (60 * k, 34, 13 * k), cut=True),
+                part("block", (x + 5 * k, y - 3, z + 4 * k), (46 * k, 30, 4 * k), (0, -4, 4), paint="accent")]
+    if kind == "door":
+        return [part("block", (x, y, z - 4 * k), (24 * k, 26, 50 * k), cut=True),
+                part("block", (x, y + 12, z - 4 * k), (24 * k, 4, 50 * k), paint="accent")]
+    if kind == "gem":
+        return [part("block", (x, y, z), (24 * k, 24 * k, 24 * k), (0, 45, 0), paint="accent")]
+    if kind == "windows":
+        out = []
+        for dx in (-14, 0, 14):
+            for dz in (-9, 9):
+                out += [part("block", (x + dx * k, y, z + dz * k), (9 * k, 14, 12 * k), cut=True),
+                        part("block", (x + dx * k, y + 6, z + dz * k), (9 * k, 3, 12 * k), paint="accent")]
+        return out
+    if kind == "bar":
+        return [part("block", (x, y, z), (11 * k, 8, 52 * k), paint="accent")]
+    if kind == "dot":
+        return [part("disc", (x, y, z), (30 * k, 14, 30 * k), paint="accent")]
+    return []
+
+
+def top(kind, x, z):
+    if kind == "crane":
+        return [part("block", (x + 4, 0, z + 2), (92, 17, 11), (0, -5, 0)),
+                part("block", (x - 33, 0, z - 9), (20, 24, 20)),
+                part("block", (x + 42, 0, z - 10), (2, 2, 26), paint="accent"),
+                part("block", (x + 42, 0, z - 26), (13, 13, 13), (0, 0, 30), paint="accent")]
+    if kind == "fins":
+        return [part("block", (x + dx, 0, z + h / 2 - 2), (7, 24, h), narrow=0.8)
+                for dx, h in ((-15, 15), (0, 24), (15, 33))]
+    if kind == "horn":
+        return [part("drum", (x - 2, 0, z + 12), (25, 25, 32), (0, 24, 0), 0.25)]
+    if kind == "cube":
+        return [part("block", (x, 0, z + 9), (20, 20, 20), (0, 0, 32), paint="accent")]
+    if kind == "mast":
+        return [part("drum", (x, 0, z + 12), (4, 4, 30)), part("ball", (x, 0, z + 30), (14, 14, 14), paint="accent")]
+    if kind == "slab":
+        return [part("block", (x, 0, z + 4), (90, 44, 11))]
+    if kind == "dish":
+        return [part("drum", (x, 0, z + 5), (12, 12, 14)), part("drum", (x, 0, z + 17), (16, 16, 15), narrow=3.1),
+                part("drum", (x, 0, z + 23), (15, 15, 12), paint="accent", narrow=2)]
+    return []
+
+
+def parts_of(look):
+    if look["form"] == "own":
+        return [part(**p) for p in look["parts"]]
+    below, lift = foot(look["foot"])
+    body, spot, tip = form(look["form"], lift)
+    return [*body, *below, *top(look["top"], *tip), *mark(look["mark"], *spot)]
+
+
+def solid(said):
+    """A convex shape as its faces and the planes around it."""
+    shape, (w, d, h) = said["shape"], said["size"]
+    w, d, h, k = w / 2, d / 2, h / 2, said["narrow"]
+    if shape == "block":
+        at = [(-w, -d, -h), (w, -d, -h), (w, d, -h), (-w, d, -h),
+              (-w * k, -d * min(k, 1.25), h), (w * k, -d * min(k, 1.25), h),
+              (w * k, d * min(k, 1.25), h), (-w * k, d * min(k, 1.25), h)]
+        faces = [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    elif shape == "wedge":
+        at = [(-w, -d, -h), (w, -d, -h), (-w, -d, h), (-w, d, -h), (w, d, -h), (-w, d, h)]
+        faces = [(0, 1, 2), (4, 3, 5), (1, 0, 3, 4), (1, 4, 5, 2), (0, 2, 5, 3)]
+    elif shape == "ball":
+        rows = [(0, -1), *((math.sin(a), -math.cos(a)) for a in (math.pi * i / 6 for i in range(1, 6))), (0, 1)]
+        at = [(w * r * math.cos(t), d * r * math.sin(t), h * z)
+              for r, z in rows for t in (math.pi * 2 * j / 10 for j in range(10))]
+        faces = [(i * 10 + j, i * 10 + (j + 1) % 10, i * 10 + 10 + (j + 1) % 10, i * 10 + 10 + j)
+                 for i in range(6) for j in range(10)]
+        faces = [f[:2] + f[3:] if f[0] >= 50 else f[1:] if f[0] < 10 else f for f in faces]
+    else:
+        ring = [(math.cos(a), math.sin(a)) for a in (math.pi * 2 * (i + 0.5) / 24 for i in range(24))]
+        if shape == "disc":
+            at = [(w * x, -d, h * z) for x, z in ring] + [(w * x * k, d, h * z * k) for x, z in ring]
+        else:
+            at = [(w * x, -d * y, -h) for x, y in ring] + [(w * x * k, -d * y * k, h) for x, y in ring]
+        faces = [tuple(range(24)), tuple(range(47, 23, -1)),
+                 *((i, 24 + i, 24 + (i + 1) % 24, (i + 1) % 24) for i in range(24))]
+    for axis, turn in enumerate(said["turn"]):
+        if turn:
+            s, c, i, j = math.sin(math.radians(turn)), math.cos(math.radians(turn)), (axis + 1) % 3, (axis + 2) % 3
+            turned = []
+            for p in at:
+                q = list(p)
+                q[i], q[j] = p[i] * c - p[j] * s, p[i] * s + p[j] * c
+                turned.append(tuple(q))
+            at = turned
+    at = [tuple(a + b for a, b in zip(p, said["at"])) for p in at]
+    mid = [sum(p[i] for p in at) / len(at) for i in range(3)]
+    made = []
+    for f in faces:
+        face = [at[i] for i in f]
+        n = normal(face)
+        if n and dot(n, face[0]) < dot(n, mid):
+            face, n = face[::-1], tuple(-a for a in n)
+        if n:
+            made.append((face, n, dot(n, face[0])))
+    box = [(min(p[i] for p in at), max(p[i] for p in at)) for i in range(3)]
+    return {"faces": made, "box": box, "points": at, "paint": said["paint"], "cut": said["cut"]}
+
+
+def dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def normal(face):
+    n = [0, 0, 0]
+    for a, b in zip(face, face[1:] + face[:1]):
+        n[0] += (a[1] - b[1]) * (a[2] + b[2])
+        n[1] += (a[2] - b[2]) * (a[0] + b[0])
+        n[2] += (a[0] - b[0]) * (a[1] + b[1])
+    size = math.sqrt(dot(n, n))
+    return tuple(a / size for a in n) if size > 1e-6 else None
+
+
+NEAR = 0.01
+
+
+def split(face, n, d):
+    """What is in front of a plane and what is behind it."""
+    far = [dot(n, p) - d for p in face]
+    if min(far) >= -NEAR:
+        return face, None
+    if max(far) <= NEAR:
+        return None, face
+    front, back = [], []
+    for i, p in enumerate(face):
+        q, a, b = face[(i + 1) % len(face)], far[i], far[(i + 1) % len(face)]
+        if a >= -NEAR:
+            front.append(p)
+        if a <= NEAR:
+            back.append(p)
+        if a > NEAR and b < -NEAR or a < -NEAR and b > NEAR:
+            t = a / (a - b)
+            r = tuple(u + (v - u) * t for u, v in zip(p, q))
+            front.append(r)
+            back.append(r)
+    return front if len(front) > 2 else None, back if len(back) > 2 else None
+
+
+def carve(face, body):
+    """The pieces of a face outside a convex shape, and the piece inside it."""
+    for i, (low, high) in enumerate(body["box"]):
+        if all(p[i] <= low + NEAR for p in face) or all(p[i] >= high - NEAR for p in face):
+            return [face], None
+    out, rest = [], face
+    for _, n, d in body["faces"]:
+        front, rest = split(rest, n, d)
+        if front:
+            out.append(front)
+        if not rest:
+            return [face], None
+    return out, rest
+
+
+def surface(all_):
+    """Every face that can be seen: parts joined together, with the cuts taken out.
+    A cut works on the parts that come before it."""
+    def seen(face, skip):
+        """Without what is buried in another part."""
+        left = [face]
+        for i, other in enumerate(all_):
+            if i == skip or other["cut"]:
+                continue
+            kept = []
+            for piece in left:
+                out, inside = carve(piece, other)
+                kept += out
+                for hole in all_[i + 1:] if inside else ():
+                    if hole["cut"] and inside:
+                        outside, free = carve(inside, hole)
+                        if free:
+                            kept.append(free)
+                            # What is left may be in several pieces. Each is buried unless another cut frees it.
+                            inside = outside[0] if len(outside) == 1 else None
+            left = kept
+        return left
+
+    found = []
+    for i, body in enumerate(all_):
+        cuts = [other for other in all_[i + 1:] if other["cut"]]
+        for face, n, _ in body["faces"]:
+            left = [face]
+            if not body["cut"]:
+                for hole in cuts:
+                    left = [piece for f in left for piece in carve(f, hole)[0]]
+                pieces = [(p, n) for f in left for p in seen(f, i)]
+            else:
+                pieces = []
+                for other in all_[:i]:
+                    rest = []
+                    for f in left:
+                        if other["cut"]:
+                            rest.append(f)
+                            continue
+                        out, inside = carve(f, other)
+                        rest += out if inside else [f]
+                        if inside:
+                            holes = [h for h in all_ if h["cut"] and h is not body]
+                            inner = [inside]
+                            for hole in holes:
+                                inner = [piece for g in inner for piece in carve(g, hole)[0]]
+                            pieces += [(p[::-1], tuple(-a for a in n)) for p in inner]
+                    left = rest
+            found += [(p, m, body["paint"] if not body["cut"] else "body", body["cut"]) for p, m in pieces]
+    return found
+
+
+def sorted_tree(faces, pick):
+    """Splits the faces so that they can be drawn from the back to the front from anywhere."""
+    if not faces:
+        return None
+    best = None
+    for face in faces if len(faces) < 14 else pick.sample(faces, 14):
+        n, d, cut, tilt = face[1], dot(face[1], face[0][0]), 0, 0
+        for other in faces:
+            far = [dot(n, p) - d for p in other[0]]
+            low, high = min(far) < -NEAR, max(far) > NEAR
+            cut += low and high
+            tilt += high - low
+        if best is None or cut * 6 + abs(tilt) < best[0]:
+            best = (cut * 6 + abs(tilt), n, d)
+    _, n, d = best
+    on, front, back = [], [], []
+    for face in faces:
+        far = [dot(n, p) - d for p in face[0]]
+        if max(abs(f) for f in far) <= NEAR:
+            on.append(face)
+            continue
+        a, b = split(face[0], n, d)
+        if a:
+            front.append((a, *face[1:]))
+        if b:
+            back.append((b, *face[1:]))
+    return n, d, on, sorted_tree(front, pick), sorted_tree(back, pick)
+
+
+@functools.lru_cache(128)
+def model(said):
+    """Everything about a shape that does not change when it turns. Takes the parts as JSON."""
+    all_ = [solid(p) for p in json.loads(said)]
+    faces = surface(all_)
+    parts = [b for b in all_ if not b["cut"]]
+
+    def filled(p):
+        for i, body in enumerate(all_):
+            if body["cut"] or any(not low < a < high for a, (low, high) in zip(p, body["box"])):
+                continue
+            if all(dot(n, p) < d for _, n, d in body["faces"]):
+                if not any(h["cut"] and all(dot(n, p) < d for _, n, d in h["faces"]) for h in all_[i + 1:]):
+                    return True
+        return False
+
+    # How much of the room each face sees: corners and hollows come out darker.
+    groups = {}
+    for face in faces:
+        key = (*(round(a, 2) for a in face[1]), round(dot(face[1], face[0][0]), 1), face[3])
+        groups.setdefault(key, []).append(face[0])
+    open_ = {}
+    for key, those in groups.items():
+        n = key[:3]
+        u = normal([(0, 0, 0), n, (0.31, 0.95, 0.07)]) or (1, 0, 0)
+        v = (n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0])
+        big = max(those, key=lambda f: max(abs(a - b) for a, b in zip(f[0], f[len(f) // 2])))
+        mid = [sum(p[i] for p in big) / len(big) for i in range(3)]
+        shut = 0
+        for i in range(9):
+            r, a = math.sqrt((i + 0.5) / 9), i * 2.4
+            way = [u[j] * r * math.cos(a) + v[j] * r * math.sin(a) + n[j] * math.sqrt(1 - r * r) for j in range(3)]
+            for far in (5, 14, 30):
+                p = [m + w * far for m, w in zip(mid, way)]
+                if p[2] < 0 or filled(p):
+                    shut += 1 - far / 50
+                    break
+        open_[key] = 1 - shut / 9 * 0.8
+    pick = random.Random(4)
+
+    def dressed(face):
+        """With the marks of the boards it was cast in, and the holes that air left."""
+        points, n, paint, hollow = face
+        key = (*(round(a, 2) for a in n), round(dot(n, points[0]), 1), hollow)
+        boards, pits = [], []
+        if paint == "body" and abs(n[2]) < 0.9:
+            low, high = min(p[2] for p in points), max(p[2] for p in points)
+            for k in range(math.floor(low / 7.5), math.floor(high / 7.5) + 1):
+                strip = split(points, (0, 0, 1), k * 7.5)[0]
+                strip = strip and split(strip, (0, 0, 1), k * 7.5 + 7.5)[1]
+                if strip:
+                    edge = [p for p in strip if abs(p[2] - k * 7.5) < 0.02]
+                    shade = ((k * 7919 + int(n[0] * 9) * 31) % 97) / 97 - 0.5
+                    boards.append((strip, shade, edge[:2] if len(edge) > 1 else None))
+        if paint == "body":
+            wide = sum(math.dist(a, b) for a, b in zip(points, points[1:] + points[:1])) ** 2 / 16
+            for _ in range(min(int(wide * 0.007 + pick.random()), 24)):
+                part_ = [pick.random() ** 2 for _ in points]
+                whole = sum(part_) or 1
+                pits.append((tuple(sum(p[i] * w for p, w in zip(points, part_)) / whole for i in range(3)),
+                             pick.uniform(0.15, 0.65)))
+        return points, n, paint, open_[key], boards, pits
+
+    def finish(tree):
+        # After the sorting, which cuts faces in two.
+        return tree and (*tree[:2], [dressed(f) for f in tree[2]], finish(tree[3]), finish(tree[4]))
+
+    points = [p for body in parts for p in body["points"]]
+    return {"tree": finish(sorted_tree(faces, pick)), "bodies": [body["points"] for body in parts],
+            "tall": max(max(p[2] for p in points), 1),
+            "wide": max(max(math.hypot(p[0], p[1]) for p in points), 1)}
+
+
+# Drawing ------------------------------------------------------------------------------------
 
 
 @functools.lru_cache(4096)
+def rgb(hex_):
+    return tuple(int(hex_[i:i + 2], 16) for i in (1, 3, 5))
+
+
 def mix(a, b, part):
     return "#" + "".join(f"{round(x + (y - x) * part):02x}" for x, y in zip(rgb(a), rgb(b)))
 
 
 def light(hex_):
     r, g, b = rgb(hex_)
-    return (r * 0.299 + g * 0.587 + b * 0.114) / 255
+    return (r * 0.3 + g * 0.59 + b * 0.11) / 255
 
 
-@functools.lru_cache(512)
 def partner(hex_):
-    """A second color that goes with the first: the one in the list opposite to it."""
-    h, _, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb(hex_)))
+    """A second color that stands out next to the first."""
+    h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb(hex_)))
     if s < 0.25:
-        return COLORS["tangerine"]
-    bright = [COLORS[name] for name in list(COLORS)[:10]]
-
-    def far(other):
-        gap = abs(colorsys.rgb_to_hls(*(c / 255 for c in rgb(other)))[0] - h)
-        return abs(min(gap, 1 - gap) - 0.42)
-    return min(bright, key=far)
-
-
-def oval(x, y, rx, ry, n=28, power=2.0):
-    out = []
-    for i in range(n):
-        a = math.tau * i / n
-        c, s = math.cos(a), math.sin(a)
-        out.append((x + rx * math.copysign(abs(c) ** (2 / power), c),
-                    y + ry * math.copysign(abs(s) ** (2 / power), s)))
-    return out
+        return "#ff5a2a"
+    warm = h < 0.2 or h > 0.85
+    h = 0.13 if h < 0.07 or h > 0.85 else (0.02 if warm or h > 0.5 else 0.95)
+    if 0.5 < hls(hex_) < 0.7:
+        h = 0.14
+    return "#" + "".join(f"{round(c * 255):02x}" for c in colorsys.hls_to_rgb(h, 0.58, 0.95))
 
 
-def soft(corners, r, n=5):
-    """A polygon with round corners. r is one size or one for each corner."""
-    out = []
-    for i, at in enumerate(corners):
-        a, b = corners[i - 1], corners[(i + 1) % len(corners)]
-        turn = r[i] if isinstance(r, (list, tuple)) else r
-        la, lb = math.dist(at, a) or 1, math.dist(at, b) or 1
-        ra, rb = min(turn, la / 2) / la, min(turn, lb / 2) / lb
-        p = (at[0] + (a[0] - at[0]) * ra, at[1] + (a[1] - at[1]) * ra)
-        q = (at[0] + (b[0] - at[0]) * rb, at[1] + (b[1] - at[1]) * rb)
-        for k in range(n + 1):
-            t = k / n
-            out.append(tuple((1 - t) ** 2 * p[j] + 2 * t * (1 - t) * at[j] + t * t * q[j]
-                             for j in (0, 1)))
-    return out
-
-
-def smooth(through, n=4):
-    """A closed curve through the given points."""
-    out, m = [], len(through)
-    for i in range(m):
-        a, b, c, d = (through[(i + k) % m] for k in (-1, 0, 1, 2))
-        for k in range(n):
-            t = k / n
-            out.append(tuple(0.5 * (2 * b[j] + (c[j] - a[j]) * t
-                                    + (2 * a[j] - 5 * b[j] + 4 * c[j] - d[j]) * t * t
-                                    + (3 * b[j] - a[j] - 3 * c[j] + d[j]) * t ** 3)
-                             for j in (0, 1)))
-    return out
-
-
-def arc(x, y, rx, ry, start, stop, n=10):
-    """Part of an oval, in degrees: 0 is right and 90 is down."""
-    turn = [math.radians(start + (stop - start) * i / n) for i in range(n + 1)]
-    return [(x + rx * math.cos(a), y + ry * math.sin(a)) for a in turn]
-
-
-def cut(poly, a, b, c):
-    """The part of a polygon where a*x + b*y <= c."""
-    out = []
-    for i, p in enumerate(poly):
-        q = poly[i - 1]
-        dp, dq = a * p[0] + b * p[1] - c, a * q[0] + b * q[1] - c
-        if (dp <= 0) != (dq <= 0):
-            t = dq / (dq - dp)
-            out.append((q[0] + (p[0] - q[0]) * t, q[1] + (p[1] - q[1]) * t))
-        if dp <= 0:
-            out.append(p)
-    return out
+def hls(hex_):
+    return colorsys.rgb_to_hls(*(c / 255 for c in rgb(hex_)))[0]
 
 
 def within(poly, frame):
-    """A polygon cut to a convex frame that runs clockwise on screen."""
-    for i, b in enumerate(frame):
-        a = frame[i - 1]
-        nx, ny = b[1] - a[1], a[0] - b[0]
-        if nx or ny:
-            poly = cut(poly, nx, ny, nx * a[0] + ny * a[1])
-        if len(poly) < 3:
-            return []
+    """The part of a shape inside a convex frame."""
+    for (ax, ay), (bx, by) in zip(frame, frame[1:] + frame[:1]):
+        out, side = [], lambda p: (bx - ax) * (p[1] - ay) - (by - ay) * (p[0] - ax)
+        for p, q in zip(poly, poly[1:] + poly[:1]):
+            a, b = side(p), side(q)
+            if a >= 0:
+                out.append(p)
+            if (a >= 0) != (b >= 0):
+                t = a / (a - b)
+                out.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+        poly = out
+        if not poly:
+            break
     return poly
 
 
-def shrink(poly, by, dx=0, dy=0):
-    xs, ys = [p[0] for p in poly], [p[1] for p in poly]
-    cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
-    return [(cx + (x - cx) * by + dx, cy + (y - cy) * by + dy) for x, y in poly]
+def hull(points):
+    points = sorted(set(points))
+    half = []
+    for those in (points, points[::-1]):
+        line = []
+        for p in those:
+            while len(line) > 1 and ((line[-1][0] - line[-2][0]) * (p[1] - line[-2][1])
+                                     - (line[-1][1] - line[-2][1]) * (p[0] - line[-2][0])) <= 0:
+                line.pop()
+            line.append(p)
+        half += line[:-1]
+    return half
 
 
-def star(cx, cy, r, inner, n=5, turn=-90):
+def rounded(x, y, w, h, r):
     out = []
-    for i in range(n * 2):
-        a, d = math.radians(turn + 180 * i / n), r if i % 2 == 0 else r * inner
-        out.append((cx + d * math.cos(a), cy + d * math.sin(a)))
+    for cx, cy, start in ((x + w - r, y + r, -90), (x + w - r, y + h - r, 0), (x + r, y + h - r, 90), (x + r, y + r, 180)):
+        for i in range(7):
+            a = math.radians(start + i * 15)
+            out.append((cx + r * math.cos(a), cy + r * math.sin(a)))
     return out
 
 
-@functools.lru_cache(64)
-def shape_of(body, own=None):
-    """(outlines, face x, face y, gap between the eyes, face size, top of the head x, y)."""
-    if body == "own" and own:
-        line = smooth(list(zip(own[::2], own[1::2])), 4)
-        xs, ys = zip(*line)
-        high = [x for x, y in line if y < min(ys) + 3]
-        return [line], (min(xs) + max(xs)) / 2, min(ys) + (max(ys) - min(ys)) * 0.48, 18, 1, \
-            (min(high) + max(high)) / 2, min(ys) + 2
-    if body == "ball":
-        return [oval(50, 60, 32, 32, 40)], 50, 57, 20, 1, 50, 29
-    if body == "block":
-        return [oval(50, 61, 34, 31, 44, 5)], 50, 57, 22, 1, 50, 31
-    if body == "hexagon":
-        corners = [(50 + 36 * math.cos(math.radians(a)), 59 + 34 * math.sin(math.radians(a)))
-                   for a in range(-90, 270, 60)]
-        return [soft(corners, 11)], 50, 58, 20, 1, 50, 29
-    if body == "drop":
-        return [smooth([(50, 20), (60, 36), (74, 52), (78, 68), (68, 86), (50, 92), (32, 86),
-                        (22, 68), (26, 52), (40, 36)])], 50, 66, 20, 1, 50, 23
-    if body == "ghost":
-        hem = [(80 - k * 2.5, 88 - 4 * math.cos(math.tau * k / 8)) for k in range(25)]
-        return [arc(50, 56, 30, 32, 180, 360, 24) + soft([(80, 60), *hem, (20, 60)], 1, 1)
-                ], 50, 54, 20, 1, 50, 25
-    if body == "cloud":
-        return [oval(50, 70, 38, 20, 32, 3), oval(36, 56, 19, 19), oval(60, 50, 23, 23)
-                ], 51, 64, 20, 1, 60, 29
-    if body == "star":
-        return [soft(star(50, 62, 40, 0.58), [9, 7] * 5)], 50, 61, 17, 0.9, 50, 25
-    if body == "cat":
-        corners = [(18, 30), (37, 36), (63, 36), (82, 30), (85, 62), (76, 92), (24, 92), (15, 62)]
-        return [soft(corners, [5, 9, 9, 5, 14, 22, 22, 14], 9)], 50, 61, 22, 1, 50, 36
-    if body == "bunny":
-        return [oval(36, 27, 8.5, 21, 24), oval(64, 27, 8.5, 21, 24), oval(50, 66, 33, 26, 40, 2.3)
-                ], 50, 63, 21, 1, 50, 41
-    if body == "chip":
-        legs = [soft([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], 2, 2)
-                for x, y, w, h in [(12, 42, 14, 7), (12, 57, 14, 7), (12, 72, 14, 7),
-                                   (74, 42, 14, 7), (74, 57, 14, 7), (74, 72, 14, 7)]]
-        return [soft([(21, 31), (79, 31), (79, 90), (21, 90)], 11)] + legs, 50, 57, 21, 1, 50, 31
-    if body == "bubble":
-        corners = [(15, 30), (85, 30), (85, 80), (44, 80), (26, 95), (28, 80), (15, 80)]
-        return [soft(corners, [16, 16, 16, 3, 4, 3, 13])], 50, 54, 22, 1, 50, 30
-    return [oval(50, 63, 36, 29, 44, 2.5)], 50, 60, 22, 1, 50, 34
+def fill(tint, poly):
+    return f'["fill","{tint}",[{",".join(f"{a:.1f},{b:.1f}" for a, b in poly)}]]'
 
 
-class Pen:
-    """Collects shapes. Moves them from the box of 100 to where they belong."""
-
-    def __init__(self, x=0, y=0, size=100, wide=1.0, tall=1.0, tilt=0.0):
-        self.out, self.k = [], size / 100
-        self.x, self.y, self.wide, self.tall = x, y, wide, tall
-        self.cos, self.sin = math.cos(tilt), math.sin(tilt)
-
-    def at(self, p):
-        x, y = (p[0] - 50) * self.wide, (p[1] - 92) * self.tall
-        x, y = x * self.cos - y * self.sin, x * self.sin + y * self.cos
-        return self.x + (x + 50) * self.k, self.y + (y + 92) * self.k
-
-    def flat(self, poly):
-        return ",".join(f"{x:.1f},{y:.1f}" for x, y in map(self.at, poly))
-
-    def fill(self, tint, poly):
-        if len(poly) > 2:
-            self.out.append(f'["fill","{tint}",[{self.flat(poly)}]]')
-
-    def line(self, tint, width, poly):
-        self.out.append(f'["line","{tint}",{width * self.k:.2f},[{self.flat(poly)}]]')
-        for end in (poly[0], poly[-1]):
-            self.dot(tint, *end, width / 2)
-
-    def dot(self, tint, x, y, r):
-        x, y = self.at((x, y))
-        self.out.append(f'["circle",{x:.1f},{y:.1f},{r * self.k:.2f},"{tint}"]')
+KEY = (-0.45, -0.63, 0.63)  # Where the light in the room comes from.
+TILT, FAR = math.radians(10), 420
 
 
-def draw_hat(pen, hat, tint, dark, x, y):
-    edge = mix(tint, "#14121c", 0.28)
-    pale = mix(tint, "#ffffff", 0.55)
-    if hat == "antenna":
-        pen.line(dark, 2.6, [(x, y + 3), (x, y - 12)])
-        pen.dot(tint, x, y - 15, 5)
-        pen.dot(pale, x - 1.5, y - 16.5, 1.5)
-    elif hat == "leaf":
-        pen.line("#2f8f57", 2.6, [(x, y + 3), (x, y - 6)])
-        for side in (1, -1):
-            long = 19 if side > 0 else 13
-            leaf = [(x, y - 5), (x + side * long * 0.35, y - 15), (x + side * long, y - 17),
-                    (x + side * long * 0.72, y - 6)]
-            pen.fill("#46c078" if side > 0 else "#36a566", smooth(leaf))
-    elif hat == "crown":
-        w = 16
-        pen.fill("#ffc53d", soft([(x - w, y + 4), (x - w - 2, y - 13), (x - w / 2, y - 5), (x, y - 17),
-                                  (x + w / 2, y - 5), (x + w + 2, y - 13), (x + w, y + 4)], 1.5, 2))
-        pen.fill("#e69b1f", soft([(x - w, y - 0.5), (x + w, y - 0.5), (x + w, y + 4), (x - w, y + 4)], 1, 2))
-        for at, gem in ((-w - 2, "#ff5d52"), (0, "#3da9ff"), (w + 2, "#ff5d52")):
-            pen.dot(gem, x + at, y - (13 if at else 17), 2.4)
-    elif hat == "cap":
-        pen.fill(tint, arc(x, y + 4, 21, 19, 180, 360, 16))
-        pen.fill(edge, soft([(x - 21, y + 1), (x + 34, y + 1), (x + 34, y + 6.5), (x - 21, y + 6.5)],
-                            [2, 3, 3, 2]))
-        pen.line(edge, 1.4, arc(x, y + 4, 9, 18, 200, 340, 8))
-        pen.dot(edge, x, y - 15, 2.4)
-    elif hat == "beanie":
-        pen.dot(pale, x, y - 17, 6)
-        pen.fill(tint, arc(x, y + 4, 23, 20, 180, 360, 16))
-        pen.fill(edge, soft([(x - 25, y), (x + 25, y), (x + 25, y + 8), (x - 25, y + 8)], 4))
-        for at in range(-18, 19, 9):
-            pen.line(tint, 1.4, [(x + at, y + 2.4), (x + at, y + 5.6)])
-    elif hat == "halo":
-        pen.line("#f0a91f", 5, oval(x, y - 11, 17, 5, 28) + [(x + 17, y - 11)])
-        pen.line("#ffd869", 2.6, oval(x, y - 11.6, 17, 5, 28) + [(x + 17, y - 11.6)])
-    elif hat == "bow":
-        for side in (1, -1):
-            pen.fill(tint, soft([(x, y - 2), (x + side * 19, y - 13), (x + side * 19, y + 9)], 5))
-            pen.line(edge, 1.5, [(x + side * 6, y - 2), (x + side * 12, y - 4)])
-        pen.fill(edge, oval(x, y - 2, 5, 6, 16))
-    elif hat == "party":
-        cone = soft([(x, y - 26), (x + 15, y + 5), (x - 15, y + 5)], 2)
-        pen.fill(tint, cone)
-        for n, band in enumerate(("#ffffff", "#ffc53d", "#ffffff")):
-            low = y + 1 - n * 8.5
-            pen.fill(band, cut(cut(cone, -0.3, 1, low - 0.3 * x), 0.3, -1, 0.3 * x - low + 3.2))
-        pen.dot("#ffc53d", x, y - 26, 4)
-    elif hat == "horns":
-        for side in (1, -1):
-            horn = [(x + side * 11, y + 4), (x + side * 13, y - 7), (x + side * 24, y - 15),
-                    (x + side * 24, y - 3), (x + side * 20, y + 7)]
-            pen.fill(mix(tint, "#fff3dd", 0.55), soft(horn, [1, 6, 1, 6, 1], 4))
-    elif hat == "flower":
-        fx, fy = x + 13, y
-        for i in range(6):
-            a = math.tau * i / 6
-            pen.dot(tint, fx + 6.4 * math.cos(a), fy + 6.4 * math.sin(a), 4.7)
-        pen.dot("#ffd05a", fx, fy, 4.4)
+@functools.lru_cache(400)
+def room(kind, base, accent, dark, x, y, w, h, round_):
+    """The wall and the floor: shapes, where the floor starts, and the color of a shadow on it."""
+    page = "#1b1a22" if dark else "#f4f1ea"
+    wall, ground = {
+        "plaster": ("#33302d", "#413d39") if dark else ("#cfc5b5", "#e0d8ca"),
+        "tint": (mix(base, page, 0.72), mix(base, page, 0.6 if dark else 0.82)),
+        "bold": (accent, mix(accent, "#000000" if dark else "#ffffff", 0.18)),
+        "dusk": ("#e8896a", "#5b4a78"), "night": ("#15172a", "#252844"),
+        "tiles": ("#2c3537", "#39464a") if dark else ("#b9c9c6", "#d5dfdb"),
+    }[kind]
+    frame, line = rounded(x, y, w, h, round_), y + h * 0.66
+    out = [f'["rect",{x:.1f},{y:.1f},{w:.1f},{h:.1f},"{wall}",{round_}]']
+    if kind == "dusk":
+        r = h * 0.2
+        sun = [(x + w * 0.74 + r * math.cos(i / 4), y + h * 0.36 + r * math.sin(i / 4)) for i in range(26)]
+        out.append(fill("#ffd28a", within(sun, frame)))
+    out.append(fill(ground, within([(x, line), (x + w, line), (x + w, y + h), (x, y + h)], frame)))
+    if kind == "tiles":
+        seam, mid = mix(ground, wall, 0.9), x + w / 2
+        for i in range(-7, 8):
+            strip = [(mid + i * w * 0.13, line), (mid + i * w * 0.13 + 1, line),
+                     (mid + i * w * 0.3 + 1.6, y + h), (mid + i * w * 0.3, y + h)]
+            strip = within(strip, frame)
+            if strip:
+                out.append(fill(seam, strip))
+        for part_ in (0.14, 0.34, 0.62):
+            top_ = line + (y + h - line) * part_
+            out.append(fill(seam, within([(x, top_), (x + w, top_), (x + w, top_ + 1), (x, top_ + 1)], frame)))
+    return out, frame, mix(ground, "#0b0910", 0.5 if dark else 0.26)
 
 
-def draw_eyes(pen, kind, tint, x, y, gap, size, gaze, shut, body):
-    gx, gy = gaze[0] * 2.6 * size, gaze[1] * 2.0 * size
-    dark = light(tint) < 0.5
-    spots = [(x - gap / 2, y), (x + gap / 2, y)]
-    if kind == "visor":
-        w, h = gap / 2 + 12 * size, 8.5 * size
-        pen.fill("#1d1b28", oval(x, y, w, h, 32, 3.4))
-        pen.fill("#34314a", cut(oval(x, y, w - 1.6, h - 1.6, 32, 3.4), 0.5, 1, 0.5 * x + y - 3 * size))
-        for ex, ey in spots:
-            high = 0.9 if shut else 3.7
-            pen.fill("#6ff2e4", oval(ex + gx, ey + gy * 0.5, 2.7 * size, high * size, 16, 3))
-        return
-    if kind == "one":
-        spots, size = [(x, y - 1)], size * 1.75
-    if shut and kind not in ("happy", "sleepy"):
-        for ex, ey in spots:
-            pen.line(tint, 2.4, arc(ex, ey - 1, 4.2 * size, 2.6 * size, 20, 160, 6))
-        return
-    for ex, ey in spots:
-        if kind == "happy":
-            pen.line(tint, 3, arc(ex + gx * 0.5, ey + 2.5, 5 * size, 6 * size, 200, 340, 8))
-        elif kind == "sleepy":
-            pen.line(tint, 2.8, arc(ex + gx * 0.5, ey - 1, 5 * size, 3.6 * size, 15, 165, 8))
-        elif kind == "pills":
-            pen.fill(tint, oval(ex + gx, ey + gy, 3.1 * size, 6.2 * size, 20, 2.5))
-            pen.dot("#ffffff" if dark else body, ex + gx + 0.9 * size, ey + gy - 2.8 * size, 1.05 * size)
-        elif kind == "sparkle":
-            pen.fill(tint, oval(ex + gx * 0.6, ey + gy * 0.6, 6 * size, 7 * size, 24))
-            shine = "#ffffff" if dark else body
-            pen.dot(shine, ex + gx * 0.9 + 1.9 * size, ey + gy * 0.9 - 2.6 * size, 2.3 * size)
-            pen.dot(shine, ex + gx * 0.9 - 1.9 * size, ey + gy * 0.9 + 2.7 * size, 1.2 * size)
-        else:
-            r = 6.6 * size if kind != "glasses" else 5 * size
-            if kind == "glasses":
-                pen.fill("#ffffff", oval(ex, ey, 8.2 * size, 8.2 * size, 26, 2.5))
-            else:
-                pen.fill("#ffffff", oval(ex, ey, r, r, 24))
-            pen.dot("#1d1b28", ex + gx * (1.1 if kind != "one" else 1.6), ey + gy, 3.3 * size)
-            pen.dot("#ffffff", ex + gx * 1.1 + 1.1 * size, ey + gy - 1.2 * size, 1.05 * size)
-    if kind == "glasses":
-        rim = tint if dark else "#1d1b28"
-        for ex, ey in spots:
-            ring = oval(ex, ey, 8.2 * size, 8.2 * size, 26, 2.5)
-            pen.line(rim, 2, ring + ring[:1])
-        pen.line(rim, 2, [(spots[0][0] + 8.2 * size, y - 1), (spots[1][0] - 8.2 * size, y - 1)])
-
-
-def draw_mouth(pen, kind, tint, x, y, size):
-    w = 5.4 * size
-    if kind == "smile":
-        pen.line(tint, 2.4, arc(x, y - 1.5, w, 4.2 * size, 15, 165, 8))
-    elif kind == "frown":
-        pen.line(tint, 2.4, arc(x, y + 4, w, 4.2 * size, 200, 340, 8))
-    elif kind == "flat":
-        pen.line(tint, 2.4, [(x - w * 0.8, y + 1), (x + w * 0.8, y + 1)])
-    elif kind == "cat":
-        for side in (-1, 1):
-            pen.line(tint, 2, arc(x + side * 3.1 * size, y - 0.5, 3.1 * size, 3 * size, 5, 175, 6))
-    elif kind in ("open", "tongue"):
-        mouth = arc(x, y - 1.5, w * 1.1, 8 * size, 0, 180, 14)
-        pen.fill("#3b1626", mouth)
-        if kind == "tongue":
-            pen.fill("#ff7d8f", oval(x + 1.5, y + 4.5 * size, 3.6 * size, 4.6 * size, 18))
-        else:
-            pen.fill("#ff7d8f", within(oval(x, y + 6 * size, 4.2 * size, 3.4 * size, 18), mouth))
-    elif kind == "teeth":
-        wide, high = 9 * size, 4.2 * size
-        pen.fill("#1d1b28", oval(x, y + 2, wide, high, 24, 4))
-        for i in range(4):
-            left = x - wide + 2 + i * (wide * 2 - 4) / 4 + 0.5
-            right = left + (wide * 2 - 4) / 4 - 1
-            pen.fill("#f6f4ff", soft([(left, y - high + 3.6), (right, y - high + 3.6),
-                                      (right, y + high + 0.4), (left, y + high + 0.4)], 0.9, 2))
-
-
-def draw_pattern(pen, kind, outlines, base, accent, face):
-    x, y, gap, size = face
-    main = max(outlines, key=lambda o: max(p[0] for p in o) - min(p[0] for p in o))
-    pale, deep = mix(base, "#ffffff", 0.42), mix(base, "#14121c", 0.16)
-    low = max(p[1] for p in main)
-    if kind == "belly":
-        pen.fill(pale, cut(oval(x, low, 18, (low - y) * 0.42, 30), 0, 1, low - 2.2))
-    elif kind == "stripes":
-        for o in outlines:
-            top = min(p[1] for p in o)
-            at = top + 6
-            while at < low:
-                pen.fill(deep, cut(cut(o, 0, 1, at + 5.5), 0, -1, -at))
-                at += 13
-    elif kind == "split":
-        for o in outlines:
-            pen.fill(deep, cut(o, 1, 0.12, x + 0.12 * y))
-    elif kind == "dipped":
-        for o in outlines:
-            pen.fill(accent, cut(cut(o, 0.1, -1, 0.1 * x - (low - 13)), 1, 0, 200))
-    elif kind == "spots":
-        for dx, dy, r in ((-24, -12, 4.5), (24, 10, 5.5), (-22, 15, 3.4), (12, -18, 3.6),
-                          (19, -6, 2.4), (-9, 23, 3.8), (10, 26, 2.6)):
-            pen.fill(deep, within(oval(x + dx, y + dy, r, r, 16), oval(x, y + 3, 31, 27, 24)))
-    elif kind == "patch":
-        pen.fill(mix(base, accent, 0.55), oval(x + gap / 2, y, 9.5 * size, 11 * size, 24, 2.3))
-    elif kind == "blush":
-        for side in (-1, 1):
-            pen.fill(mix(base, "#ff4d7d", 0.5),
-                     oval(x + side * (gap / 2 + 8 * size), y + 8 * size, 4.6 * size, 2.9 * size, 18))
-
-
-@functools.lru_cache(3000)
-def _bot(key, x, y, size, gaze, shut, pose):
-    look = json.loads(key)
+def standing(said, dark, x, y, w, h, round_, turn, fine, share=1.0):
+    """A card with a bot on it. The look comes as JSON and the turn in degrees."""
+    look = json.loads(said)
     base = look["color"]
     accent = look.get("accent") or partner(base)
-    wide, tall, tilt = pose
-    pen = Pen(x, y, size, wide, tall, tilt)
-    named = {"body": base, "accent": accent, "dark": mix(base, "#14121c", 0.55),
-             "light": mix(base, "#ffffff", 0.6)}
+    shape = model(json.dumps(parts_of(look), sort_keys=True))
+    out, frame, shade = room(look["room"], base, accent, dark, x, y, w, h, round_)
+    out = list(out)
+    size = min(h * 0.74 / shape["tall"], w * 0.44 / shape["wide"]) * share
+    ca, sa = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    ct, st = math.cos(TILT), math.sin(TILT)
+    cx, low, half = x + w / 2, y + h * 0.53 + shape["tall"] * size / 2 * 1.02, shape["tall"] / 2
 
-    def own(shapes):
-        for kind, *rest in shapes:
-            if kind == "circle":
-                cx, cy, r, tint = rest
-                pen.fill(named.get(tint, tint), oval(cx, cy, r, r, 28))
-            elif kind == "rect":
-                rx, ry, w, h, tint, turn = rest
-                box = [(rx, ry), (rx + w, ry), (rx + w, ry + h), (rx, ry + h)]
-                pen.fill(named.get(tint, tint), soft(box, max(turn, 0.1), 4))
-            else:
-                tint, flat = rest[0], rest[-1]
-                line = list(zip(flat[::2], flat[1::2]))
-                if kind == "line":
-                    pen.line(named.get(tint, tint), rest[1], line)
-                else:
-                    pen.fill(named.get(tint, tint), line)
+    def see(a, b, c):
+        c -= half
+        k = size * FAR / (FAR + b * ct - c * st)
+        return cx + a * k, low - half * size - (b * st + c * ct) * k
 
-    outlines, fx, fy, gap, grown, hx, hy = shape_of(look["body"], tuple(look.get("outline") or ()))
-    if look.get("face"):
-        fx, fy, gap, grown = look["face"]
-    own(look.get("behind", []))
-    hat = look["hat"]
-    if hat == "headphones":
-        xs = [p[0] for p in max(outlines, key=len)]
-        left, right = max(min(xs), fx - 36), min(max(xs), fx + 36)
-        pen.line(mix(accent, "#14121c", 0.3), 4.6,
-                 arc((left + right) / 2, fy, (right - left) / 2, fy - hy + 7, 180, 360, 18))
-    shade, rim = mix(base, "#14121c", 0.2), mix(base, "#ffffff", 0.16)
-    for o in outlines:
-        pen.fill(shade, o)
-    for o in outlines:
-        pen.fill(base, shrink(o, 0.945, -0.8, -1.5))
-    draw_pattern(pen, look["pattern"], [shrink(o, 0.945, -0.8, -1.5) for o in outlines], base,
-                 accent, (fx, fy, gap, grown))
-    if look["body"] in ("cat", "bunny"):
-        pink = mix(base, "#ff8fa8", 0.55)
-        ears = {"cat": [[(23, 36), (34, 40), (23, 50)], [(77, 36), (66, 40), (77, 50)]],
-                "bunny": [oval(36, 27, 4, 14, 18), oval(64, 27, 4, 14, 18)]}[look["body"]]
-        for ear in ears:
-            pen.fill(pink, soft(ear, 3) if len(ear) == 3 else ear)
-    if look["body"] != "own":
-        glint = {"star": (43, 41), "cat": (29, 55), "bunny": (29, 54), "drop": (36, 51),
-                 "cloud": (51, 37), "chip": (30, 38), "bubble": (27, 37), "block": (26, 41),
-                 "hexagon": (31, 45)}.get(look["body"], (fx - 20, fy - 14))
-        pen.fill(rim, [(glint[0] + a * 0.8 + b * 0.5, glint[1] - a * 0.6 + b * 0.5)
-                       for a, b in oval(0, 0, 6, 2.6, 18)])
-    face = "#1f1b2a" if light(base) > 0.4 else "#ffffff"
-    draw_eyes(pen, look["eyes"], face, fx, fy, gap, grown, gaze, shut, base)
-    below = {"visor": 15, "glasses": 15, "one": 15.5, "round": 12.5, "sparkle": 12.5}
-    draw_mouth(pen, look["mouth"], face, fx, fy + below.get(look["eyes"], 11) * grown, grown)
-    if hat == "headphones":
-        for side in (left, right):
-            pen.fill(accent, oval(side, fy, 6, 10.5, 24, 3))
-            pen.fill(mix(accent, "#14121c", 0.3), oval(side, fy, 3, 6.5, 20, 3))
-    else:
-        draw_hat(pen, hat, accent, named["dark"], hx, hy)
-    own(look.get("front", []))
-    return ",".join(pen.out)
+    def pro(p):
+        return see(ca * p[0] - sa * p[1], sa * p[0] + ca * p[1], p[2])
 
+    for body in shape["bodies"]:
+        ground = []
+        for p in body:
+            a, b, c = ca * p[0] - sa * p[1], sa * p[0] + ca * p[1], max(p[2], 0)
+            ground.append(see(a - KEY[0] / KEY[2] * c, b - KEY[1] / KEY[2] * c, 0))
+        ground = within(hull(ground), frame)
+        if ground:
+            out.append(fill(shade, ground))
+    a, b, c = 0, -FAR * ct, half + FAR * st
+    eye = (ca * a + sa * b, -sa * a + ca * b, c)
+    key = (ca * KEY[0] + sa * KEY[1], -sa * KEY[0] + ca * KEY[1], KEY[2])
+    tints = {"body": mix(base, "#8d8a84", 0.14), "accent": accent, "dark": "#26262b", "light": "#f0eadd"}
+    linear = {}
 
-def bot_at(look, x, y, size, gaze=(0, 0), shut=False, pose=(1, 1, 0)):
-    gaze = tuple(round(g * 4) / 4 for g in gaze)
-    pose = (round(pose[0], 3), round(pose[1], 3), round(pose[2], 3))
-    return _bot(json.dumps(look, sort_keys=True), round(x, 1), round(y, 1), round(size, 1), gaze,
-                bool(shut), pose)
+    def lit(paint, n, open_, more=1.0):
+        if paint not in linear:
+            linear[paint] = [(c / 255) ** 2.2 for c in rgb(tints.get(paint, paint))]
+        sun = max(dot(n, key), 0) * (0.35 + 0.65 * open_) * 1.1
+        sky = (0.36 + 0.13 * (1 + n[2])) * open_
+        if paint == "accent":
+            sun, sky = sun * 0.9 + 0.25, sky + 0.1
+        each = zip(linear[paint], (1, 0.94, 0.83), (0.86, 0.95, 1.12))
+        made = [c * (sun * s + sky * k) * more for c, s, k in each]
+        over = max(*made, 1)  # Too bright gets paler in every color at once, so the hue stays.
+        return "#" + "".join(f"{round(255 * (c / over) ** (1 / 2.2)):02x}" for c in made)
 
+    side = -1  # Faces seen from the front run one way round on the page.
 
-@functools.lru_cache(600)
-def tile(kind, base, accent, dark, x, y, w, h, round_):
-    """The card a bot stands on."""
-    page = "#1b1a22" if dark else "#ffffff"
-    back = mix(base, page, 0.6 if dark else 0.68)
-    if kind == "bold":
-        back = accent
-    elif light(base) > 0.8 and not dark:
-        back = mix(back, "#6f7c99", 0.3)
-    more = mix(back, base if kind != "bold" else "#ffffff", 0.22)
-    frame = soft([(x, y), (x + w, y), (x + w, y + h), (x, y + h)], round_ * 1.15, 6)
-    out = [f'["rect",{x:.1f},{y:.1f},{w:.1f},{h:.1f},"{back}",{round_}]']
+    def grown(points, by):
+        """A hair bigger, so that the wall does not show between two pieces."""
+        points = [pro(p) for p in points]
+        made = []
+        for i, (px, py) in enumerate(points):
+            ax, ay = points[i - 1]
+            bx, by_ = points[(i + 1) % len(points)]
+            one, two = math.hypot(px - ax, py - ay) or 1, math.hypot(bx - px, by_ - py) or 1
+            # The way out of the two edges that meet here.
+            ux, uy = (py - ay) / one, (ax - px) / one
+            vx, vy = (by_ - py) / two, (px - bx) / two
+            k = by / max(1 + ux * vx + uy * vy, 0.35)
+            made.append((px + (ux + vx) * k * side, py + (uy + vy) * k * side))
+        return made
 
-    def fill(tint, poly):
-        poly = within(poly, frame)
-        if poly:
-            out.append(f'["fill","{tint}",[{",".join(f"{a:.1f},{b:.1f}" for a, b in poly)}]]')
+    def walk(tree):
+        if not tree:
+            return
+        n, d, on, front, back = tree
+        near = dot(n, eye) > d
+        walk(back if near else front)
+        for points, n, paint, open_, boards, pits in on:
+            if dot(n, eye) <= dot(n, points[0]):
+                continue
+            out.append(fill(lit(paint, n, open_), grown(points, 0.5)))
+            if not fine:
+                continue
+            for strip, tone, _ in boards:
+                out.append(fill(lit(paint, n, open_, 1 + tone * 0.3), grown(strip, 0.3)))
+            seam = lit(paint, n, open_, 0.45) if boards or pits else ""
+            for _, _, edge in boards:
+                if edge:
+                    out.append(f'["line","{seam}",1.1,[{",".join(f"{v:.1f}" for p in edge for v in pro(p))}]]')
+            away = [a - b for a, b in zip(eye, points[0])]
+            facing = dot(n, away) / math.sqrt(dot(away, away))
+            for p, r in pits if facing > 0.2 else ():
+                px, py = pro(p)
+                out.append(f'["circle",{px:.1f},{py:.1f},{max(r * size * 1.1 * facing, 0.5):.1f},"{seam}"]')
+        walk(front if near else back)
 
-    unit = h / 10
-    if kind == "dots":
-        rows = int(h / (unit * 1.6)) + 1
-        for r in range(rows):
-            for c in range(int(w / (unit * 1.6)) + 2):
-                fill(more, oval(x + (c + r % 2 / 2) * unit * 1.6, y + (r + 0.5) * unit * 1.6,
-                                unit * 0.26, unit * 0.26, 10))
-    elif kind == "rays":
-        cx, cy, far = x + w / 2, y + h * 0.6, w + h
-        for i in range(0, 360, 30):
-            a, b = math.radians(i), math.radians(i + 15)
-            fill(more, [(cx, cy), (cx + far * math.cos(a), cy + far * math.sin(a)),
-                        (cx + far * math.cos(b), cy + far * math.sin(b))])
-    elif kind == "hills":
-        fill(mix(back, "#ffffff", 0.35 if not dark else 0.16), oval(x + w * 0.76, y + h * 0.24, unit, unit))
-        fill(more, oval(x + w * 0.2, y + h * 1.12, w * 0.5, h * 0.5, 40))
-        fill(mix(back, base, 0.4), oval(x + w * 0.8, y + h * 1.2, w * 0.55, h * 0.48, 40))
-    elif kind == "stars":
-        for sx, sy, r in ((0.14, 0.2, 0.55), (0.83, 0.16, 0.7), (0.9, 0.55, 0.4), (0.1, 0.62, 0.42),
-                          (0.3, 0.1, 0.3), (0.66, 0.08, 0.3), (0.22, 0.42, 0.25), (0.78, 0.38, 0.25)):
-            fill(mix(back, "#ffd869" if dark else base, 0.55),
-                 star(x + w * sx, y + h * sy, unit * r, 0.45, 4))
-    elif kind == "waves":
-        for i in range(4):
-            top = y + h * (0.56 + i * 0.13)
-            edge = [(x + w * k / 24, top + unit * 0.45 * math.sin(k * 0.9 + i * 1.7)) for k in range(25)]
-            low = [(px, py + h * 0.065) for px, py in reversed(edge)]
-            for a, b, c, d in zip(edge, edge[1:], low[::-1][1:], low[::-1]):
-                fill(more, [a, b, c, d])
-    elif kind == "grid":
-        step = unit * 1.7
-        for i in range(1, int(w / step) + 1):
-            fill(more, [(x + i * step, y), (x + i * step + 1.4, y), (x + i * step + 1.4, y + h), (x + i * step, y + h)])
-        for i in range(1, int(h / step) + 1):
-            fill(more, [(x, y + i * step), (x + w, y + i * step), (x + w, y + i * step + 1.4), (x, y + i * step + 1.4)])
+    walk(shape["tree"])
     return ",".join(out)
-
-
-def standing(look, dark, x, y, w, h, round_, share=1.04, **how):
-    """A card with the bot and its shadow."""
-    size = min(w, h) * share
-    left, top = x + (w - size) / 2, y + h * 0.53 - size * 0.58
-    back = tile(look["backdrop"], look["color"], look.get("accent") or partner(look["color"]),
-                dark, round(x, 1), round(y, 1), round(w, 1), round(h, 1), round_)
-    under = mix(look["color"], "#14121c", 0.6)
-    pen = Pen(round(left, 1), round(top, 1), round(size, 1))
-    pen.fill(under + "3d", oval(50, 93, 30, 3.6, 28))
-    return ",".join([back, *pen.out, bot_at(look, left, top, size, **how)])
 
 
 # Asking the AI -------------------------------------------------------------------------
 
-GUIDE = f"""A look is JSON with any of these keys:
-- body: {", ".join(CHOICES["body"])}, or own
-- color and accent (hats and details): #rrggbb
-- eyes: {", ".join(CHOICES["eyes"])}
-- mouth: {", ".join(CHOICES["mouth"])}
-- hat: {", ".join(CHOICES["hat"])}
-- pattern: {", ".join(CHOICES["pattern"])}
-- backdrop: {", ".join(CHOICES["backdrop"])}
-When none of these is close to what was asked, draw it. Everything is in a box of 100 by 100, y pointing down, and the bot stands on y = 92:
-- body "own" with outline: a flat list [x, y, x, y, ...] of 8 to 40 points around one chunky silhouette, clockwise. It is drawn as a smooth closed curve, so put two points close together for a corner. Keep it between x 12 and 88, y 22 and 92, and make the part with the face at least 45 wide.
-- face: [x, y, gap, size], the middle of the eyes, the space between them (16 to 24) and 1 for the usual size. The mouth sits about 12 below, so leave room.
-- behind and front: lists of at most {MOST_SHAPES} shapes drawn before and after the body: ["circle", x, y, radius, color], ["rect", x, y, width, height, color, corner], ["line", color, width, [x, y, ...]], ["fill", color, [x, y, ...]]. A color is #rrggbb, body, accent, dark or light. Do not cover the face.
-A few big, simple, rounded shapes look best. Use strong, cheerful colors."""
+GUIDE = f"""Bots are small brutalist monuments: heavy blocks of pigmented concrete with one bright part and no face. A look is JSON with any of these keys:
+- form: {", ".join(CHOICES["form"])}, or own
+- mark, the bright part set into the front: {", ".join(CHOICES["mark"])}
+- top: {", ".join(CHOICES["top"])}
+- foot: {", ".join(CHOICES["foot"])}
+- room, the wall and floor behind it: {", ".join(CHOICES["room"])}
+- color (the concrete) and accent (the bright part): #rrggbb, or {", ".join(COLORS)}
+When none of these is close to what was asked, build it: form "own" with parts, a list of 3 to {MOST_PARTS} solids. They replace form, mark, top and foot. Each part is an object:
+- shape: block, wedge (high on the left, down to nothing on the right), disc (round, facing you), drum (round, standing up) or ball
+- at: [x, y, z], its middle. x goes right, y goes AWAY from you, z goes up. The floor is z = 0
+- size: [width, depth, height]
+- turn: [x, y, z] in degrees, optional. [0, 30, 0] leans it to the right, [0, 0, 30] spins it on the floor
+- narrow: optional, how wide the top of a block or drum is next to its bottom, 0.02 to 3. For a disc, the back next to the front
+- paint: body (left out, it is this), accent, dark, light or #rrggbb
+- cut: true takes this shape out of every part listed BEFORE it. Use it for slots, doors and hollows, then add a bright part in the hollow
+Stay within x -45 to 45, y -25 to 25 and z 0 to 100. The front is at negative y, so a mark on a body 30 deep sits around y = -15. Rest on the floor and let parts overlap a little so nothing floats. At most 6 balls.
+Example, a toaster: {{"color": "cement", "accent": "#ff5a2a", "parts": [{{"shape": "block", "at": [0, 0, 32], "size": [78, 36, 52]}}, {{"shape": "block", "at": [-22, 0, 4], "size": [14, 30, 10]}}, {{"shape": "block", "at": [22, 0, 4], "size": [14, 30, 10]}}, {{"shape": "block", "at": [0, 0, 56], "size": [58, 10, 24], "cut": true}}, {{"shape": "block", "at": [-4, 0, 60], "size": [44, 6, 34], "paint": "accent"}}, {{"shape": "block", "at": [41, 0, 40], "size": [8, 10, 7], "paint": "dark"}}]}}
+Aim for one strong silhouette that says what the bot does, recognizable when it is tiny: few, big, heavy shapes, no smiling face, one bright accent."""
 
 
 def picked(said):
@@ -839,9 +956,9 @@ class Asking:
         self.done, self.stopped = False, False
         ask = (f"Design how a bot looks. Its name is {bot['name']!r} and its job is "
                f"{bot['job'] or 'not set'!r}.\n\n{GUIDE}\n\nIts look now:\n{json.dumps(bot['look'])}\n\n"
-               f"The person asked: {wish}\n\nChange what they asked for and keep the rest. To take away "
-               "shapes drawn earlier, give behind and front as []. Run no commands. Answer with the JSON "
-               "of the look and nothing else.")
+               f"The person asked: {wish}\n\nChange what they asked for and keep the rest. When it has parts "
+               "and they change, give the whole list again. Run no commands. Answer with the JSON of the "
+               "look and nothing else.")
         self.work = tempfile.TemporaryDirectory(prefix="gray-mybots-")
         try:
             self.run = subprocess.Popen(
@@ -863,6 +980,7 @@ class Asking:
             else:
                 self.look = clean(said.get("look") if isinstance(said.get("look"), dict) else said,
                                   self.before)
+                model(json.dumps(parts_of(self.look), sort_keys=True))
         except subprocess.TimeoutExpired:
             self.stop()
             self.why = "That took too long, so it was stopped."
@@ -878,6 +996,16 @@ class Asking:
             os.killpg(self.run.pid, signal.SIGTERM) if os.name == "posix" else self.run.kill()
         except (OSError, AttributeError):
             pass
+
+
+@functools.lru_cache(400)
+def small(*how):
+    return standing(*how)
+
+
+@functools.lru_cache(4)
+def large(*how):
+    return standing(*how)
 
 
 # The page ------------------------------------------------------------------------------
@@ -903,15 +1031,21 @@ def wrap(text, wide, size, most):
     return [short(line, wide, size) for line in lines]
 
 
+REST = -28  # Degrees. Showing a bit of the side is what makes it look solid.
+
+
 class Page:
     def __init__(self):
-        self.bots, self.seen, self.looked = [], None, 0
-        self.on, self.tab = None, "body"
+        self.bots, self.seen, self.looked = [], None, -1
+        self.on, self.tab = None, "form"
         self.mouse, self.hot, self.hits = (-1, -1), None, []
         self.undo, self.asking, self.note = {}, None, ""
         self.edit, self.text, self.wish = None, "", ""
-        self.sure, self.popped, self.scroll, self.most = None, 0, 0, 0
-        self.now, self.stirred, self.out = 0, 0, []
+        self.sure, self.scroll, self.most = None, 0, 0
+        self.now, self.out, self.ready = 0, [], set()
+        # How far the large bot is turned, how fast, and how long it goes on by itself.
+        self.turn, self.speed, self.until, self.grip = REST - 200, 0, None, None
+        self.leans, self.moves, self.spent, self.touched = {}, False, 0, 0
         self.saving, self.open = None, None
 
     # What is on disk
@@ -932,7 +1066,7 @@ class Page:
         if not after and self.bots:
             self.on = self.bots[0]["id"]
         elif before and after and before["look"] != after["look"]:
-            self.popped = self.now
+            self.swing()
 
     def bot(self):
         return next((b for b in self.bots if b["id"] == self.on), None)
@@ -944,7 +1078,6 @@ class Page:
         if remember:
             self.undo.setdefault(bot["id"], []).append(bot["look"])
         self.keep(look=look)
-        self.popped = self.now
 
     def keep(self, **changed):
         try:
@@ -965,6 +1098,8 @@ class Page:
             self.edit = None
         bot = self.bot()
         if name == "bot":
+            if self.on != rest[0]:
+                self.swing()
             self.on, self.note = rest[0], ""
         elif name == "new":
             used = {b["name"] for b in self.bots}
@@ -974,7 +1109,9 @@ class Page:
             except OSError as e:
                 self.note = f"Could not save: {e.strerror}"
             self.read(True)
-            self.popped, self.note = self.now, self.note
+            self.swing()
+        elif name == "turn":
+            self.grip, self.until, self.speed = self.mouse[0], None, 0
         elif name == "tab":
             self.tab = rest[0]
         elif not bot:
@@ -1072,6 +1209,14 @@ class Page:
             kind = event.get("mouse")
             if kind in ("move", "down", "up"):
                 self.mouse = (event.get("x", -1), event.get("y", -1))
+            if kind == "move" and self.grip is not None:
+                if event.get("held"):
+                    far, self.grip = self.mouse[0] - self.grip, self.mouse[0]
+                    self.turn, self.speed = self.turn + far * 0.6, far * 6
+                else:
+                    self.grip = None
+            elif kind == "up":
+                self.grip = None
             if kind == "wheel":
                 self.scroll = min(max(self.scroll - event.get("dy", 0), 0), self.most)
             elif kind == "down" and event.get("button") == "left":
@@ -1115,29 +1260,59 @@ class Page:
             self.box(x, y, w, 34, "text:0.12" if over else "text:0.06", 4)
             self.write(x + w / 2, y + 9, 13, text, "mute:0.5" if off else tint or "text", "center")
 
-    def gaze(self, x, y):
-        mx, my = self.mouse
-        if mx < 0:
-            return (0.25 * math.sin(self.now * 0.7 + x), 0)
-        far = max(math.hypot(mx - x, my - y), 1)
-        near = min(far / 120, 1)
-        return ((mx - x) / far * near, (my - y) / far * near)
+    # Turning
 
-    def pose(self, seed, lively=False):
-        if self.still:
-            return (1, 1, 0)
-        breath = 0.012 * math.sin(self.now * 2 + seed)
-        since = self.now - self.popped
-        if lively and since < 0.6:
-            jump = 0.16 * math.exp(-since * 7) * math.cos(since * 22)
-            return (1 + jump, 1 - jump, 0)
-        return (1 - breath, 1 + breath, 0)
+    def swing(self):
+        """Half a turn that comes to rest, to show that something changed."""
+        self.turn, self.speed, self.until = REST - 110, 0, REST
 
-    def shut(self, seed):
-        return not self.still and (self.now + seed * 1.37) % 4.3 < 0.13
+    def turned(self, step, busy):
+        """The large bot: it follows the hand, rolls on a little, and then stands still."""
+        if self.grip is not None:
+            self.speed *= math.exp(-step * 12)
+        elif busy and not self.still:
+            self.turn, self.until = self.turn + step * 50, None
+        elif self.until is not None:
+            self.turn += (self.until - self.turn) * (1 - math.exp(-step * 3.2))
+            if self.still or abs(self.until - self.turn) < 0.5:
+                self.turn, self.until = self.until, None
+        elif abs(self.speed) > 4 and not self.still:
+            self.turn, self.speed = self.turn + self.speed * step, self.speed * math.exp(-step * 2.5)
+        else:
+            self.speed = 0
+            return
+        self.moves = self.grip is None
+
+    def lean(self, name, x, y, size, over):
+        """A bot in the list turns a little towards the pointer, and back."""
+        aim = REST + (self.mouse[0] - x - size / 2) / size * 90 if over and not self.still else REST
+        now = self.leans.get(name, REST)
+        now += (aim - now) * (1 - math.exp(-self.step * 9))
+        if abs(aim - now) < 0.6:
+            now = aim
+        else:
+            self.moves = True
+        self.leans[name] = now
+        return round(now)
+
+    def card(self, look, x, y, w, h, round_, turn=REST):
+        """A small bot. New ones are built a few at a time, so that the page stays quick."""
+        said = json.dumps(look, sort_keys=True)
+        if said not in self.ready:
+            began = time.perf_counter()
+            if self.spent > 0.05:
+                self.moves = True
+                self.box(x, y, w, h, "text:0.06", round_)
+                return
+            model(json.dumps(parts_of(look), sort_keys=True))
+            self.spent += time.perf_counter() - began
+            self.ready = {said} if len(self.ready) > 120 else self.ready | {said}
+        self.out.append(small(said, self.dark, *(round(n, 1) for n in (x, y, w, h)), round_, turn, False))
 
     def frame(self, ask):
+        self.step = min(max(ask["time"] - self.now, 0), 0.1)
         self.now, self.still = ask["time"], ask.get("still", False)
+        self.moves, self.spent = False, 0
         self.wide, self.tall, self.dark = ask["width"], ask["height"], ask["dark"]
         # What was clicked is looked up in the last picture, so that comes first.
         self.heard(ask.get("events", []))
@@ -1154,14 +1329,17 @@ class Page:
             self.note, self.saving = self.saving[2][0], None
             self.read(True)
         self.out, self.hits = [], []
+        if self.until is None and self.turn == REST - 200:
+            self.until = REST
         if self.bots:
+            self.turned(self.step, self.asking and self.asking.bot == self.on)
             self.roster()
         else:
             self.empty()
-        if ask.get("events") or self.asking or self.now - self.popped < 1:
-            self.stirred = self.now
-        # Slow while nobody touches it, so that an open page costs little.
-        fps = 2 if self.still and not self.asking else 30 if self.now - self.stirred < 2 else 10
+        # Nothing moves unless somebody moves it. Now and then it looks for changes made in a chat.
+        if ask.get("events") or self.moves or self.asking or self.saving:
+            self.touched = self.now
+        fps = 30 if self.moves else 4 if self.asking or self.saving else 1 if self.now - self.touched < 20 else 0.25
         draw = ",".join(self.out)
         to, self.open = f'"open":{json.dumps(self.open)},' if self.open else "", None
         return f'{{{to}"fps":{fps},"draw":[{draw}]}}'
@@ -1171,18 +1349,16 @@ class Page:
         count = max(min(int((self.wide - 48) / (size + gap)), 6), 1)
         left = (self.wide - count * (size + gap) + gap) / 2
         top = max(self.tall * 0.2, 30)
-        cast = [("sky", "pebble", "antenna", "pills", "dots"), ("tangerine", "cat", "none", "happy", "rays"),
-                ("grape", "ghost", "crown", "sparkle", "stars"), ("leaf", "drop", "leaf", "round", "hills"),
-                ("bubblegum", "bunny", "bow", "pills", "soft"), ("honey", "hexagon", "headphones", "visor", "bold")]
-        for i in range(count):
-            tint, body, hat, eyes, back = cast[i]
-            look = clean({"color": tint, "body": body, "hat": hat, "eyes": eyes, "backdrop": back})
+        cast = [("disc", "eye", "none", "block", "brick"), ("hopper", "slot", "none", "legs", "cement"),
+                ("tower", "door", "crane", "flat", "cobalt"), ("fan", "dot", "none", "block", "ochre"),
+                ("steps", "gem", "none", "flat", "pine"), ("ring", "none", "horn", "stairs", "rose")]
+        for i, said in enumerate(cast[:count]):
+            look = clean(dict(zip(("form", "mark", "top", "foot", "color"), said)))
             x = left + i * (size + gap)
-            self.out.append(standing(look, self.dark, x, top, size, size, 22, shut=self.shut(i),
-                                     gaze=self.gaze(x + size / 2, top + size / 2), pose=self.pose(i)))
+            self.card(look, x, top, size, size, 22)
         mid = self.wide / 2
         self.write(mid, top + size + 34, 24, "Make your first bot", "text", "center")
-        self.write(mid, top + size + 72, 14, "Give it a name, a job and a face. You can also ask in any chat.",
+        self.write(mid, top + size + 72, 14, "Give it a name, a job and a look. You can also ask in any chat.",
                    "mute", "center")
         self.button(mid - 62, top + size + 108, 124, "New bot", ("new",), strong=True)
         if self.note:
@@ -1205,11 +1381,7 @@ class Page:
             if on or over:
                 self.box(x - 4, top - 4, card + 8, card + 8, "accent" if on else "text:0.18", 24)
                 self.box(x - 2, top - 2, card + 4, card + 4, "page", 22)
-            busy = self.asking and self.asking.bot == bot["id"]
-            hop = 5 * abs(math.sin(self.now * 6)) if (over or busy) and not self.still else 0
-            self.out.append(standing(bot["look"], self.dark, x, top, card, card, 20, shut=self.shut(i),
-                                     gaze=self.gaze(x + card / 2, top + card / 2),
-                                     pose=(1, 1 + hop / 130, 0) if hop else self.pose(i)))
+            self.card(bot["look"], x, top, card, card, 20, self.lean(bot["id"], x, top, card, over))
             self.write(x + card / 2, top + card + 9, 13, short(bot["name"], card, 13),
                        "text" if on else "mute", "center")
         y += ((len(self.bots) - 1) // across + 1) * (card + 42) + 6
@@ -1228,13 +1400,13 @@ class Page:
         bot = self.bot()
         busy = self.asking and self.asking.bot == bot["id"]
         mid = (x + w / 2, y + h / 2)
-        gaze = (0.5 * math.sin(self.now * 2), -1) if busy else self.gaze(*mid)
-        self.out.append(standing(bot["look"], self.dark, x, y, w, h, 28, share=0.94, gaze=gaze,
-                                 shut=self.shut(3), pose=self.pose(1, lively=True)))
+        self.hit(x, y, w, h, ("turn",))
+        self.out.append(large(json.dumps(bot["look"], sort_keys=True), self.dark,
+                              *(round(n, 1) for n in (x, y, w, h)), 28, round(self.turn, 1), True))
         if busy:
             self.box(mid[0] - 52, y + 16, 104, 30, "page:0.9", 15)
             dots = "." * (1 + int(self.now * 2) % 3)
-            self.write(mid[0] - 30, y + 23, 13, "Drawing" + dots, "text")
+            self.write(mid[0] - 30, y + 23, 13, "Casting" + dots, "text")
         y += h + 14
         field = self.edit == "name"
         room = w - 104
@@ -1288,7 +1460,7 @@ class Page:
         elif said:
             self.write(x + 14, y + 13, 14, short(said, w - 126, 14))
         else:
-            self.write(x + 14, y + 13, 14, short("Describe a look: a grumpy toaster, a sleepy moon",
+            self.write(x + 14, y + 13, 14, short("Describe a look: a lighthouse, a heavy toaster",
                                                 w - 116, 14), "mute")
         over = self.hit(x + w - 90, y, 90, 42, ("stop",) if busy else ("ask",))
         self.box(x + w - 90, y, 90, 42, "text:0.12" if busy else "accent" if over else "accent:0.88", 4)
@@ -1309,6 +1481,9 @@ class Page:
         y += ((len(TABS) - 1) // across + 1) * 36 + 12
         if self.tab == "color":
             return self.colors(x, y, w, look)
+        if look["form"] == "own" and self.tab in ("mark", "top", "foot"):
+            self.write(x + 2, y + 6, 13, short("This one has its own shape. Pick a form to use these.", w, 13), "mute")
+            return y + 40
         those = CHOICES[self.tab]
         across = max(min(int((w + 10) / 112), 4), 2)
         size = (w + 10) / across - 10
@@ -1321,12 +1496,12 @@ class Page:
                 self.box(cx - 3, cy - 3, size + 6, high + 6, "accent" if on else "text:0.18", 19)
                 self.box(cx - 1, cy - 1, size + 2, high + 2, "page", 17)
             shown = clean({self.tab: value}, look)
-            self.out.append(standing(shown, self.dark, cx, cy, size, high, 16))
+            self.card(shown, cx, cy, size, high, 16)
             self.write(cx + size / 2, cy + high + 7, 12, value.capitalize(), "text" if on else "mute", "center")
         return y + ((len(those) - 1) // across + 1) * (high + 34)
 
     def colors(self, x, y, w, look):
-        for key, title in (("color", "Body"), ("accent", "Hat and details")):
+        for key, title in (("color", "Concrete"), ("accent", "Bright part")):
             self.write(x, y, 13, title, "mute")
             y += 26
             size, gap = 42, 10
@@ -1369,20 +1544,19 @@ def live():
 TEXT = {"type": "string"}
 
 
-def one_of(key, more=()):
-    return {"type": "string", "enum": [*CHOICES[key], *more]}
+def one_of(key):
+    return {"type": "string", "enum": CHOICES[key]}
 
 
 WHEN = TEXT | {"description": "When it does its job by itself: every 1h, daily 9am, weekdays 9:00, every "
                               "monday 6pm, or a cron line. Set it only if the person asked for that, since "
                               "each run uses their model. Empty stops it"}
 LOOK = {
-    "body": one_of("body", ["own"]), "eyes": one_of("eyes"), "mouth": one_of("mouth"),
-    "hat": one_of("hat"), "pattern": one_of("pattern"), "backdrop": one_of("backdrop"),
-    "color": TEXT | {"description": f"#rrggbb, or {', '.join(COLORS)}"},
-    "accent": TEXT | {"description": "The second color, for hats and details"},
-    "drawing": TEXT | {"description": "JSON with outline, face, behind and front, to draw something "
-                                      "that is not in the lists. bot_guide explains it"},
+    "form": one_of("form"), "mark": one_of("mark"), "top": one_of("top"), "foot": one_of("foot"),
+    "room": one_of("room"), "color": TEXT | {"description": f"#rrggbb, or {', '.join(COLORS)}"},
+    "accent": TEXT | {"description": "The one bright part"},
+    "parts": TEXT | {"description": "JSON list of solids, to build a shape that is not in the lists. "
+                                    "Read bot_guide first"},
 }
 
 
@@ -1392,14 +1566,14 @@ def tool(called, label, about, needs=(), **fields):
 
 
 MANIFEST = {
-    "name": "mybots", "display_name": "My bots", "version": "0.2.0",
-    "description": "Bots with a name, a job, a chat of their own and a face you can change",
+    "name": "mybots", "display_name": "My bots", "version": "0.3.0",
+    "description": "Bots cast in concrete, each with a job and a chat of its own, that you can change by hand or by asking",
     "protocol": "1.0", "commands": [], "hooks": ["agent/before_start"], "capabilities": [],
     "tools": [
         tool("bot_list", "Listed bots", "The person's bots: id, name, job, when they work by themselves, "
              "the session of their chat, and look."),
-        tool("bot_guide", "Read the bot guide", "How to draw a bot that the lists do not cover."),
-        tool("bot_make", "Made a bot", "Make a bot. Without a look it gets a random one.", ["name"],
+        tool("bot_guide", "Read the bot guide", "How to build a bot that the lists do not cover."),
+        tool("bot_make", "Made a bot", "Make a bot. Without a look it gets one that suits its job.", ["name"],
              name=TEXT, job=TEXT | {"description": "What it does, in a sentence"}, when=WHEN, **LOOK),
         tool("bot_change", "Changed a bot", "Change a bot's name, job or look. Leave out what stays. "
              "The person sees it at once on the Bots page.", ["bot"],
@@ -1412,14 +1586,8 @@ MANIFEST = {
 
 def wanted(args):
     said = {key: args[key] for key in ("color", "accent", *CHOICES) if args.get(key)}
-    if args.get("drawing"):
-        more = args["drawing"]
-        more = json.loads(more) if isinstance(more, str) else more
-        if not isinstance(more, dict):
-            raise ValueError("drawing is a JSON object")
-        said |= {k: more[k] for k in ("outline", "face", "behind", "front") if k in more}
-        if more.get("outline"):
-            said["body"] = "own"
+    if args.get("parts"):
+        said["parts"] = json.loads(args["parts"]) if isinstance(args["parts"], str) else args["parts"]
     return said
 
 
@@ -1441,8 +1609,7 @@ def call(name, args):
         keys = ("id", "name", "job", "when", "session", "look")
         return json.dumps([{k: b.get(k) for k in keys} for b in everyone()], ensure_ascii=False)
     if name == "bot_make":
-        said = wanted(args)
-        bot = make(args.get("name", ""), args.get("job"), clean(said, surprise()) if said else None)
+        bot = make(args.get("name", ""), args.get("job"), wanted(args))
         return f"Made {bot['name']} ({bot['id']}).{plan(bot, args)}"
     if name == "bot_change":
         bot, changed = find(args.get("bot")), {}
