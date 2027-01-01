@@ -1,7 +1,7 @@
 {
   "name": "mybrowser",
   "display_name": "Your browser",
-  "description": "Gray works in the browser you already use, on the sites you allow",
+  "description": "Gives Gray its own profiles in Brave, Chrome and others, signed in once, on the sites you allow",
   "protocol": "1.1",
   "commands": [],
   "hooks": [],
@@ -11,7 +11,7 @@
       "name": "browser_open",
       "label": "Opened",
       "preview": "url",
-      "description": "Open an address in the browser the user already uses, signed in as them, in a tab of your own, and read it. The user is asked about each new site and can say no. Use it only when the task needs their sign-in or they asked for their browser.",
+      "description": "Open an address in a browser profile of your own, where the user has signed in once, in a tab of your own, and read it. The user is asked about each new site and can say no. Use it only when the task needs their sign-in or they asked for the browser.",
       "parameters": {
         "type": "object",
         "required": [
@@ -20,6 +20,10 @@
         "properties": {
           "url": {
             "type": "string"
+          },
+          "profile": {
+            "type": "string",
+            "description": "Name of the profile, when the user has several. Default: the one in use, or the first."
           }
         }
       }

@@ -1,6 +1,6 @@
 globalThis.grayPage ??= (() => {
-  const refs = new Map(), known = new WeakMap(), secrets = new WeakSet();
-  let next = 1, bar = null;
+  const refs = new Map(), known = new WeakMap(), secrets = new WeakSet(), closed = new WeakMap();
+  let next = 1, bar = null, barSays = null;
 
   const PASSWORD = /pass ?(word|code|phrase)|passwd|pwd|kata ?sandi|contraseñ|mot de passe|passwort|senha|\bpin\b(?! ?code)/i;
   const CODE = /\b(otp|2fa|mfa|totp)\b|one.?time|(verification|verify|security|authenticat\w*|auth|login|sign.?in|confirmation|sms|access) ?(code|pin)|(code|digit)s? (we|you|sent|from)|kode (otp|verifikasi|keamanan)/i;
@@ -16,7 +16,7 @@ globalThis.grayPage ??= (() => {
       .replace(/\s+/g, " ").trim();
     return said.length > most ? `${said.slice(0, most - 1)}…` : said;
   };
-  const rootOf = (e) => chrome.dom?.openOrClosedShadowRoot?.(e) ?? e.shadowRoot;
+  const rootOf = (e) => e.shadowRoot ?? closed.get(e);
   const split = (said) => String(said ?? "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ");
 
   function* every(node = document.documentElement) {
@@ -330,20 +330,34 @@ globalThis.grayPage ??= (() => {
       else scrollTo(0, document.documentElement.scrollHeight);
       return {};
     },
-    bar({show}) {
+    closed(root) {
+      if (root.host !== bar) closed.set(root.host, root);
+      return {};
+    },
+    bar({show, turn}) {
+      const now = show ? turn ?? "" : null;
+      if (bar?.isConnected && barSays === now) return {};
       bar?.remove();
       bar = null;
+      barSays = now;
       if (!show) return {};
       bar = document.createElement("div");
       bar.style.cssText = "all:initial;position:fixed;z-index:2147483647;bottom:16px;left:50%;transform:translateX(-50%)";
       const root = bar.attachShadow({mode: "closed"});
       const row = document.createElement("div");
-      row.style.cssText = "display:flex;gap:12px;align-items:center;font:13px/1 system-ui,sans-serif;color:#f3f1ee;background:#1c1b1a;border:1px solid #57534e;border-radius:10px;padding:8px 8px 8px 14px;box-shadow:0 4px 20px #0004";
-      const stop = document.createElement("button");
-      stop.textContent = "Stop";
-      stop.style.cssText = "font:inherit;color:#1c1b1a;background:#fb923c;border:0;border-radius:6px;padding:6px 10px;cursor:pointer";
-      stop.onclick = (e) => e.isTrusted && chrome.runtime.sendMessage({stop: true});
-      row.append("Gray is working here", stop);
+      row.style.cssText = "display:flex;gap:10px;align-items:center;max-width:90vw;font:13px/1.4 system-ui,sans-serif;color:#f3f1ee;background:#1c1b1a;border:1px solid #57534e;border-radius:10px;padding:8px 8px 8px 14px;box-shadow:0 4px 20px #0004";
+      const button = (label, said, main) => {
+        const b = document.createElement("button");
+        b.textContent = label;
+        b.style.cssText = `font:inherit;white-space:nowrap;border-radius:6px;padding:4px 10px;cursor:pointer;${main ? "color:#1c1b1a;background:#fb923c;border:1px solid #fb923c" : "color:#f3f1ee;background:transparent;border:1px solid #57534e"}`;
+        b.onclick = (e) => e.isTrusted && globalThis.graySay(said);
+        return b;
+      };
+      const words = document.createElement("span");
+      words.textContent = turn ? `Your turn. ${turn}` : "Gray is working here";
+      row.append(words);
+      if (turn) row.append(button("Carry on", "go", true));
+      row.append(button("Stop", "stop", !turn));
       root.append(row);
       document.documentElement.append(bar);
       return {};
@@ -353,6 +367,6 @@ globalThis.grayPage ??= (() => {
   const siteHere = () => `${location.protocol}//${location.hostname.replace(/^www\./, "").replace(/\.$/, "")}`;
   return (verb, args, sites) => {
     if (sites && !sites.includes(siteHere())) return {moved: true};
-    return VERBS[verb](args ?? {});
+    return VERBS[verb](args ?? {}) ?? {};
   };
 })();
