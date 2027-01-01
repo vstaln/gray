@@ -269,6 +269,54 @@ fn mock_llm() -> MockLlm {
     MockLlm { url, requests }
 }
 
+const CHATS: &str = r#"#!/usr/bin/env python3
+import json, sys, time
+now = int(time.time() * 1000)
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": None, **row}), flush=True)
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+if "--session" in sys.argv: sys.exit(0)
+chats = [{"id": f"chat-{n}", "cwd": "/tmp", "title": name, "model": "stub", "last_message_at": now - n * 1000, "last_end": "done"}
+         for n, name in enumerate(["First", "Second", "Third", "Fourth"])]
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=chats)
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=[])
+    elif kind == "history": done(items=[])
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "shutdown": break
+"#;
+
+#[test]
+fn chats_take_one_line_and_archive_in_one_click() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-chats");
+    fs::write(&stub, CHATS).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("chats", 3, &stub, r#"{"lasting_chats": false}"#, &[]);
+    gui.wait("the chats", |s| s["sessions"][3] == "Fourth");
+    sleep(Duration::from_millis(500));
+    let found = gui.xdo(&["search", "--onlyvisible", "--class", "gray-gui"]);
+    let window = found.lines().next().expect("a window").to_string();
+    // The third row, one line each, where its archive button shows on hover.
+    let third = ["mousemove", "--window", &window, "184", "310"];
+    gui.xdo(&third);
+    sleep(Duration::from_millis(500));
+    gui.shot("hover");
+    gui.xdo(&["click", "1"]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let saved = fs::read(gui.root.join("home/window.json")).unwrap_or_default();
+        let saved: Value = serde_json::from_slice(&saved).unwrap_or_default();
+        if saved["archived"][0].is_string() {
+            assert_eq!(saved["archived"], serde_json::json!(["chat-2"]));
+            break;
+        }
+        assert!(Instant::now() < deadline, "nothing was archived: {saved:#}");
+        sleep(Duration::from_millis(100));
+    }
+}
+
 #[test]
 fn a_session_streams_runs_tools_and_resumes_in_a_real_gray() {
     let gray = std::env::var_os("GRAY_GUI_E2E_GRAY_BIN")

@@ -151,6 +151,7 @@ alone.
 | `sidebar.group` | `date`, `project`, `none` | `date` |
 | `sidebar.icons` | icons beside the sidebar items | `true` |
 | `sidebar.files` | show the files of the open folder below the sessions | `false` |
+| `sidebar.details` | give every chat a second line with its model, folder and time; without it a chat has one line, and a second one only while it works or waits for you | `false` |
 | `pane.side` | `right`, `left` | `right` |
 | `accounts.hidden` | what Settings > Accounts and the limits panel leave out: a provider (`claude`) or one account (`claude/work`); hidden accounts keep working | none |
 | `accounts.emails` | show account emails in Settings > Accounts | `true` |
