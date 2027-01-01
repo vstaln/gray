@@ -129,9 +129,14 @@ impl Gray {
         let unfolding = toggled
             .filter(|t| t.key == self.talks[side].key && t.row == row && t.open)
             .map(|t| t.at);
+        let relabeled = match row {
+            Row::Head(t) => self.conv_at(side).turns[t].relabeled(),
+            _ => None,
+        };
         if entering.is_some()
             || self.turning(side, row, &ink).is_some()
             || motion::eased(unfolding, motion::SOFT, ink.moves).is_some()
+            || motion::eased(relabeled, motion::SOFT, ink.moves).is_some()
         {
             window.request_animation_frame();
         }
@@ -201,13 +206,16 @@ impl Gray {
             }
             true if listed && !waiting => ("Working".into(), String::new()),
             _ if waiting => ("Waiting for your answer".into(), String::new()),
-            true => turn.current(),
+            true => turn.doing(),
             false => (turn.headline(), String::new()),
         };
         let busy = turn.busy().next().filter(|_| turn.running && !waiting);
         let busy = busy.map(|tool| (tool, model::now().saturating_sub(tool.began)));
         let pause = busy.and_then(|(tool, own)| {
-            let set = tool.verb() == Some(Verb::Wait) && !listed && !subject.is_empty();
+            let set = tool.verb() == Some(Verb::Wait)
+                && !listed
+                && !subject.is_empty()
+                && subject == turn.current().1;
             set.then(|| took(own))
         });
         let carded = turn
@@ -226,6 +234,7 @@ impl Gray {
             Some((tool, _)) if !carded => tool.tail.clone(),
             _ => Vec::new(),
         };
+        let shown = motion::eased(turn.relabeled(), motion::SOFT, ink.moves);
         let line = h_flex()
             .id(("head", t))
             .group("head")
@@ -241,6 +250,7 @@ impl Gray {
             .child(
                 div()
                     .flex_none()
+                    .when_some(shown, |s, along| s.opacity(along))
                     .child(match turn.running && !waiting && ink.moves {
                         true => swept(said, ink),
                         false => said.into_any_element(),
@@ -253,6 +263,7 @@ impl Gray {
                         .truncate()
                         .font_family(ink.mono.clone())
                         .text_size(ink.mono_size)
+                        .when_some(shown, |s, along| s.opacity(along))
                         .child(subject),
                 )
             })

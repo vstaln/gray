@@ -313,7 +313,7 @@ impl Turn {
 
     pub fn headline(&self) -> String {
         if self.running {
-            let (verb, subject) = self.current();
+            let (verb, subject) = self.doing();
             return format!("{verb} {subject}").trim_end().to_string();
         }
         let verb = if self.interrupted {
@@ -330,6 +330,17 @@ impl Turn {
             (Some(ms), _) => format!("{verb} after {}", took(ms)),
             (None, _) => verb.into(),
         }
+    }
+
+    /// What the turn is doing, each step shown for at least a second.
+    pub fn doing(&self) -> (String, String) {
+        let now = Instant::now();
+        self.steady.borrow_mut().show(self.current(), now)
+    }
+
+    /// When the line from `doing` last changed.
+    pub fn relabeled(&self) -> Option<Instant> {
+        self.steady.borrow().since().filter(|_| self.running)
     }
 
     pub fn current(&self) -> (String, String) {

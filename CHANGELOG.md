@@ -7,6 +7,7 @@
 - **`gray plugin docs` prints how to write a plugin,** so an agent can look it up offline.
 
 ### Changed
+- **Step labels in the desktop app stay up for at least a second,** so you can read what an agent does. Steps that are over sooner are skipped, and `Thinking` appears only when the thinking lasts.
 - `/reload` also reloads plugins.
 
 ## [0.3.0] - 2026-12-31

@@ -247,7 +247,7 @@ impl Gray {
                     .children(self.find_bar(side, cx))
                     .when(away, |s| {
                         let turn = self.conv_at(side).turns.last();
-                        let doing = turn.map_or("Working".into(), |t| t.current().0);
+                        let doing = turn.map_or("Working".into(), |t| t.doing().0);
                         let label = match (running, unseen) {
                             (true, 0) => doing,
                             (true, n) => format!("{doing} · {n} new"),
