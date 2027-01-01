@@ -1,5 +1,6 @@
 pub mod assets;
 pub mod brands;
+pub mod cast;
 pub mod charts;
 pub mod depart;
 pub mod dither;

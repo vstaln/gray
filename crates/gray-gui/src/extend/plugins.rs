@@ -178,6 +178,8 @@ static CATALOG: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../assets/plugins.json")).unwrap_or(Value::Null)
 });
 
+const KIND: &str = "life";
+
 fn stem(name: &str) -> &str {
     name.strip_suffix("-sub").unwrap_or(name)
 }
@@ -190,11 +192,21 @@ fn known(name: &str) -> &'static Value {
     }
 }
 
+pub fn paint(name: &str) -> [u32; 2] {
+    let kind = known(name)["category"].as_str().unwrap_or(KIND);
+    let all = CATALOG["categories"].as_array().into_iter().flatten();
+    let kind = all.into_iter().find(|c| c["id"] == kind);
+    ["body", "ground"].map(|part| {
+        kind.and_then(|k| u32::from_str_radix(k[part].as_str()?, 16).ok())
+            .unwrap_or(0x8a8780)
+    })
+}
+
 pub fn drawing(name: &str) -> Option<&'static str> {
     known(name)["icon"].as_str()
 }
 
-fn titled(name: &str) -> String {
+pub fn titled(name: &str) -> String {
     known(name)["title"]
         .as_str()
         .map_or_else(|| readable(name), Into::into)
@@ -249,13 +261,19 @@ pub fn offers() -> Vec<Offer> {
                 trusted: index.is_null() || vouched("official") || vouched("verified"),
                 title: titled(&name),
                 summary: summary.unwrap_or_default().to_string(),
-                category: known["category"].as_str().unwrap_or("life").to_string(),
+                category: known["category"].as_str().unwrap_or(KIND).to_string(),
                 name,
             }
         })
         .collect();
-    out.sort_by_key(|o| o.title.to_lowercase());
+    let picks = CATALOG["picks"].as_array();
+    let pick = |name: &str| picks.and_then(|all| all.iter().position(|p| p == name));
+    out.sort_by_key(|o| (pick(&o.name).unwrap_or(usize::MAX), o.title.to_lowercase()));
     out
+}
+
+pub fn summary(name: &str) -> &'static str {
+    known(name)["summary"].as_str().unwrap_or_default()
 }
 
 pub fn covers(installed: &str, offered: &str) -> bool {

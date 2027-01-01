@@ -2,7 +2,7 @@ use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::color_picker::ColorPicker;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{ActiveTheme, Disableable, Icon, IconNamed, Sizable, h_flex, v_flex};
+use gpui_kit::component::{ActiveTheme, Disableable, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -10,6 +10,7 @@ use crate::look::theme::px;
 use serde_json::{Value, json};
 
 use crate::app::{Act, Gray, Kinds, Tab};
+use crate::art::cast;
 use crate::art::icons::GIcon;
 use crate::chat::model::Fold;
 use crate::config::prefs::{
@@ -17,7 +18,7 @@ use crate::config::prefs::{
     TEXT_SIZE, WIDTHS, ZOOM, group, label, looks, number,
 };
 use crate::extend::pages;
-use crate::extend::plugins::{self, Field, Owner};
+use crate::extend::plugins::{self, Field, Offer, Owner};
 use crate::extend::views::{self, Place};
 use crate::look::gallery::miniature;
 use crate::look::theme::{Ink, Mode, Skin, hex, ink, titled};
@@ -60,15 +61,8 @@ pub fn section(title: impl Into<SharedString>, ink: &Ink) -> Div {
         .child(title.into())
 }
 
-fn mark(name: &str, size: f32, ink: &Ink) -> Div {
-    let path = match plugins::drawing(name) {
-        Some(_) => format!("plugins/{name}").into(),
-        None => GIcon::Plug.path(),
-    };
-    div()
-        .flex_none()
-        .size(px(size))
-        .child(svg().path(path).size(px(size)).text_color(ink.text))
+fn slot() -> Div {
+    v_flex().flex_grow(1.).flex_basis(px(270.)).min_w_0()
 }
 
 fn matches(find: &str, texts: &[&str]) -> bool {
@@ -1046,70 +1040,127 @@ impl Gray {
         )
     }
 
-    fn shelves(&self, find: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let mut out = v_flex();
-        let mut any = false;
-        for (id, title) in plugins::categories() {
-            let mut tiles = div().flex().flex_wrap().mx(px(-12.));
-            let mut filled = false;
-            for offer in self.plugin_page.offers.iter().filter(|o| o.category == id) {
-                if !matches(find, &[&offer.name, &offer.title, &offer.summary]) {
-                    continue;
-                }
-                filled = true;
-                let name = offer.name.clone();
-                let owned = |p: &plugins::Plugin| plugins::covers(&p.name, &name);
-                let end =
-                    if self.plugin_page.busy.contains(&name) {
-                        spinner(ink.mute).into_any_element()
-                    } else if self.plugin_page.plugins.iter().any(owned) {
-                        Icon::new(GIcon::Check)
-                            .size(px(17.))
-                            .text_color(ink.mute)
-                            .into_any_element()
-                    } else {
-                        let act = match offer.trusted {
-                            true => Act::Change("install", name.clone()),
-                            false => Act::Confirm(Some(("install", name.clone()))),
-                        };
-                        Button::new(SharedString::from(format!("install-{name}")))
-                            .small()
-                            .label("Install")
-                            .accessibility_label(format!("Install {}", offer.title))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.act(act.clone(), window, cx)
-                            }))
-                            .into_any_element()
-                    };
-                tiles = tiles.child(
-                    h_flex()
-                        .w(relative(0.5))
-                        .min_w(px(300.))
-                        .min_h(ink.row(60.))
-                        .px(px(12.))
-                        .gap(px(14.))
-                        .child(mark(&offer.name, 24., ink))
-                        .child(
-                            v_flex()
-                                .flex_1()
-                                .min_w_0()
-                                .child(div().truncate().child(offer.title.clone()))
-                                .child(
-                                    div()
-                                        .text_size(ink.size(12.5))
-                                        .text_color(ink.mute)
-                                        .child(offer.summary.clone()),
-                                ),
-                        )
-                        .child(div().flex_none().child(end)),
-                );
-            }
-            if filled {
-                any = true;
-                out = out.child(section(title, ink)).child(tiles);
-            }
+    fn offer_end(&self, offer: &Offer, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let name = offer.name.clone();
+        if self.plugin_page.busy.contains(&name) {
+            return spinner(ink.mute).into_any_element();
         }
-        out.when(!any, |s| s.child(nothing("No plugins found", ink)))
+        let owned = |p: &plugins::Plugin| plugins::covers(&p.name, &name);
+        if self.plugin_page.plugins.iter().any(owned) {
+            return Icon::new(GIcon::Check)
+                .size(px(17.))
+                .text_color(ink.mute)
+                .into_any_element();
+        }
+        let act = match offer.trusted {
+            true => Act::Change("install", name.clone()),
+            false => Act::Confirm(Some(("install", name.clone()))),
+        };
+        Button::new(SharedString::from(format!("install-{name}")))
+            .small()
+            .label("Install")
+            .accessibility_label(format!("Install {}", offer.title))
+            .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
+            .into_any_element()
+    }
+
+    fn lead(&self, offer: &Offer, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let title = div()
+            .text_size(ink.size(26.))
+            .font_weight(FontWeight::MEDIUM)
+            .child(offer.title.clone());
+        div()
+            .flex()
+            .flex_wrap()
+            .bg(ink.frame)
+            .rounded(ink.round)
+            .child(
+                div()
+                    .flex_grow(1.)
+                    .flex_basis(px(480.))
+                    .h(px(310.))
+                    .child(cast::picture(&offer.name, cast::LEAD, cx)),
+            )
+            .child(
+                v_flex()
+                    .flex_grow(1.)
+                    .flex_basis(px(260.))
+                    .justify_end()
+                    .p(px(24.))
+                    .child(title)
+                    .child(offer.summary.clone())
+                    .child(
+                        h_flex()
+                            .pt(ink.gap(16.))
+                            .child(self.offer_end(offer, ink, cx)),
+                    ),
+            )
+    }
+
+    fn offer_card(&self, offer: &Offer, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_size(ink.size(16.))
+            .font_weight(FontWeight::MEDIUM)
+            .child(offer.title.clone());
+        slot()
+            .pb(ink.gap(24.))
+            .child(
+                div()
+                    .h(px(220.))
+                    .child(cast::picture(&offer.name, cast::CARD, cx)),
+            )
+            .child(
+                h_flex()
+                    .pt(ink.gap(8.))
+                    .min_h(ink.row(36.))
+                    .gap(px(8.))
+                    .child(title)
+                    .child(self.offer_end(offer, ink, cx)),
+            )
+            .child(
+                div()
+                    .text_size(ink.size(13.))
+                    .text_color(ink.mute)
+                    .child(offer.summary.clone()),
+            )
+    }
+
+    fn shelves(&self, find: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let offers = &self.plugin_page.offers;
+        let mut out = v_flex().pt(ink.gap(8.)).gap(ink.gap(20.));
+        let mut shown: Vec<&Offer> = Vec::new();
+        if !find.is_empty() {
+            let found = |o: &&Offer| matches(find, &[&o.name, &o.title, &o.summary]);
+            shown.extend(offers.iter().filter(found));
+        } else {
+            let kinds = plugins::categories().map(|(id, title)| (title, id));
+            let aisles = [("All", "")].into_iter().chain(kinds);
+            let aisles = aisles
+                .map(|(title, id)| (title.into(), self.aisle == id, Act::Aisle(id)))
+                .collect();
+            shown.extend(offers.iter().filter(|o| o.category == self.aisle));
+            if self.aisle.is_empty() {
+                let (lead, rest) = offers.split_at(offers.len().min(1));
+                out = out.children(lead.iter().map(|o| self.lead(o, ink, cx)));
+                shown.extend(rest);
+            }
+            out = out.child(self.segments("aisle".into(), aisles, ink, cx));
+        }
+        if shown.is_empty() {
+            return out.child(nothing("No plugins found", ink));
+        }
+        let cards = shown.into_iter().map(|o| self.offer_card(o, ink, cx));
+        out.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_x(px(20.))
+                .children(cards)
+                .children([slot(), slot()]),
+        )
     }
 
     fn plugin_parts(&self, plugin: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
@@ -1240,7 +1291,7 @@ impl Gray {
                             .id(SharedString::from(format!("unfold-{name}")))
                             .flex_1()
                             .min_w_0()
-                            .h(ink.row(36.))
+                            .h(ink.row(73.))
                             .gap(px(8.))
                             .border_1()
                             .border_color(transparent_black())
@@ -1248,11 +1299,32 @@ impl Gray {
                             .cursor_pointer()
                             .focus_visible(|s| s.border_color(ring))
                             .child(
-                                mark(&name, 20., ink)
-                                    .mr(px(6.))
+                                div()
+                                    .flex_none()
+                                    .w(px(76.))
+                                    .h(px(57.))
+                                    .mr(px(8.))
+                                    .child(cast::picture(&name, cast::SMALL, cx))
                                     .when(!plugin.enabled, |s| s.opacity(0.45)),
                             )
-                            .child(div().min_w_0().truncate().child(plugin.title.clone()))
+                            .child(
+                                v_flex()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(ink.size(16.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .child(plugin.title.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .truncate()
+                                            .text_size(ink.size(13.))
+                                            .text_color(ink.mute)
+                                            .child(plugins::summary(&name)),
+                                    ),
+                            )
                             .child(Icon::new(chevron).size(px(15.)).text_color(ink.mute))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.act(unfold.clone(), window, cx)
@@ -1279,7 +1351,7 @@ impl Gray {
                 continue;
             }
             if plugin.enabled {
-                out = out.child(self.plugin_accounts(&plugin.name, ink, cx).pl(px(34.)));
+                out = out.child(self.plugin_accounts(&plugin.name, ink, cx).pl(px(92.)));
             }
             for option in plugin.options.iter().filter(|_| plugin.enabled) {
                 let id = format!("{}-{}", plugin.name, option.key);
@@ -1363,7 +1435,7 @@ impl Gray {
                 };
                 out = out.child(
                     row(option.label.clone(), control, ink)
-                        .pl(px(34.))
+                        .pl(px(92.))
                         .text_color(ink.text),
                 );
             }
@@ -1372,12 +1444,12 @@ impl Gray {
                 false => Vec::new(),
             };
             for page in pages.iter().filter(|p| p.place == "settings") {
-                out = out.child(self.page_inside(page, ink, cx).pl(px(34.)));
+                out = out.child(self.page_inside(page, ink, cx).pl(px(92.)));
             }
             for page in pages.iter().filter(|p| p.place.is_empty()) {
                 let act = Act::Page(page.id.clone());
                 let open = press(&page.id, "Open", act, cx);
-                out = out.child(row(page.title.clone(), open, ink).pl(px(34.)));
+                out = out.child(row(page.title.clone(), open, ink).pl(px(92.)));
             }
             for (area, place) in pages::SPOTS.into_iter().filter(|_| plugin.enabled) {
                 let from = format!("plugin.{}.", plugin.name);
@@ -1391,17 +1463,17 @@ impl Gray {
                         .gap(px(12.))
                         .child(div().text_color(ink.mute).child(format!("Shown {place}")))
                         .child(self.placed(&id, &title, on, act, cx));
-                    out = out.child(row(title, control, ink).pl(px(34.)));
+                    out = out.child(row(title, control, ink).pl(px(92.)));
                 }
             }
             if plugin.parted && plugin.enabled {
-                out = out.child(self.plugin_parts(&plugin.name, ink, cx).pl(px(34.)));
+                out = out.child(self.plugin_parts(&plugin.name, ink, cx).pl(px(92.)));
             }
             let act = |verb| Act::Confirm(Some((verb, plugin.name.clone())));
             out = out.child(
                 h_flex()
                     .py(ink.gap(10.))
-                    .pl(px(34.))
+                    .pl(px(92.))
                     .gap(px(8.))
                     .border_b(ink.edge)
                     .border_color(ink.line)
@@ -1446,6 +1518,11 @@ impl Gray {
             Tab::Plugins => self.plugins(&ink, cx),
         }
         .children(self.page_settings(tab, &ink, cx));
+        let wide = if tab == Tab::Plugins && self.shelf {
+            1060.
+        } else {
+            760.
+        };
         let title = h_flex().child(self.segments("tab".into(), tabs, &ink, cx));
         v_flex()
             .track_focus(&self.settings_focus)
@@ -1474,7 +1551,7 @@ impl Gray {
                     .items_start()
                     .px(px(24.))
                     .pb(px(32.))
-                    .child(body.w_full().max_w(px(760.))),
+                    .child(body.w_full().max_w(px(wide))),
             )
             .when(tab == Tab::Plugins, |s| {
                 s.children(

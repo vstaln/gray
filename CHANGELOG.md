@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **Plugins have pictures in the desktop app.** Settings > Plugins > Browse shows every plugin as a concrete building in its category's colors, by day in light mode and by night in dark mode. Gray draws the pictures from the plugins' icons, so a new plugin has one from the start. Pick a category to see only its plugins.
 - **Chats that need you stand at the top** of the desktop app's sidebar: first the ones that ask you something, then the ones at work, then the ones that have just finished. The rest follow by date as before, and with nothing going on the list looks the same. The menu beside Chats can still group by date, by folder or not at all.
 - **Plugins reload while a chat is running.** Write, edit, install, update, enable or disable a plugin and the same chat uses it from its next step, with its history and background commands intact. A new version has to start and answer before it replaces the old one. When it fails, the old one keeps running and the agent sees the error, so it can fix its own plugin. A plugin that checks commands only changes when you type `/reload`.
 - **Pictures an agent looks at no longer fill the chat** in the desktop app. They stand large under the step while the agent looks at them, then shrink to the end of its line, where a click opens them. They stay there when the turn folds.
