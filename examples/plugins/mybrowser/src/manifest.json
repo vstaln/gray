@@ -1,0 +1,180 @@
+{
+  "name": "mybrowser",
+  "display_name": "Your browser",
+  "description": "Gives Gray its own profiles in Brave, Chrome and others, signed in once, on the sites you allow",
+  "protocol": "1.1",
+  "commands": [],
+  "hooks": [],
+  "capabilities": [
+    "host.ask"
+  ],
+  "tools": [
+    {
+      "name": "browser_open",
+      "label": "Opened",
+      "preview": "url",
+      "description": "Open an address in a browser profile of your own, where the user has signed in once, in a tab of your own, and read it. The user is asked about each new site and can say no. Use it only when the task needs their sign-in or they asked for the browser.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "profile": {
+            "type": "string",
+            "description": "Name of the profile, when the user has several. Default: the one in use, or the first."
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_look",
+      "label": "Read the page",
+      "preview": "find",
+      "description": "Read the page in your tab again: text, and links, buttons and fields with a number.",
+      "parameters": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "find": {
+            "type": "string",
+            "description": "Only lines with these words."
+          },
+          "from": {
+            "type": "integer",
+            "description": "Go on from this line of a long page."
+          },
+          "tab": {
+            "type": "integer",
+            "description": "Which of your tabs, when there are several."
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_click",
+      "label": "Clicked",
+      "preview": "ref",
+      "description": "Press a link, button or box. Sending, posting or deleting asks the user first. Sign-ins, payments and human checks are handed to the user and this waits for them.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "ref"
+        ],
+        "properties": {
+          "ref": {
+            "type": "integer",
+            "description": "The number in front of it, from the last look."
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_type",
+      "label": "Typed",
+      "preview": "text",
+      "description": "Replace what is in a field. Never passwords, codes or card details.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "ref",
+          "text"
+        ],
+        "properties": {
+          "ref": {
+            "type": "integer",
+            "description": "The number in front of it, from the last look."
+          },
+          "text": {
+            "type": "string"
+          },
+          "enter": {
+            "type": "boolean",
+            "description": "Press Enter afterwards."
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_pick",
+      "label": "Picked",
+      "preview": "option",
+      "description": "Choose an option in a list.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "ref",
+          "option"
+        ],
+        "properties": {
+          "ref": {
+            "type": "integer",
+            "description": "The number in front of it, from the last look."
+          },
+          "option": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_scroll",
+      "label": "Scrolled",
+      "preview": "ref",
+      "description": "Scroll to the end of the page to load more, or to one numbered thing.",
+      "parameters": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "ref": {
+            "type": "integer",
+            "description": "The number in front of it, from the last look."
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_hand_over",
+      "label": "Handed over",
+      "preview": "why",
+      "description": "Give the tab to the user for something only they may do, such as signing in, a code, a payment or proving that they are a person. Waits up to 10 minutes.",
+      "parameters": {
+        "type": "object",
+        "required": [
+          "why"
+        ],
+        "properties": {
+          "why": {
+            "type": "string",
+            "description": "One short sentence to the user."
+          }
+        }
+      }
+    },
+    {
+      "name": "browser_close",
+      "label": "Closed the tab",
+      "preview": "",
+      "description": "Close your tab when you are done with it.",
+      "parameters": {
+        "type": "object",
+        "required": [],
+        "properties": {}
+      }
+    }
+  ],
+  "pages": [
+    {
+      "id": "state",
+      "title": "Your browser",
+      "icon": "globe",
+      "place": "settings",
+      "argv": [
+        "page"
+      ]
+    }
+  ]
+}
