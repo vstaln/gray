@@ -70,11 +70,19 @@ pub(super) fn backfill(mut meta: ProviderMeta) -> Option<ProviderMeta> {
         return None;
     }
     let embedded = embedded_provider_meta();
+    // The downloaded list wins, and the built-in one fills its gaps.
+    for (id, row) in &embedded.catalog {
+        meta.catalog
+            .entry(id.clone())
+            .or_insert_with(|| row.clone());
+    }
     if meta.popular.is_empty() {
         meta.popular = embedded.popular.clone();
     }
-    if meta.env_keys.is_empty() {
-        meta.env_keys = embedded.env_keys.clone();
+    for (id, row) in &embedded.env_keys {
+        meta.env_keys
+            .entry(id.clone())
+            .or_insert_with(|| row.clone());
     }
     if meta.local_endpoints.is_empty() {
         meta.local_endpoints = embedded.local_endpoints.clone();
@@ -132,4 +140,23 @@ pub async fn fetch_provider_metadata() -> usize {
         apply_provider_meta,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_downloaded_list_keeps_the_providers_gray_ships_with() {
+        let downloaded: ProviderMeta = serde_json::from_str(
+            r#"{"catalog": {"deepseek": {"name": "Moved", "base_url": "https://new.example/v1"}}}"#,
+        )
+        .unwrap();
+        let meta = backfill(downloaded).unwrap();
+        let nous = &meta.catalog["nous"];
+        assert_eq!(nous.base_url, "https://inference-api.nousresearch.com/v1");
+        assert_eq!(meta.env_keys["nous"].vars, ["NOUS_API_KEY"]);
+        assert_eq!(meta.catalog["deepseek"].name, "Moved");
+        assert!(backfill(ProviderMeta::default()).is_none());
+    }
 }
