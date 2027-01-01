@@ -9,6 +9,8 @@ mkdir -p "$bin" "$state"
 
 usage() {
     echo "usage: install-local.sh [REF] | --watch BRANCH | --build DIR [gray|gray-gui]" >&2
+    echo "       install-local.sh --watch-dev gray|gray-gui" >&2
+    echo "--watch-dev quick-builds on save into target/gray-dev; restart the binary manually" >&2
     echo "--build puts this checkout, uncommitted files included, in DIR and installs nothing" >&2
     echo "--build uses the quick profile: fast to rebuild, not for release or benchmarks" >&2
     echo "GRAY_BUILD_HOST=HOST builds there over ssh instead of here" >&2
@@ -65,14 +67,47 @@ build() {
     tar -C "$2" -xf "$2/build.tar" && rm "$2/build.tar"
 }
 
+working_tree() (
+    index=$(mktemp) || exit 1
+    trap 'rm -f "$index"' EXIT
+    cp "$(git rev-parse --git-path index)" "$index" || exit 1
+    top=$(git rev-parse --show-toplevel) || exit 1
+    export GIT_INDEX_FILE=$index
+    git -C "$top" add -A && git -C "$top" write-tree
+)
+
 snapshot() {
-    index=$(mktemp)
-    cp "$(git rev-parse --git-path index)" "$index"
-    top=$(git rev-parse --show-toplevel)
-    GIT_INDEX_FILE=$index git -C "$top" add -A
-    tree=$(GIT_INDEX_FILE=$index git -C "$top" write-tree)
-    rm -f "$index"
-    git commit-tree "$tree" -p HEAD -m "build of uncommitted work"
+    git commit-tree "$1" -p HEAD -m "build of uncommitted work"
+}
+
+watch_dev() {
+    cd "$(dirname "$0")/.."
+    dest=$PWD/target/gray-dev
+    mkdir -p "$dest"
+    stage=$(mktemp -d "$dest/.build.XXXXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    trap 'exit 130' INT TERM
+    previous=
+    tried=
+    echo "Watching $PWD for changes to rebuild $1"
+    while :; do
+        if tree=$(working_tree); then
+            if [ "$tree" = "$previous" ] && [ "$tree" != "$tried" ]; then
+                tried=$tree
+                echo "Building $1 (quick)"
+                if sha=$(snapshot "$tree") && build "$sha" "$stage" "$1" quick &&
+                    mv -f "$stage/$1" "$dest/$1"; then
+                    echo "Ready: $dest/$1"
+                else
+                    echo "Build failed; waiting for changes" >&2
+                fi
+            fi
+            previous=$tree
+        else
+            previous=
+        fi
+        sleep 1
+    done
 }
 
 install_ref() {
@@ -131,12 +166,17 @@ watch() {
 }
 
 case ${1:-HEAD} in
+    --watch-dev)
+        [ $# -eq 2 ] || usage
+        case $2 in gray | gray-gui) watch_dev "$2" ;; *) usage ;; esac
+        ;;
     --watch) [ $# -eq 2 ] || usage; watch "$2" ;;
     --build)
         [ $# -ge 2 ] || usage
         case ${3:-} in '' | gray | gray-gui) ;; *) usage ;; esac
         mkdir -p "$2"
-        sha=$(snapshot)
+        tree=$(working_tree)
+        sha=$(snapshot "$tree")
         build "$sha" "$2" "${3:-}" quick
         ;;
     -*) usage ;;
