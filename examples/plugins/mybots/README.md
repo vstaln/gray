@@ -14,10 +14,22 @@ gray plugin install examples/plugins/mybots/gray-mybots
 Then open **My bots** in the sidebar. `gray plugin remove mybots` takes the page
 away and leaves your bots on disk.
 
-**What works now** is the roster and the looks. The bots do not run by
-themselves yet: a bot here has no chat, memory or schedule of its own. This is
-also not the Bots page of the `mcp` plugin, which connects assistants such as
+This is not the Bots page of the `mcp` plugin, which connects assistants such as
 Hermes and OpenClaw.
+
+## Putting a bot to work
+
+![A bot's chat with two answers it left while Gray was closed](chat.png)
+
+- **Its own chat:** press Open chat. A bot has one chat for good, under its name
+  in the list of chats, and it knows its job there.
+- **By itself:** click "Works only when you ask" and type when: `every 1h`,
+  `daily 9am`, `weekdays 9:00`. Its answers wait in its chat. Empty the line to
+  stop it. Every run uses your model, as a message from you would.
+- **By asking, in any chat:** "make a bot that checks my disk every morning".
+
+A bot works in your home folder, with the same permissions as any other chat.
+Working by itself needs the `gateway` plugin, running: `gray gateway install`.
 
 ## Changing a look
 
@@ -41,11 +53,13 @@ One folder for each bot, in `~/.gray/mybots/<id>/bot.json`:
 ```json
 {"version": 1, "id": "scout", "name": "Scout", "job": "Reads the news", "made": "...",
  "look": {"body": "cat", "color": "#3da9ff", "eyes": "pills", "mouth": "smile",
-          "hat": "antenna", "pattern": "belly", "backdrop": "stars"}}
+          "hat": "antenna", "pattern": "belly", "backdrop": "stars"},
+ "when": "every 1h", "session": "<its chat>", "wake": "<its job in gray cron>"}
 ```
 
 Keys the plugin does not know are kept. Remove moves the folder to
-`~/.gray/mybots/.removed`, so a bot can be brought back by moving it out again.
+`~/.gray/mybots/.removed`, so a bot can be brought back by moving it out again. It stops
+working, and its chat stays as an ordinary one.
 
 It needs Python 3 and nothing else. The text boxes take typing only: the app
 keeps Ctrl shortcuts such as paste for itself.
