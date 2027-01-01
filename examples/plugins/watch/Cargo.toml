@@ -1,0 +1,24 @@
+[package]
+name = "gray-watch"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT"
+description = "Wakes a chat when a pull request, a page or a feed changes."
+
+[workspace]
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
+encoding_rs = "0.8"
+html5ever = "0.27"
+markup5ever_rcdom = "0.3"
+regex-lite = "0.1"
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+
+[profile.release]
+strip = true
