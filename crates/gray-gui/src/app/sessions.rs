@@ -1260,6 +1260,7 @@ impl Gray {
                 Kind::Tool(tool) => json!({
                     "tool": tool.title(), "lines": tool.lines(self.prefs.steps().hidden).into_iter().map(|(_, a, b)| [a, b]).collect::<Vec<_>>(), "glimpse": tool.glimpse(), "fault": tool.fault(), "subject": tool.subject(), "output": tool.output,
                     "exit": tool.exit, "failed": tool.failed, "done": tool.done, "open": self.unfolded(side, t, i),
+                    "pictures": tool.images.len(), "looking": conv.turns[t].looking(i, false).is_some(),
                 }),
                 Kind::Notice { text, level } => {
                     json!({"notice": text, "level": format!("{level:?}")})
