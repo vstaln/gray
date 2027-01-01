@@ -90,20 +90,21 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
             Err(e) => super::say_err(tui, &format!("jobs dashboard failed: {e}")),
         },
         super::ReplCommand::Copy(arg) => {
-            let messages: Vec<gray_core::message::Message> = crate::session_store::default_root()
-                .zip(ctx.session_id.as_deref())
-                .and_then(|(root, sid)| {
-                    let store = crate::session_store::JsonlSessionStore::new(root);
-                    let sid = crate::session_store::SessionId::new(sid);
-                    tokio::task::block_in_place(|| {
-                        tokio::runtime::Handle::current().block_on(store.read_transcript(&sid))
+            let messages: Vec<gray_core::message::Message> =
+                gray_sessions::session_store::default_root()
+                    .zip(ctx.session_id.as_deref())
+                    .and_then(|(root, sid)| {
+                        let store = gray_sessions::session_store::JsonlSessionStore::new(root);
+                        let sid = gray_sessions::session_store::SessionId::new(sid);
+                        tokio::task::block_in_place(|| {
+                            tokio::runtime::Handle::current().block_on(store.read_transcript(&sid))
+                        })
+                        .ok()
                     })
-                    .ok()
-                })
-                .unwrap_or_default()
-                .into_iter()
-                .map(|entry| entry.message)
-                .collect();
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|entry| entry.message)
+                    .collect();
             super::handlers::copy_reply(&messages, arg.as_deref(), tui);
         }
         super::ReplCommand::Settings => {
@@ -184,6 +185,7 @@ fn run_turn_local_command(ctx: &TurnLocalCommands, text: &str) {
         }
         super::ReplCommand::Reload => {
             super::customize::handle_reload(Some(&ctx.tui));
+            gray_plugin::request_reload();
         }
         super::ReplCommand::Hehe => {
             let reverting = crate::mascot::mascot_shown();

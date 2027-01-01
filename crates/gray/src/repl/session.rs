@@ -31,16 +31,19 @@ pub(crate) fn note_prefix_warm(sid: &str) {
     }
 }
 
-pub(crate) fn trim_if_cold(agent: &mut gray_core::Agent, state: &super::SessionState) {
+fn prefix_idle(state: &super::SessionState) -> Option<std::time::Duration> {
     let path = state
         .store
         .root_dir()
         .join(format!("{}.prefix", state.session_id.as_str()));
-    let Some(idle) = std::fs::metadata(&path)
+    std::fs::metadata(path)
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|sent| sent.elapsed().ok())
-    else {
+}
+
+pub(crate) fn trim_if_cold(agent: &mut gray_core::Agent, state: &super::SessionState) {
+    let Some(idle) = prefix_idle(state) else {
         return;
     };
     let warmed = agent
@@ -108,8 +111,12 @@ pub(crate) fn remember_choice(agent: &gray_core::Agent, config: &Config, sid: &s
     let path = choice_path(&root, sid);
     let saved = read_choice(&path);
     let mut choice = choice_of(agent, config);
-    if same_choice_model(&saved, &choice) && saved["system"].is_string() {
-        choice["system"] = saved["system"].clone();
+    if same_choice_model(&saved, &choice) {
+        for key in ["system", "tools"] {
+            if !saved[key].is_null() {
+                choice[key] = saved[key].clone();
+            }
+        }
     }
     if saved != choice {
         write_choice(&path, &choice);
@@ -170,6 +177,12 @@ pub(crate) fn freeze_system_prompt(
         .filter(|_| same_choice_model(&saved, &choice))
         .map(str::to_string);
     choice["system"] = serde_json::json!(frozen.as_deref().unwrap_or(&fresh));
+    let sent_tools = (same_choice_model(&saved, &choice)
+        && prefix_idle(state).is_some_and(|idle| idle < crate::cache::idle_life()))
+    .then(|| serde_json::from_value(saved["tools"].clone()).ok())
+    .flatten();
+    agent.keep_sent_tools(sent_tools.unwrap_or_default());
+    choice["tools"] = serde_json::json!(agent.request_tools());
     if saved != choice {
         write_choice(&path, &choice);
     }
@@ -410,8 +423,8 @@ pub(crate) async fn handle_resume(
         Ok(guard) => guard,
         Err(e) => {
             let msg = match &e {
-                crate::session_store::SessionError::Locked { id, pid } => {
-                    crate::session_store::SessionError::locked_notice(id, *pid)
+                gray_sessions::session_store::SessionError::Locked { id, pid } => {
+                    gray_sessions::session_store::SessionError::locked_notice(id, *pid)
                 }
                 _ => e.to_string(),
             };
@@ -586,7 +599,7 @@ pub(crate) async fn persist_turn_messages(
                 )
                 .await
             {
-                use crate::session_store::SessionError;
+                use gray_sessions::session_store::SessionError;
                 let retryable = matches!(
                     &e,
                     SessionError::Io(_) | SessionError::Corrupt { .. } | SessionError::NotFound(_)
@@ -631,7 +644,7 @@ pub(crate) async fn ensure_session_state(
             cwd.to_path_buf(),
             config.model.clone().unwrap_or_else(|| "unset".into()),
         )
-        .with_origin(crate::session_store::session_origin_from_env());
+        .with_origin(gray_sessions::session_store::session_origin_from_env());
         if let Err(e) = store.create(meta).await {
             log::warn!(target: "gray_session", "session create failed: {e}");
         }
@@ -785,6 +798,7 @@ pub(crate) fn dispatch_agent_event(
     if let Some(shared) = tui_stream
         && let Ok(mut t) = shared.lock()
     {
+        t.heard = Some(std::time::Instant::now());
         let display = crate::tool_fmt::ToolDisplay {
             labels: tool_labels,
             previews: tool_previews,
@@ -819,7 +833,7 @@ pub(crate) fn dispatch_agent_event(
                 );
                 t.atomic(|t| {
                     t.upsert_live_tool(id, header, false, false);
-                    t.set_status(Some(&format!("Preparing tool: {name}")));
+                    t.set_status(Some("Working"));
                 });
             }
             AgentEvent::ToolCallProgress {
@@ -837,20 +851,9 @@ pub(crate) fn dispatch_agent_event(
                     display.label(name),
                     display.preview(name),
                 );
-                let preview = args_so_far
-                    .split_whitespace()
-                    .take(60)
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                let preview = crate::repl::format::truncate_chars(&preview, 60);
-
                 t.atomic(|t| {
                     t.upsert_live_tool(id, header, false, false);
-                    if preview.is_empty() {
-                        t.set_status(Some(&format!("Preparing tool: {name}")));
-                    } else {
-                        t.set_status(Some(&format!("Preparing tool: {name} {preview}")));
-                    }
+                    t.set_status(Some("Working"));
                 });
             }
             AgentEvent::ToolCallEnd { id, args } => {
@@ -1313,7 +1316,7 @@ async fn save_full_history(
             Ok(())
         }
         Err(error) => {
-            use crate::session_store::SessionError;
+            use gray_sessions::session_store::SessionError;
             let retryable = matches!(
                 &error,
                 SessionError::Io(_) | SessionError::Corrupt { .. } | SessionError::NotFound(_)
@@ -1347,7 +1350,7 @@ async fn save_full_history(
 }
 
 async fn remint_missing_session(state: &SessionState) -> bool {
-    use crate::session_store::SessionMeta;
+    use gray_sessions::session_store::SessionMeta;
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("/tmp"));
     let meta = SessionMeta::new(
         state.session_id.clone(),
@@ -1355,10 +1358,10 @@ async fn remint_missing_session(state: &SessionState) -> bool {
         cwd,
         "reminted",
     )
-    .with_origin(crate::session_store::session_origin_from_env());
+    .with_origin(gray_sessions::session_store::session_origin_from_env());
     match state.store.create(meta).await {
         Ok(_) => true,
-        Err(crate::session_store::SessionError::AlreadyExists(_)) => true,
+        Err(gray_sessions::session_store::SessionError::AlreadyExists(_)) => true,
         Err(_) => false,
     }
 }

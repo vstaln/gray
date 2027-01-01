@@ -80,7 +80,7 @@ Copyright (c) 2026 Ari contributors.
 
 | gray | upstream file / area | relationship |
 |---|---|---|
-| `crates/gray-gui/src/{awake,paste,setup,mermaid}.rs`, message recall in `recall.rs` | `apps/desktop/src`: keep-awake, paste-as-file, worktree setup, Mermaid and prompt history | behaviour parity: rewritten in Rust, limits and rules kept |
+| `crates/gray-gui/src/{system/awake,chat/paste,code/setup,chat/mermaid}.rs`, message recall in `chat/recall.rs` | `apps/desktop/src`: keep-awake, paste-as-file, worktree setup, Mermaid and prompt history | behaviour parity: rewritten in Rust, limits and rules kept |
 
 ## MIT — NousResearch/hermes-agent
 
@@ -98,9 +98,9 @@ this row; no verbatim upstream text ships in gray.
 
 | gray | upstream area | relationship |
 |---|---|---|
-| `crates/gray-gui/src/vscode.rs` | `apps/desktop/src/themes/vscode.ts`, `install.ts` (Copyright (c) 2025 Nous Research) | port to Rust of the color key order, comment stripping and light and dark pairing; the code colors are new |
-| `crates/gray-gui/src/openvsx.rs` | `apps/desktop/electron/vscode-marketplace.ts` (Copyright (c) 2025 Nous Research) | port to Rust of the in-memory .vsix reader and its limits; Open VSX replaces Microsoft's marketplace |
-| `crates/gray-gui/src/studio/shop.rs` | https://github.com/pingdotgg/t3code `apps/web/src/components/settings/ThemeSearchSection.tsx` (Copyright (c) 2026 T3 Tools Inc.) | port of the search and preview steps, own code |
+| `crates/gray-gui/src/look/vscode.rs` | `apps/desktop/src/themes/vscode.ts`, `install.ts` (Copyright (c) 2025 Nous Research) | port to Rust of the color key order, comment stripping and light and dark pairing; the code colors are new |
+| `crates/gray-gui/src/look/openvsx.rs` | `apps/desktop/electron/vscode-marketplace.ts` (Copyright (c) 2025 Nous Research) | port to Rust of the in-memory .vsix reader and its limits; Open VSX replaces Microsoft's marketplace |
+| `crates/gray-gui/src/look/studio/shop.rs` | https://github.com/pingdotgg/t3code `apps/web/src/components/settings/ThemeSearchSection.tsx` (Copyright (c) 2026 T3 Tools Inc.) | port of the search and preview steps, own code |
 
 ## MIT — badlogic/pi-mono, prime-agent, OnlyTerp/toolrush, sst/opencode
 
@@ -111,12 +111,18 @@ this row; no verbatim upstream text ships in gray.
 | `crates/gray/src/repl/attachments.rs`, `crates/gray/src/repl/format.rs`, skills-dir interop | https://github.com/sst/opencode (MIT, Copyright (c) 2025 opencode) | MIT | parity targets, own code |
 | `crates/gray-tools/src/fs/` (read, edit, write, grep, glob tools) | https://github.com/earendil-works/pi 1.5.2 (MIT, Copyright (c) 2025 Mario Zechner) and https://github.com/anomalyco/opencode 2.2.7 (MIT, Copyright (c) 2025 opencode) | MIT | port: tool semantics and edge cases rewritten in Rust |
 
+## MIT — yocontra/pulsar
+
+| gray | upstream | license | relationship |
+|---|---|---|---|
+| `crates/gray/src/session_send.rs` and gateway `src/session/send.rs` | https://github.com/yocontra/pulsar `docs/delivery.md`, `src/mcp/messaging.ts`, `src/push-frame.ts` (Copyright (c) 2026 Contra) | MIT | port of the receipt states, reply rules and model wording to plain files |
+
 ## MIT — theme editor in the desktop app
 
 | gray | upstream | license | relationship |
 |---|---|---|---|
-| `crates/gray-gui/src/studio.rs` (hue, saturation and darkness sliders) | https://github.com/hardbeat920/monocode `crates/monocode-gpui/src/project_theme.rs` (MIT, Copyright (c) 2026 Nick) | MIT | port of the slider layout and drag math, rewritten for Gray's colors |
-| `crates/gray-gui/src/studio.rs` (two colors first, grouped advanced colors with a filter) | https://github.com/pingdotgg/t3code `apps/web/src/components/settings/ThemeEditorPanel.tsx` (MIT, Copyright (c) 2026 T3 Tools Inc.) | MIT | port of the editor's structure, own code |
+| `crates/gray-gui/src/look/studio.rs` (hue, saturation and darkness sliders) | https://github.com/hardbeat920/monocode `crates/monocode-gpui/src/project_theme.rs` (MIT, Copyright (c) 2026 Nick) | MIT | port of the slider layout and drag math, rewritten for Gray's colors |
+| `crates/gray-gui/src/look/studio.rs` (two colors first, grouped advanced colors with a filter) | https://github.com/pingdotgg/t3code `apps/web/src/components/settings/ThemeEditorPanel.tsx` (MIT, Copyright (c) 2026 T3 Tools Inc.) | MIT | port of the editor's structure, own code |
 
 The MIT License, which covers these files and every row marked MIT above:
 

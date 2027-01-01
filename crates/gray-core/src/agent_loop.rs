@@ -10,6 +10,13 @@ use crate::error::CoreError;
 use crate::event::{AgentEvent, CompactReason, StopReason, StreamEvent, Usage};
 use crate::message::{ChatRequest, ContentBlock, Message, Role, ThoughtSignature};
 
+mod retry;
+
+use retry::{
+    provider_reset_hint, retries_allowed, retry_budget, retry_give_up, silent_stall,
+    terminal_error, turn_retry_detail, turn_retry_wait, waits_out_rate_limit,
+};
+
 const STEERS_PER_STEP: usize = 32;
 
 const MAX_CUTOFFS: u8 = 3;
@@ -70,319 +77,6 @@ fn repair_args(schema: &serde_json::Value, args: serde_json::Value) -> serde_jso
     Value::Object(map)
 }
 
-const MAX_TURN_RETRIES: u8 = 8;
-
-const MAX_STREAM_STALL_RETRIES: u8 = 2;
-
-const STALL_HINTS: [&str; 3] = ["stream stalled", "request idle", "sent nothing"];
-
-fn retries_allowed(e: &ProviderError) -> u8 {
-    match silent_stall(e) {
-        true => MAX_STREAM_STALL_RETRIES,
-        false => MAX_TURN_RETRIES,
-    }
-}
-
-fn silent_stall(e: &ProviderError) -> bool {
-    matches!(e.class(), ProviderError::Stream(m) if STALL_HINTS.iter().any(|h| m.contains(h)))
-}
-
-const MAX_TURN_RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
-
-fn retry_budget() -> std::time::Duration {
-    std::time::Duration::from_secs(60)
-}
-
-fn waits_out_rate_limit(detail: &str) -> bool {
-    detail.starts_with("rate limited")
-        && !crate::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-fn retry_give_up(detail: &str, retries: u8, waited: Option<std::time::Duration>) -> CoreError {
-    let span = waited
-        .map(|d| format!(" over ~{}s", d.as_secs()))
-        .unwrap_or_default();
-    CoreError::Provider(format!(
-        "still failing after {retries} retries{span}: {detail} — try again, check the endpoint, or /models to switch provider"
-    ))
-}
-
-const QUOTA_WINDOW_HINTS: [&str; 8] = [
-    "quota",
-    "usage limit",
-    "session limit",
-    "resets in ~",
-    "insufficient balance",
-    "insufficient credits",
-    "5-hour limit",
-    "hour limit",
-];
-
-fn quota_flavored(e: &ProviderError) -> bool {
-    let msg = match e.class() {
-        ProviderError::Auth(msg) | ProviderError::Quota { message: msg, .. } => msg,
-        _ => return false,
-    };
-    if e.detail().is_some_and(|d| d.status == Some(429)) {
-        return true;
-    }
-    let lower = msg.to_lowercase();
-    QUOTA_WINDOW_HINTS.iter().any(|h| lower.contains(h))
-}
-
-const HOPELESS_HINTS: [&str; 8] = [
-    "weekly usage",
-    "weekly quota",
-    "monthly usage",
-    "monthly quota",
-    "subscription sharing usage limit",
-    "content policy",
-    "provider refusal",
-    "usage polic",
-];
-
-fn hopeless(e: &ProviderError) -> bool {
-    let lower = e.to_string().to_lowercase();
-    HOPELESS_HINTS.iter().any(|h| lower.contains(h))
-}
-
-const ACTION_LIMIT_HINTS: [&str; 6] = [
-    "connect a provider",
-    "subscribe",
-    "switch models",
-    "upgrade your plan",
-    "add credits",
-    "top up",
-];
-
-fn action_limit(e: &ProviderError) -> bool {
-    let lower = e.to_string().to_lowercase();
-    ACTION_LIMIT_HINTS.iter().any(|h| lower.contains(h))
-}
-
-const ROUTING_FLAVOR_HINTS: [&str; 5] = [
-    "not a chat model",
-    "does not exist",
-    "no such model",
-    "model not found",
-    "unsupported model",
-];
-
-fn routing_flavored(e: &ProviderError) -> bool {
-    let ProviderError::BadRequest(msg) = e.class() else {
-        return false;
-    };
-    let lower = msg.to_lowercase();
-    ROUTING_FLAVOR_HINTS.iter().any(|h| lower.contains(h))
-}
-
-fn reset_hint_from_text(msg: &str) -> Option<std::time::Duration> {
-    let lower = msg.to_lowercase();
-    let Some(rest) = lower.split_once("resets in ~").map(|(_, rest)| rest) else {
-        return reset_clock_wait(&lower);
-    };
-    let mut rest = rest;
-    let mut total = None;
-    loop {
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        let Ok(n) = rest[..digits].parse::<u64>() else {
-            break;
-        };
-        rest = &rest[digits..];
-        let each = match rest.as_bytes().first() {
-            Some(b'd') => 86400,
-            Some(b'h') => 3600,
-            Some(b's') => 1,
-            _ => 60,
-        };
-        total = Some(total.unwrap_or(0) + n * each);
-        rest = rest
-            .trim_start_matches(|c: char| c.is_ascii_alphabetic())
-            .trim_start();
-    }
-    total.map(std::time::Duration::from_secs)
-}
-
-const QUOTA_CLOCK_FALLBACK: std::time::Duration = std::time::Duration::from_secs(30 * 60);
-
-fn parse_clock_reset(text: &str) -> Option<(u64, Option<String>)> {
-    let rest = text.get(text.find("resets ")? + "resets ".len()..)?;
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    let hour: u64 = rest.get(..digits)?.parse().ok()?;
-    let mut rest = rest.get(digits..)?;
-    let mut minute = 0;
-    if let Some(after) = rest.strip_prefix(':') {
-        minute = after.get(..2)?.parse().ok()?;
-        rest = after.get(2..)?;
-    }
-    let hour = if let Some(after) = rest.strip_prefix("am") {
-        rest = after;
-        hour % 12
-    } else {
-        rest = rest.strip_prefix("pm")?;
-        hour % 12 + 12
-    };
-    if minute > 59 {
-        return None;
-    }
-    let tz = rest
-        .trim_start()
-        .strip_prefix('(')
-        .and_then(|r| r.split_once(')'))
-        .map(|(tz, _)| tz.trim().to_string())
-        .filter(|tz| !tz.is_empty());
-    Some((hour * 60 + minute, tz))
-}
-
-fn machine_zone() -> Option<String> {
-    if let Ok(tz) = std::env::var("TZ") {
-        let tz = tz.trim_start_matches(':').trim();
-        if !tz.is_empty() {
-            return Some(tz.to_string());
-        }
-    }
-    let link = std::fs::read_link("/etc/localtime").ok()?;
-    let path = link.to_string_lossy().into_owned();
-    Some(path.split("zoneinfo/").nth(1).unwrap_or(&path).to_string())
-}
-
-fn local_clock_minutes(tz: Option<&str>) -> Option<u64> {
-    let mut date = std::process::Command::new("date");
-    date.arg("+%H:%M");
-    if let Some(tz) = tz
-        && !machine_zone().is_some_and(|zone| zone.eq_ignore_ascii_case(tz))
-    {
-        if tz.contains("..")
-            || !std::path::Path::new("/usr/share/zoneinfo")
-                .join(tz)
-                .is_file()
-        {
-            return None;
-        }
-        date.env("TZ", tz);
-    }
-    let out = date.output().ok()?;
-    let clock = String::from_utf8(out.stdout).ok()?;
-    let (hour, minute) = clock.trim().split_once(':')?;
-    Some(hour.parse::<u64>().ok()? % 24 * 60 + minute.parse::<u64>().ok()? % 60)
-}
-
-fn reset_clock_wait(text: &str) -> Option<std::time::Duration> {
-    let lower = text.to_lowercase();
-    let (target, tz) = parse_clock_reset(&lower)?;
-    let Some(now) = local_clock_minutes(tz.as_deref()) else {
-        return Some(QUOTA_CLOCK_FALLBACK);
-    };
-    Some(std::time::Duration::from_secs(
-        (target + 1440 - now) % 1440 * 60,
-    ))
-}
-
-fn terminal_error(e: ProviderError, retries: u8) -> CoreError {
-    if matches!(
-        e.class(),
-        ProviderError::Quota {
-            resets_in: Some(_),
-            ..
-        }
-    ) {
-        return e;
-    }
-    if retries >= MAX_TURN_RETRIES {
-        return retry_give_up(&e.to_string(), retries, None);
-    }
-    match reset_clock_wait(&e.to_string()) {
-        Some(resets_in) => CoreError::Quota {
-            message: e.to_string(),
-            resets_in: Some(resets_in),
-        },
-        None => e,
-    }
-}
-
-fn provider_reset_hint(e: &ProviderError) -> Option<std::time::Duration> {
-    if let ProviderError::Quota {
-        resets_in: Some(wait),
-        ..
-    } = e.class()
-    {
-        return Some(*wait);
-    }
-    if let Some(d) = e.detail() {
-        if let Some(hint) = d.retry_after() {
-            return Some(hint);
-        }
-        if let Some(hint) = d.vendor_message.as_deref().and_then(reset_hint_from_text) {
-            return Some(hint);
-        }
-    }
-    reset_hint_from_text(&e.to_string())
-}
-
-fn turn_retry_detail(e: &ProviderError, attempt: u8, already_shown: bool) -> String {
-    let what = if already_shown {
-        "same error".to_string()
-    } else {
-        e.to_string()
-    };
-    let mut detail = format!("{what} · retry {attempt}/{}", retries_allowed(e));
-    if attempt >= MAX_STREAM_STALL_RETRIES && silent_stall(e) {
-        detail
-            .push_str(" — the provider accepted the request but sends nothing; try another model");
-    }
-    detail.chars().take(300).collect()
-}
-
-fn turn_retry_wait(
-    e: &ProviderError,
-    attempt: u8,
-    retry_quota: bool,
-) -> Option<std::time::Duration> {
-    if !retry_quota && (matches!(e.class(), ProviderError::Quota { .. }) || quota_flavored(e)) {
-        return None;
-    }
-    if attempt >= MAX_TURN_RETRIES {
-        return None;
-    }
-    if silent_stall(e) && attempt >= MAX_STREAM_STALL_RETRIES {
-        return None;
-    }
-    if matches!(e.class(), ProviderError::Quota { .. })
-        && crate::agent::FALLBACK_READY.load(std::sync::atomic::Ordering::Relaxed)
-    {
-        return None;
-    }
-    let long_quota = matches!(
-        e.class(),
-        ProviderError::Quota { resets_in: Some(wait), .. } if *wait > retry_budget()
-    );
-    if long_quota && crate::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed) {
-        return None;
-    }
-    if reset_clock_wait(&e.to_string()).is_some_and(|wait| wait > retry_budget()) {
-        return None;
-    }
-    let hint = provider_reset_hint(e);
-    if hint.is_none()
-        && quota_flavored(e)
-        && action_limit(e)
-        && crate::agent::INTERACTIVE_SESSION.load(std::sync::atomic::Ordering::Relaxed)
-    {
-        return None;
-    }
-    if hint.is_none() && hopeless(e) {
-        return None;
-    }
-    if hint.is_some_and(|h| h > MAX_TURN_RETRY_WAIT) {
-        return None;
-    }
-    if !e.retryable() && !quota_flavored(e) && !routing_flavored(e) {
-        return None;
-    }
-    let backoff = std::time::Duration::from_secs(3).saturating_mul(1u32 << attempt.min(10));
-    Some(hint.map_or(backoff, |h| h.max(backoff)))
-}
-
 pub(crate) const CONTAMINATED_SCRUB_MARKER: &str =
     "(previous attempt was cut off by a stream error; partial output omitted — start fresh)";
 
@@ -391,6 +85,22 @@ const MASK_STALE_ROUNDS: usize = 10;
 const MASK_MIN_BYTES: usize = 2_048;
 
 const MASK_MIN_SAVED_TOKENS: usize = 4_096;
+
+pub(crate) fn reload_note(changes: &[crate::agent::PluginChange]) -> String {
+    use crate::agent::PluginState;
+    let mut note = context_prefix("plugins");
+    for change in changes {
+        note.push_str(&format!("- {change}\n"));
+    }
+    let any = |is: fn(&PluginState) -> bool| changes.iter().any(|c| is(&c.state));
+    if any(|s| matches!(s, PluginState::Running { replaced: true, .. })) {
+        note.push_str("The flags of a reloaded plugin's tools may differ: `kit <name> --help`.\n");
+    }
+    if any(|s| matches!(s, PluginState::Failed { .. })) {
+        note.push_str("Gray tries a failed one again as soon as its files change.\n");
+    }
+    note.trim_end().to_string()
+}
 
 impl Agent {
     pub(crate) fn scrubbed_messages(&self) -> Vec<Message> {
@@ -829,6 +539,23 @@ impl Agent {
         out
     }
 
+    /// Reloads plugins in the middle of a reply. Returns what to tell the person.
+    async fn take_over_plugins(&mut self, ctx: &ToolContext) -> Vec<String> {
+        let Some(changes) = self.reload_plugins(false).await else {
+            return Vec::new();
+        };
+        let bridged = self.kit_bridge.is_some();
+        self.ensure_kit_bridge();
+        if !bridged && let Some(bridge) = &self.kit_bridge {
+            bridge.set_turn(Some(ctx.clone()));
+        }
+        let first_line = |text: String| text.lines().next().unwrap_or_default().to_string();
+        changes
+            .iter()
+            .map(|c| first_line(format!("Plugin {c}")))
+            .collect()
+    }
+
     async fn run_turn_body(
         &mut self,
         ctx: ToolContext,
@@ -880,6 +607,9 @@ impl Agent {
                 self.replayed_len(),
             )
             .await;
+        }
+        for message in self.take_over_plugins(&ctx).await {
+            emit!(AgentEvent::Notice { message });
         }
         self.gather_context().await;
 
@@ -963,13 +693,7 @@ impl Agent {
                         self.compact_ceiling,
                     )
                 {
-                    let growth = self
-                        .compact_reserve
-                        .unwrap_or(crate::agent_compact::COMPACT_RESERVE_TOKENS);
-                    if self
-                        .compact_failed_at
-                        .is_some_and(|at| self.estimate_tokens() < at.saturating_add(growth))
-                    {
+                    if self.compaction_backed_off() {
                         break;
                     }
                     let before = (self.estimate_tokens(), self.messages.len());
@@ -998,7 +722,10 @@ impl Agent {
                             jobs_note_due = true;
                             continue;
                         }
-                        Ok(false) => break,
+                        Ok(false) => {
+                            self.compact_failed_at = Some(self.estimate_tokens());
+                            break;
+                        }
                         Err(e) => {
                             if matches!(e.class(), CoreError::Cancelled | CoreError::Auth(_)) {
                                 self.emit_turn_end(&billed).await;
@@ -1043,6 +770,9 @@ impl Agent {
                 self.surface_running_jobs(&ctx);
             }
 
+            for message in self.take_over_plugins(&ctx).await {
+                emit!(AgentEvent::Notice { message });
+            }
             self.toolbox_prepare();
 
             let mut request_messages = self.scrubbed_messages();
@@ -1335,6 +1065,17 @@ impl Agent {
                             if steered || self.max_steps.is_some_and(|m| self.steps_completed >= m)
                             {
                                 continue 'turn;
+                            }
+                            if drafts.is_empty() {
+                                if self.compaction_due() {
+                                    log::info!(
+                                        target: "gray_agent",
+                                        "compaction: due inside the agent's own run at {}",
+                                        self.estimate_tokens()
+                                    );
+                                    continue 'turn;
+                                }
+                                self.maybe_start_background_compaction();
                             }
                         }
                         Ok(StreamEvent::ToolCallDelta {
@@ -1719,7 +1460,7 @@ impl Agent {
                 }
                 let before = (self.estimate_tokens(), self.messages.len());
                 emit!(AgentEvent::Compacting);
-                if let Ok(true) = self.try_compact_budgeted().await {
+                if let Ok(true) = self.try_compact_pre_turn().await {
                     emit!(AgentEvent::compacted(
                         before.0,
                         self.estimate_tokens(),

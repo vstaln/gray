@@ -1,7 +1,8 @@
 # Customization
 
-Everything here is plain files under `~/.gray` or the project, no code. Plugins cover the rest (see
-[plugins.md](https://github.com/vstaln/gray/blob/main/docs/plugins.md)). `gray --dump-customization` prints this guide.
+Everything here is plain files under `~/.gray` or the project, no code. Plugins cover the rest: `gray plugin docs`
+prints how to write one, and a plugin you write or change works in the same chat, from the next step on.
+`gray --dump-customization` prints this guide.
 
 | To change | Edit | Applies |
 | --- | --- | --- |
@@ -14,7 +15,8 @@ Everything here is plain files under `~/.gray` or the project, no code. Plugins 
 | your own `/commands` | `~/.gray/prompts/<name>.md` | `/reload` |
 | what Gray is told in every chat | `~/.gray/AGENTS.md` | new chats |
 | what Gray is told in one project | `AGENTS.md` in that project | next message |
-| features | `gray plugin list`, `gray plugin parts essentials`, `gray plugin disable essentials/<part>` | new chats |
+| features | `gray plugin list`, `gray plugin parts essentials`, `gray plugin disable essentials/<part>` | next step of the same chat, or `/reload` while the plugin checks commands |
+| a new tool, `/command`, hook or page | a plugin: `gray plugin docs`, then `gray plugin install ./my-plugin` | next step of the same chat |
 
 Read a file before changing it, change only the keys you need and keep the rest.
 
@@ -24,8 +26,8 @@ Read a file before changing it, change only the keys you need and keep the rest.
 | --- | --- |
 | another look: colors, fonts, sizes, spacing, corners, icons, a picture | files below, no restart |
 | a part hidden, or the parts of the message box and the lines around it in another order | `show` and `order` in `settings.json` |
-| the sidebar or the side pane on the other side, other sidebar entries | `sidebar` and `pane` in `settings.json` |
-| a new sidebar page or section, a tab in the side pane, something under an empty chat or a reply, a section in Settings, a strip above the message box | a plugin: `pages` in its manifest, with a `place` |
+| the sidebar or the side panel on the other side, other sidebar entries | `sidebar` and `pane` in `settings.json` |
+| a new sidebar page or section, a tab in the side panel, something under an empty chat or a reply, a section in Settings, a strip above the message box | a plugin: `pages` in its manifest, with a `place` |
 | a button in the message box, an entry in a message's menu or the palette, a setting | a plugin: `composer_actions` and `settings` in its manifest |
 | anything else in the window: a new kind of control, another message layout, moving the tabs | not possible from files or plugins; it means changing Gray's source, which is Rust with GPUI |
 
@@ -75,7 +77,7 @@ plugin) lists the live bindings, and `/reload` re-reads the file.
 
 Everything in this section is the desktop window. None of it exists in the
 terminal: there Ctrl+K deletes to the end of the line, and there is no palette,
-sidebar or side pane. The terminal's own settings are the sections above.
+sidebar or side panel. The terminal's own settings are the sections above.
 
 `~/.gray/gui/settings.json` holds only what differs from the defaults. The
 Settings page (Ctrl+,) writes it, and edits made by hand apply within about a
@@ -128,7 +130,7 @@ alone.
 | `order.message_box`, `order.around` | the order of the parts in the message box and of the lines around it, see [Order of the parts](#order-of-the-parts) | |
 | `style` | `gray` for the dithered art, or `plain` | `gray` |
 | `zoom` | size of the whole window in percent | `100` |
-| `pane.follow` | open the side pane by itself when Gray writes code, and follow it as it is written | `true` |
+| `pane.follow` | open the side panel by itself when Gray writes code, and follow it as it is written | `true` |
 | `loading_logo` | draw the Gray logo while a chat loads, or a small spinner when off | `true` |
 | `warn_cold` | warn before sending a large chat again at full price | `true` |
 | `keep_awake` | keep the computer from sleeping while a reply runs on it, and for a minute after; the screen may still turn off; not available on Windows | `true` |
@@ -146,9 +148,10 @@ alone.
 | `sidebar.side` | `left`, `right` | `left` |
 | `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `new`, `search`, then every plugin page |
 | `sidebar.known` | plugin pages Gray has already offered in a changed sidebar; a page missing here is added to `sidebar.items` once | kept by Gray |
-| `sidebar.group` | `date`, `project`, `none` | `date` |
+| `sidebar.group` | `status`, `date`, `project`, `none`; `status` puts chats that ask you something, run or have just finished above the rest, which stay by date | `status` |
 | `sidebar.icons` | icons beside the sidebar items | `true` |
 | `sidebar.files` | show the files of the open folder below the sessions | `false` |
+| `sidebar.details` | give every chat a second line with its model, folder and time; without it a chat has one line, and a second one only while it works or waits for you | `false` |
 | `pane.side` | `right`, `left` | `right` |
 | `accounts.hidden` | what Settings > Accounts and the limits panel leave out: a provider (`claude`) or one account (`claude/work`); hidden accounts keep working | none |
 | `accounts.emails` | show account emails in Settings > Accounts | `true` |
@@ -161,6 +164,35 @@ under the rows puts one back.
 
 In the app, Settings and Plugins can always be reached from the palette
 (Ctrl+K), even when the sidebar does not list them.
+
+### Features that follow plugins
+
+Some parts of the window belong to a plugin. They are drawn only while that plugin, or the named part of it, is on. Turn it off on the Plugins page or with `gray plugin disable`; the feature disappears at once and its settings and data stay. Turn it on again and it returns.
+
+| Feature | Owner |
+| --- | --- |
+| Theme editor, theme shop, wallpapers | `essentials`, part `themes` |
+| Opening animation | `essentials`, part `intro` |
+| Desktop notifications | `essentials`, part `notify` |
+| Spend page | `stats`, part `spend` |
+| Subagent view | `subagents` |
+| Built-in browser | `browser` |
+
+When a plugin a fresh install has is missing or off, its features are off. When a plugin a fresh install does not have is missing, its feature stays on, and only turning it off turns the feature off. A part the installed plugin does not know counts as on.
+
+Other opinionated features stay built in because no plugin part does their job. They have an ordinary switch in Settings > Layout > More, under Shown in the window, or an existing setting:
+
+| Feature | Switch |
+| --- | --- |
+| Bookmark button | `show.bookmark` |
+| Snoozed chats: the Snooze menu and Show snoozed | `show.snooze` |
+| Activity | `show.inbox` |
+| Answer buttons: on shows only buttons under a reply that offers choices; off shows only the list in the reply | `show.answer_buttons` |
+| Pull requests in the Changes panel | `show.pull_requests` |
+| Chats on other machines | `show.machines` |
+| Subscription limits by the message box, and their warnings | `usage.shown` |
+
+Chats, the message box, the model picker, files and changes, the terminal, basic settings and plugins stay built in with no owner.
 
 ### Hiding parts of the window
 
@@ -177,7 +209,7 @@ each one.
 | `worktree` | the name of the worktree a chat works in, on the line under the message box |
 | `context` | how full the chat is; point at it for the cache, the cost and the subscription |
 | `status` | the line under the message box |
-| `subagents`, `jobs` | the counts of working subagents and background jobs on the line under the message box |
+| `jobs` | Background, the line under the message box while subagents or commands are running |
 | `logo` | the Gray logo in an empty chat |
 | `folder` | the folder and branch buttons in an empty chat |
 | `prompt_bar` | the line above a chat with the message you are reading the reply to, and buttons for the previous and next one |
@@ -186,6 +218,11 @@ each one.
 | `split` | the Chat tab in the side panel, which opens a second chat beside the first |
 | `changed_lines` | the count of added and removed lines on the button that opens the side panel |
 | `bookmark` | the star under a reply |
+| `answer_buttons` | the answer buttons under a reply that offers choices; off shows the choices as a list in the reply |
+| `pull_requests` | the pull request line in the Changes panel |
+| `inbox` | Activity: its sidebar row, the palette command and the view |
+| `snooze` | the Snooze menu on a chat, and Show snoozed |
+| `machines` | chats on other machines: the Other machines section and its commands |
 | `commands`, `reading`, `searches`, `edits`, `other_tools` | steps of that kind in a chat |
 | `previews` | the first lines of what was read |
 | `cache_misses` | notes about messages sent again at full price |
@@ -194,14 +231,14 @@ each one.
 
 `order.message_box` lists the row at the bottom of the message box from left to
 right, and `order.around` lists the message box and the lines around it from top
-to bottom. `worktree`, `subagents` and `jobs` share the status line, in the order
+to bottom. `worktree` and `jobs` share the status line, in the order
 given, wherever `status` is placed.
 Settings > Layout moves them with arrows. These are the usual orders:
 
 ```json
 "order": {
   "message_box": ["attach", "model", "effort", "gap", "limits", "context", "plugin_buttons", "send"],
-  "around": ["widget", "worktree", "subagents", "jobs", "message_box", "status"]
+  "around": ["widget", "worktree", "jobs", "message_box", "status"]
 }
 ```
 
@@ -401,6 +438,12 @@ the chosen one above anything already in the box. The shortcut is named
 `history`. That list is the one Gray in a terminal uses,
 `~/.gray/history.jsonl`.
 
+### The slash menu
+
+Typing `/` shows four commands from plugins and four of Gray's own. The ones you
+run most come first, and a description shows for the row you are on. Keep typing
+to search every command, or pick All commands for the whole list.
+
 ### Undo to a message
 
 Undo to here, beside Copy and Edit on a message you sent, takes that message and
@@ -420,6 +463,13 @@ and leaves the chat as it is. They run `/export` and `/fork`, so they need the
 essentials plugin, and they wait for a chat that is still working. As shortcuts
 they are named `copy-chat`, `export-chat` and `fork-chat`.
 
+### Pictures an agent looks at
+
+Pictures an agent looks at stand under its step while it does. Then they shrink
+to the end of the step's line, and of the line for the whole turn when that is
+folded. A click opens them large, and opening the step shows them in the size
+set by `pictures`.
+
 ### Messages while Gray works
 
 A message sent during a turn waits in the window and goes out when the turn
@@ -436,6 +486,10 @@ message box. The Gray logo opens it.
 When `sidebar.files` is on, the files at the end of the sidebar belong to the open folder. A click shows a file in
 the pane, where it can be added to the message. Hidden and ignored files are
 left out.
+
+Chats that wait for an answer, are working or have finished since you last
+looked stand at the top of the sidebar. The rest follow by date, and the menu
+beside Chats has other ways to group them.
 
 Hover a session in the sidebar to pin it to the top. The edges of the sidebar
 and the pane can be dragged, and their widths are remembered. The pane holds
@@ -489,8 +543,10 @@ these chats yet.
 
 ## `/reload`
 
-Re-reads the theme, keybindings and prompt templates
-without restarting.
+Re-reads the theme, keybindings, status line, prompt templates
+and plugins without restarting. Plugins that changed are picked up
+without it too; `/reload` tries a failed one again and is the only
+thing that reloads a plugin that checks commands (`tool/before`).
 
 ## Status line
 

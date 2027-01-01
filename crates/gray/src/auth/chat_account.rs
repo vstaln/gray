@@ -19,7 +19,7 @@ fn file(root: &Path, session: &str) -> PathBuf {
 }
 
 fn save(session: &str, account: &Value) {
-    let Some(root) = crate::session_store::default_root() else {
+    let Some(root) = gray_sessions::session_store::default_root() else {
         return;
     };
     let path = file(&root, session);
@@ -72,7 +72,7 @@ pub fn follow(session: &str) {
     if chat.session.as_deref() == Some(session) {
         return;
     }
-    let kept = crate::session_store::default_root()
+    let kept = gray_sessions::session_store::default_root()
         .map(|root| saved(&root, session))
         .unwrap_or_default();
     let begun = chat.session.replace(session.to_string()).is_none();

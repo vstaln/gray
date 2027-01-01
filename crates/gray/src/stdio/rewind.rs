@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 
 use super::{Session, emit_result, history};
-use crate::snapshot;
+use gray_sessions::snapshot;
 
 pub(crate) async fn rewind(sess: &mut Session, v: &Value, id: &Value) -> anyhow::Result<()> {
     let Some(text) = v.get("text").and_then(Value::as_str) else {

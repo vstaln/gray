@@ -58,19 +58,21 @@ fn turn_tool_context(
 
 fn mark_turn_ended(session_state: &Option<SessionState>) {
     if let Some(state) = session_state {
-        let _ = crate::session_store::write_turn_end(state.store.root_dir(), &state.session_id);
+        let _ =
+            gray_sessions::session_store::write_turn_end(state.store.root_dir(), &state.session_id);
     }
 }
 
 fn mark_turn_cut(session_state: &Option<SessionState>) {
     if let Some(state) = session_state {
-        let _ = crate::session_store::write_turn_cut(state.store.root_dir(), &state.session_id);
+        let _ =
+            gray_sessions::session_store::write_turn_cut(state.store.root_dir(), &state.session_id);
     }
 }
 
 fn mark_turn_interrupted(session_state: &Option<SessionState>, duration_ms: Option<u64>) {
     if let Some(state) = session_state {
-        let _ = crate::session_store::write_interrupt(
+        let _ = gray_sessions::session_store::write_interrupt(
             state.store.root_dir(),
             &state.session_id,
             duration_ms.unwrap_or_default(),
@@ -80,7 +82,7 @@ fn mark_turn_interrupted(session_state: &Option<SessionState>, duration_ms: Opti
 
 fn mark_turn_started(session_state: &Option<SessionState>) {
     if let Some(state) = session_state {
-        crate::session_store::clear_turn_end(state.store.root_dir(), &state.session_id);
+        gray_sessions::session_store::clear_turn_end(state.store.root_dir(), &state.session_id);
     }
 }
 
@@ -451,7 +453,7 @@ pub(crate) async fn run_prompt_turn(
         .as_ref()
         .map(|s| s.session_id.as_str().to_string());
     let snapshot_start =
-        crate::snapshot::begin(cwd, snapshot_sid.as_deref(), agent.messages().len()).await;
+        gray_sessions::snapshot::begin(cwd, snapshot_sid.as_deref(), agent.messages().len()).await;
 
     let mut ran_tools = false;
     let mut run_result = {
@@ -535,7 +537,7 @@ pub(crate) async fn run_prompt_turn(
     agent.set_checkpoint(None);
     let changed = match snapshot_start {
         Some(start) if ran_tools => {
-            crate::snapshot::finish(start, snapshot_sid.as_deref(), agent.messages()).await
+            gray_sessions::snapshot::finish(start, snapshot_sid.as_deref(), agent.messages()).await
         }
         _ => Vec::new(),
     };
@@ -919,12 +921,7 @@ fn steer_direct_send(
         let pending: Vec<(String, Vec<std::path::PathBuf>)> =
             crate::session_send::peek_sends(&home, sid)
                 .into_iter()
-                .map(|m| {
-                    (
-                        crate::session_send::prompt_for(&m.from, &m.text),
-                        m.attachments,
-                    )
-                })
+                .map(|m| (crate::session_send::display_for(&m), m.attachments))
                 .collect();
         let mut t = shared.lock().expect("tui lock");
         if t.queued_sends != pending {
@@ -932,19 +929,14 @@ fn steer_direct_send(
             let _ = t.draw();
         }
         if let Some(msg) = &msg {
-            let text = crate::session_send::prompt_for(&msg.from, &msg.text);
+            let text = crate::session_send::display_for(msg);
             t.flush_markdown();
             t.end_thinking();
             t.push_user_prompt(&text, &msg.attachments, true);
             let _ = t.draw();
         }
     }
-    msg.map(|m| {
-        (
-            crate::session_send::prompt_for(&m.from, &m.text),
-            m.attachments,
-        )
-    })
+    msg.map(|m| (crate::session_send::prompt_for(&m), m.attachments))
 }
 
 fn steer_inbox(

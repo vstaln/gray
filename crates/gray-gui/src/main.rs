@@ -1,105 +1,24 @@
 #![recursion_limit = "256"]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod accounts;
-mod actions;
+mod agents;
 mod app;
-mod aside;
-mod assets;
-mod awake;
-mod b64;
-mod basics;
-mod bookmarks;
-mod brands;
-mod browser;
-mod cdp;
-mod changes;
-mod charts;
-mod chime;
-mod command_ui;
-mod connect;
-mod content;
-mod depart;
-mod dither;
-#[cfg(unix)]
-mod door;
-mod edited;
-mod editor;
-mod engine;
-mod fade;
-mod fallbacks;
-mod files;
-mod film;
-mod find;
-mod flash;
-mod float;
-mod follow;
-mod gallery;
-mod git;
-mod grid;
-mod hexart;
-mod home;
-mod icons;
-mod inspector;
-mod intro;
-mod jobs;
-mod kept;
-mod leaves;
-mod lens;
-mod limits;
-mod link;
-mod live;
-mod loupe;
-mod machines;
-mod math;
-mod mend;
-mod mermaid;
-mod model;
-mod motion;
-mod named;
-mod names;
-mod openvsx;
-mod pages;
-mod palette;
-mod parcel;
-mod paste;
-mod path;
-mod pictures;
-mod places;
-mod plugins;
-mod pr;
-mod prefs;
-mod projects;
-mod quote;
-mod recall;
-mod recipe;
-mod remote;
-mod ripple;
-mod settings;
-mod setup;
-mod shell;
-mod signin;
-mod slash;
-mod snooze;
-mod spend;
-mod stage;
-mod start;
-mod stash;
-mod studio;
-mod subagents;
-mod terminal;
-mod theme;
-mod undo;
-mod update;
-mod usage;
+mod art;
+mod chat;
+mod code;
+mod config;
+mod extend;
+mod look;
+mod models;
+mod panes;
+mod system;
 mod view;
-mod views;
-mod vscode;
-mod wall;
-mod wallpaper;
-mod watch;
-mod worktree;
 
+use crate::art::assets;
+use crate::config::prefs;
+use crate::look::hexart;
+use crate::system::mend;
+use crate::system::path;
 use gpui_kit::*;
 use std::path::PathBuf;
 
@@ -262,18 +181,18 @@ fn main() {
                 app_id: Some("gray-gui".into()),
                 ..Default::default()
             };
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+            let (main, _) = gpui_kit::open_window(options, cx, move |window, cx| {
+                let gray = cx.new(|cx| app::Gray::new(folder, window, cx));
+                cx.new(|cx| hexart::Framed::new(gray, cx))
+            })
+            .expect("open window");
+            cx.on_window_closed(move |cx, closed| {
+                if closed == main.window_id() {
                     let _ = prefs::flush();
                     cx.quit();
                 }
             })
             .detach();
-            gpui_kit::open_window(options, cx, move |window, cx| {
-                let gray = cx.new(|cx| app::Gray::new(folder, window, cx));
-                cx.new(|cx| hexart::Framed::new(gray, cx))
-            })
-            .expect("open window");
             cx.activate(true);
         });
 }

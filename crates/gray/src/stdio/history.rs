@@ -8,8 +8,8 @@ use crate::composer::transcript::{
     split_synthetic_prompt,
 };
 use crate::config::Config;
-use crate::session_store::{Interrupt, SessionEntry, is_synthetic_user_text};
 use gray_core::{ContentBlock, Role};
+use gray_sessions::session_store::{Interrupt, SessionEntry, is_synthetic_user_text};
 
 pub(crate) fn tool_call_view(name: &str, args: &Value) -> (String, Value) {
     if gray_core::kit::is_kit_name(name)
@@ -49,6 +49,7 @@ pub(crate) fn window_of(key: &str, model: &str) -> Option<usize> {
     )
 }
 
+#[cfg(unix)]
 pub(crate) fn chosen_window(root: &std::path::Path, session: &str) -> Option<usize> {
     let kept = std::fs::read(root.join(format!("{session}.system.json"))).ok()?;
     let kept: Value = serde_json::from_slice(&kept).ok()?;
@@ -106,6 +107,16 @@ pub(crate) fn context_used(entries: &[SessionEntry]) -> (usize, bool) {
     (estimated, false)
 }
 
+fn unsaved_reply(before: &[SessionEntry], entries: &[SessionEntry], end: usize) -> Option<usize> {
+    let reply = &entries.get(end)?.message;
+    let said = reply.text_content();
+    let known = |e: &SessionEntry| {
+        e.message.role == Role::Assistant && e.message.text_content().trim() == said.trim()
+    };
+    (reply.role == Role::Assistant && !said.trim().is_empty() && !before.iter().any(known))
+        .then_some(end)
+}
+
 pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<Value> {
     let mut stops = interrupts.iter().peekable();
     let mut last = 0;
@@ -115,6 +126,7 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
     let mut answered: HashSet<usize> = HashSet::new();
     let mut prior_images: HashMap<String, String> = HashMap::new();
     let mut replay_end = None;
+    let mut unsaved = None;
     let mut boundary = 0;
     let mut since = 0;
     for (index, entry) in entries.iter().enumerate() {
@@ -154,10 +166,18 @@ pub(crate) fn items(entries: &[SessionEntry], interrupts: &[Interrupt]) -> Vec<V
                 "summary": summary.map(|s| super::events::disclose(&s, super::events::SUMMARY_CAP)),
                 "at": entry.timestamp,
             }));
+            let end = replay_end.unwrap_or_else(|| {
+                index + kept.iter().take_while(|e| e.timestamp <= boundary).count()
+            });
+            unsaved = (end > index)
+                .then(|| unsaved_reply(&entries[since..index], entries, end))
+                .flatten();
             since = index + 1;
             continue;
         }
-        if replay_end.map_or(entry.timestamp <= boundary, |end| index <= end) {
+        if replay_end.map_or(entry.timestamp <= boundary, |end| index <= end)
+            && unsaved != Some(index)
+        {
             continue;
         }
         let at = entry.timestamp;
@@ -392,7 +412,7 @@ fn push_prompt(
             SyntheticNotice::Job(job) => out.push(json!({
                 "kind": "report",
                 "event": true,
-                "name": format!("Background job {}, {}", job.id, job.elapsed),
+                "name": format!("Background: {}, {}", job.id, job.elapsed),
                 "text": format!("{}\n{}", job.outcome, job.log),
                 "summary": job.outcome,
                 "failed": !matches!(job.outcome.as_str(), "exit 0" | "done"),

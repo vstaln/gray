@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 
-use crate::session_store::{JsonlSessionStore, SessionId, SessionMeta, default_root};
 use gray_core::agent::{Agent, CommandOutcome, PluginHooks, ToolContext};
 use gray_core::error::CoreError;
 use gray_core::event::AgentEvent;
 use gray_core::message::Message;
+use gray_sessions::session_store::{JsonlSessionStore, SessionId, SessionMeta, default_root};
 
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
@@ -227,10 +227,10 @@ pub(crate) type TuiOpt = Option<(
 
 pub(crate) struct SessionState {
     pub(crate) full_save_pending: bool,
-    pub(crate) store: crate::session_store::JsonlSessionStore,
-    pub(crate) session_id: crate::session_store::SessionId,
+    pub(crate) store: gray_sessions::session_store::JsonlSessionStore,
+    pub(crate) session_id: gray_sessions::session_store::SessionId,
 
-    pub(crate) _open_guard: Option<crate::session_store::SessionOpenGuard>,
+    pub(crate) _open_guard: Option<gray_sessions::session_store::SessionOpenGuard>,
 }
 
 pub(crate) fn say_lines(
@@ -746,8 +746,8 @@ pub async fn run_repl_mode(
 
     type Resumed = (
         SessionId,
-        crate::session_store::SessionMeta,
-        Vec<crate::session_store::SessionEntry>,
+        gray_sessions::session_store::SessionMeta,
+        Vec<gray_sessions::session_store::SessionEntry>,
         JsonlSessionStore,
     );
     let mut loaded: Option<Resumed> = None;
@@ -775,8 +775,8 @@ pub async fn run_repl_mode(
 
         type Best = (
             SessionId,
-            crate::session_store::SessionMeta,
-            Vec<crate::session_store::SessionEntry>,
+            gray_sessions::session_store::SessionMeta,
+            Vec<gray_sessions::session_store::SessionEntry>,
         );
         let mut recalled: Option<Best> = None;
         if let Some(c) = cwd_now.as_deref()
@@ -1092,12 +1092,7 @@ pub async fn run_repl_mode(
                     let pending: Vec<(String, Vec<std::path::PathBuf>)> =
                         crate::session_send::peek_sends(&home, &sid)
                             .into_iter()
-                            .map(|m| {
-                                (
-                                    crate::session_send::prompt_for(&m.from, &m.text),
-                                    m.attachments,
-                                )
-                            })
+                            .map(|m| (crate::session_send::display_for(&m), m.attachments))
                             .collect();
                     if t.queued_sends != pending {
                         t.queued_sends = pending;
@@ -1259,7 +1254,7 @@ pub async fn run_repl_mode(
                     crate::session_send::hold_back(&sends);
                 } else {
                     for m in &sends {
-                        let line = crate::session_send::prompt_for(&m.from, &m.text);
+                        let line = crate::session_send::display_for(m);
                         match tui.as_ref() {
                             Some((shared, _)) => {
                                 let mut t = shared.lock().expect("tui lock");
@@ -1276,12 +1271,7 @@ pub async fn run_repl_mode(
                         if let (Ok(home), Some(sid)) = (crate::setup::gray_home(), sid.as_deref()) {
                             t.queued_sends = crate::session_send::peek_sends(&home, sid)
                                 .into_iter()
-                                .map(|m| {
-                                    (
-                                        crate::session_send::prompt_for(&m.from, &m.text),
-                                        m.attachments,
-                                    )
-                                })
+                                .map(|m| (crate::session_send::display_for(&m), m.attachments))
                                 .collect();
                         }
                     }
@@ -1333,7 +1323,7 @@ pub async fn run_repl_mode(
                             && crate::cache::cache_ttl() > EXPIRY_LEAD * 2 =>
                     {
                         expiry_compact_tried = true;
-                        let action = crate::compact::expiry_action();
+                        let action = crate::compact::expiry_action(false);
                         let big_enough = agent.estimate_tokens()
                             >= crate::compact::effective_compact_ceiling(config) / 2;
                         if action == crate::compact::ExpiryAction::Handoff && big_enough {

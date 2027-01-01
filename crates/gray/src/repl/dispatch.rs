@@ -88,939 +88,987 @@ pub(crate) async fn dispatch_command(
     unconfigured: &mut bool,
     hide_thinking: &mut bool,
 ) -> anyhow::Result<Flow> {
-    Ok(match cmd {
-        ReplCommand::Empty | ReplCommand::Prompt(_) => Flow::Continue,
-        ReplCommand::Quit => {
-            let sid = session_state.as_ref().map(|s| s.session_id.as_str());
-            let ctx = super::jobs::session_ctx(cwd, sid);
-            let exec = agent.as_ref().map(|a| a.executor_handle());
-            if let Some(warning) = super::jobs::confirm_quit(exec.as_deref(), &ctx) {
-                say(tui.as_ref().map(|(s, _)| s), &warning);
-                return Ok(Flow::Continue);
-            }
-            if let Some((shared, stop)) = tui {
-                stop.store(true, std::sync::atomic::Ordering::Relaxed);
-                shared.lock().expect("tui lock").shutdown();
-            }
-            print_exit_hint(session_state);
-            crate::ask::shutdown();
-            if let Some(exec) = &exec {
-                super::jobs::stop_all(exec.as_ref(), &ctx).await;
-            }
-            shutdown_hooks(agent.as_ref()).await;
-            Flow::Break
-        }
-        ReplCommand::Sys(action) => {
-            handle_sys(
-                config,
-                cwd,
-                action,
-                &mut *agent,
-                tui.as_ref().map(|(s, _)| s),
-                session_state.as_ref().map(|s| s.session_id.as_str()),
-            )
-            .await;
-            Flow::Continue
-        }
-        ReplCommand::Model(direct) => {
-            handle_model(
-                config,
-                cwd,
-                direct,
-                &mut *agent,
-                tui.as_ref().map(|(s, _)| s),
-                session_state.as_ref().map(|s| s.session_id.as_str()),
-                &mut *hide_thinking,
-            )
-            .await;
-            Flow::Continue
-        }
-        ReplCommand::ModelPanes(focus) => {
-            if let Some(id) = super::handlers::handle_model_panes(
-                config,
-                cwd,
-                &mut *agent,
-                tui.as_ref().map(|(s, _)| s),
-                session_state.as_ref().map(|s| s.session_id.as_str()),
-                &mut *hide_thinking,
-                focus.as_deref(),
-            )
-            .await
-            {
-                *pending_command = Some(ReplCommand::ProviderLogin(id));
-            }
-            Flow::Continue
-        }
-        ReplCommand::Help => {
-            let hooks = agent.as_ref().map(|a| a.hooks()).unwrap_or_default();
-            if let Some((shared, _)) = tui {
-                shared.lock().expect("tui lock").retract_slash_echo("/help");
-                if let Some(name) = help_picker(shared, hooks) {
-                    *pending_command = Some(super::parse_command(&name));
-                }
-            } else if crate::stdio::is_active() {
-                let items = help_entries(hooks)
-                    .into_iter()
-                    .map(|(name, desc)| gray_core::agent::PickerItem {
-                        id: name.clone(),
-                        label: name,
-                        description: Some(desc),
-                        gap_before: false,
-                        capture_key: None,
-                    })
-                    .collect();
-                let spec = gray_core::agent::PickerSpec {
-                    title: "Commands".to_string(),
-                    items,
-                    selected_id: None,
-                    footer: None,
-                    enter: Some("run".to_string()),
-                    keys: Vec::new(),
-                    cursor_only: false,
-                };
-                crate::stdio::emit_picker("/help", &[], &spec);
-            } else {
-                let out = help_text(hooks);
-                say(None, &crate::rule("commands"));
-                say(None, &out);
-            }
-            Flow::Continue
-        }
-        ReplCommand::Hehe => {
-            let tui_shared = tui.as_ref().map(|(s, _)| s);
-            let reverting = crate::mascot::mascot_shown();
-            let shown = match tui_shared {
-                Some(shared) => {
-                    let mut t = shared.lock().expect("tui lock");
-                    if reverting {
-                        t.pop_mascot()
-                    } else {
-                        t.push_mascot()
-                    }
-                }
-                None => crate::mascot::print_banner(),
-            };
-            if !shown && !reverting {
-                say(
-                    tui_shared,
-                    "graychan needs a truecolor terminal and at least 20x10 cells",
-                );
-            }
-            Flow::Continue
-        }
-        ReplCommand::Resume(args) => {
-            handle_resume(
-                config,
-                cwd,
-                args,
-                &mut *agent,
-                &mut *session_state,
-                &mut *session_totals,
-                tui.as_ref().map(|(s, _)| s),
-                &mut *hide_thinking,
-            )
-            .await;
-            Flow::Continue
-        }
-        ReplCommand::Machines(machine) => {
-            let shared = tui.as_ref().map(|(s, _)| s);
-            let picked = match (machine, shared) {
-                (Some(machine), _) => Ok(Some(machine)),
-                (None, Some(shared)) => {
-                    with_modal_sync(Some(shared), || crate::machines::pick(shared))
-                }
-                (None, None) => {
-                    crate::machines::list();
-                    Ok(None)
-                }
-            };
-            let done = picked.and_then(|machine| match machine {
-                Some(machine) => {
-                    if let Some(shared) = shared {
-                        shared.lock().expect("tui lock").set_modal_open(true);
-                    }
-                    let done = super::maintenance::with_terminal(shared, || {
-                        let done = crate::machines::open(&machine);
-                        let _ = crossterm::execute!(
-                            std::io::stdout(),
-                            crossterm::event::EnableBracketedPaste
-                        );
-                        done
-                    });
-                    if let Some(shared) = shared {
-                        shared.lock().expect("tui lock").set_modal_open(false);
-                    }
-                    if done.is_ok() {
-                        say(shared, &format!("Back on this computer, from {machine}"));
-                    }
-                    done
-                }
-                None => Ok(()),
-            });
-            if let Err(e) = done {
-                super::say_err(shared, &format!("{e:#}"));
-            }
-            Flow::Continue
-        }
-        ReplCommand::New(initial_prompt) => {
-            shutdown_hooks(agent.as_ref()).await;
-            *pending_history = std::sync::Arc::new(Vec::new());
-            *session_totals = SessionTotals::default().with_pricing(config);
-            *session_state = None;
-            super::session::ensure_session_state(session_state, config, cwd).await;
-            let short_id = session_state
-                .as_ref()
-                .map(|s| crate::resume::short_id(&s.session_id))
-                .unwrap_or_default();
-            let new_sid = session_state.as_ref().map(|s| s.session_id.clone());
+    Dispatch {
+        agent,
+        config,
+        cwd,
+        tui,
+        session_state,
+        session_totals,
+        pending_command,
+        pending_history,
+        unconfigured,
+        hide_thinking,
+    }
+    .dispatch(cmd)
+    .await
+}
 
-            *agent = match build_agent(config, cwd, new_sid.as_ref().map(|s| s.as_str())).await {
+struct Dispatch<'a> {
+    agent: &'a mut Option<Agent>,
+    config: &'a mut Config,
+    cwd: &'a std::path::Path,
+    tui: &'a TuiOpt,
+    session_state: &'a mut Option<SessionState>,
+    session_totals: &'a mut SessionTotals,
+    pending_command: &'a mut Option<ReplCommand>,
+    pending_history: &'a mut std::sync::Arc<Vec<Message>>,
+    unconfigured: &'a mut bool,
+    hide_thinking: &'a mut bool,
+}
+
+struct SlashInvocation {
+    hooks: Vec<Arc<dyn PluginHooks>>,
+    name: String,
+    argv: Vec<String>,
+    raw: String,
+    label: String,
+}
+
+impl Dispatch<'_> {
+    async fn dispatch(&mut self, cmd: ReplCommand) -> anyhow::Result<Flow> {
+        let shared = self.tui.as_ref().map(|(s, _)| s);
+        let sid = self.session_state.as_ref().map(|s| s.session_id.as_str());
+        match cmd {
+            ReplCommand::Empty | ReplCommand::Prompt(_) => {}
+            ReplCommand::Quit => return Ok(self.quit().await),
+            ReplCommand::Sys(action) => {
+                handle_sys(self.config, self.cwd, action, self.agent, shared, sid).await
+            }
+            ReplCommand::Model(direct) => {
+                handle_model(
+                    self.config,
+                    self.cwd,
+                    direct,
+                    self.agent,
+                    shared,
+                    sid,
+                    self.hide_thinking,
+                )
+                .await
+            }
+            ReplCommand::ModelPanes(focus) => {
+                if let Some(id) = super::handlers::handle_model_panes(
+                    self.config,
+                    self.cwd,
+                    self.agent,
+                    shared,
+                    sid,
+                    self.hide_thinking,
+                    focus.as_deref(),
+                )
+                .await
+                {
+                    *self.pending_command = Some(ReplCommand::ProviderLogin(id));
+                }
+            }
+            ReplCommand::Help => self.help(),
+            ReplCommand::Hehe => self.toggle_mascot(),
+            ReplCommand::Resume(args) => {
+                handle_resume(
+                    self.config,
+                    self.cwd,
+                    args,
+                    self.agent,
+                    self.session_state,
+                    self.session_totals,
+                    shared,
+                    self.hide_thinking,
+                )
+                .await
+            }
+            ReplCommand::Machines(machine) => self.machines(machine),
+            ReplCommand::New(initial_prompt) => self.new_session(initial_prompt).await,
+            ReplCommand::Carry(note) => {
+                if super::session::start_over(
+                    &note,
+                    self.agent.as_mut(),
+                    self.session_state,
+                    self.pending_history,
+                    shared,
+                )
+                .await
+                {
+                    *self.pending_command = Some(ReplCommand::Prompt(note));
+                }
+            }
+            ReplCommand::Undo | ReplCommand::Retry => {
+                if let Some(text) = handle_undo(
+                    matches!(cmd, ReplCommand::Retry),
+                    self.agent,
+                    self.session_state,
+                    self.pending_history,
+                    shared,
+                )
+                .await
+                {
+                    *self.pending_command = Some(ReplCommand::Prompt(text));
+                }
+            }
+            ReplCommand::UndoPick => {
+                super::handlers::handle_undo_pick(
+                    self.agent,
+                    self.session_state,
+                    self.pending_history,
+                    shared,
+                )
+                .await
+            }
+            ReplCommand::Copy(arg) => {
+                super::handlers::copy_reply(self.messages(), arg.as_deref(), shared)
+            }
+            ReplCommand::Export(path) => export_conversation(
+                self.messages(),
+                path,
+                self.cwd,
+                self.session_state.as_ref(),
+                shared,
+            ),
+            ReplCommand::Last => show_last_turn(self.messages(), shared),
+            ReplCommand::Cd(dir) => self.change_directory(dir),
+            ReplCommand::Find(query) => {
+                find_in_transcript(self.messages(), query.as_deref(), shared)
+            }
+            ReplCommand::Effort(level) => {
+                handle_effort(
+                    self.config,
+                    self.cwd,
+                    level,
+                    self.agent,
+                    shared,
+                    sid,
+                    self.hide_thinking,
+                )
+                .await
+            }
+            ReplCommand::Theme(arg) => run_theme(shared, arg),
+            ReplCommand::Fork => self.fork().await,
+            ReplCommand::Redo => {
+                handle_redo(self.agent, self.session_state, self.pending_history, shared).await
+            }
+            ReplCommand::Compact(instructions) => {
+                handle_compact(
+                    self.config,
+                    self.cwd,
+                    instructions,
+                    self.agent,
+                    self.session_state,
+                    self.pending_history,
+                    shared,
+                )
+                .await
+            }
+            ReplCommand::ContextWindow(val) => {
+                handle_context_window(self.config, self.cwd, self.agent, val, shared).await;
+                if let Some(agent) = self.agent.as_mut()
+                    && !self.config.bare
+                {
+                    crate::sync_context_budget(agent, self.config);
+                }
+            }
+            ReplCommand::Settings => crate::settings::run_settings_picker(shared, self.cwd),
+            ReplCommand::Jobs => self.jobs()?,
+            ReplCommand::Update(arg) => {
+                if arg.as_deref().map(str::trim) == Some("everything") {
+                    *self.pending_command = Some(ReplCommand::Unknown("/qol update".to_string()));
+                } else {
+                    super::maintenance::handle_update(self.tui, arg).await;
+                }
+            }
+            ReplCommand::Restart => super::maintenance::handle_restart(self.tui).await,
+            ReplCommand::Reload => {
+                super::customize::handle_reload(shared);
+                if let Some(agent) = self.agent.as_mut() {
+                    super::customize::reload_plugins(agent, shared).await;
+                }
+            }
+            ReplCommand::ProviderCommand {
+                cmd,
+                argv,
+                raw,
+                provider_id,
+            } => self.provider_command(cmd, argv, raw, provider_id).await,
+            ReplCommand::ProviderLogin(id) => self.provider_login(id).await,
+            ReplCommand::Plugin(raw) => handle_plugin_command(&raw, shared).await,
+            ReplCommand::Plugins => self.plugins().await,
+            ReplCommand::Unknown(cmd) => self.run_slash(cmd).await,
+        }
+        Ok(Flow::Continue)
+    }
+
+    async fn quit(&self) -> Flow {
+        let sid = self.session_state.as_ref().map(|s| s.session_id.as_str());
+        let ctx = super::jobs::session_ctx(self.cwd, sid);
+        let exec = self.agent.as_ref().map(|a| a.executor_handle());
+        if let Some(warning) = super::jobs::confirm_quit(exec.as_deref(), &ctx) {
+            say(self.tui.as_ref().map(|(s, _)| s), &warning);
+            return Flow::Continue;
+        }
+        if let Some((shared, stop)) = self.tui {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            shared.lock().expect("tui lock").shutdown();
+        }
+        print_exit_hint(self.session_state);
+        crate::ask::shutdown();
+        if let Some(exec) = &exec {
+            super::jobs::stop_all(exec.as_ref(), &ctx).await;
+        }
+        shutdown_hooks(self.agent.as_ref()).await;
+        Flow::Break
+    }
+
+    fn help(&mut self) {
+        let hooks = self.agent.as_ref().map(|a| a.hooks()).unwrap_or_default();
+        if let Some((shared, _)) = self.tui {
+            shared.lock().expect("tui lock").retract_slash_echo("/help");
+            if let Some(name) = help_picker(shared, hooks) {
+                *self.pending_command = Some(super::parse_command(&name));
+            }
+        } else if crate::stdio::is_active() {
+            let items = help_entries(hooks)
+                .into_iter()
+                .map(|(name, desc)| gray_core::agent::PickerItem {
+                    id: name.clone(),
+                    label: name,
+                    description: Some(desc),
+                    gap_before: false,
+                    capture_key: None,
+                })
+                .collect();
+            let spec = gray_core::agent::PickerSpec {
+                title: "Commands".to_string(),
+                items,
+                selected_id: None,
+                footer: None,
+                enter: Some("run".to_string()),
+                keys: Vec::new(),
+                cursor_only: false,
+            };
+            crate::stdio::emit_picker("/help", &[], &spec);
+        } else {
+            let out = help_text(hooks);
+            say(None, &crate::rule("commands"));
+            say(None, &out);
+        }
+    }
+
+    fn toggle_mascot(&self) {
+        let tui_shared = self.tui.as_ref().map(|(s, _)| s);
+        let reverting = crate::mascot::mascot_shown();
+        let shown = match tui_shared {
+            Some(shared) => {
+                let mut t = shared.lock().expect("tui lock");
+                if reverting {
+                    t.pop_mascot()
+                } else {
+                    t.push_mascot()
+                }
+            }
+            None => crate::mascot::print_banner(),
+        };
+        if !shown && !reverting {
+            say(
+                tui_shared,
+                "graychan needs a truecolor terminal and at least 20x10 cells",
+            );
+        }
+    }
+
+    fn machines(&self, machine: Option<String>) {
+        let shared = self.tui.as_ref().map(|(s, _)| s);
+        let picked = match (machine, shared) {
+            (Some(machine), _) => Ok(Some(machine)),
+            (None, Some(shared)) => with_modal_sync(Some(shared), || crate::machines::pick(shared)),
+            (None, None) => {
+                crate::machines::list();
+                Ok(None)
+            }
+        };
+        let done = picked.and_then(|machine| match machine {
+            Some(machine) => {
+                if let Some(shared) = shared {
+                    shared.lock().expect("tui lock").set_modal_open(true);
+                }
+                let done = super::maintenance::with_terminal(shared, || {
+                    let done = crate::machines::open(&machine);
+                    let _ = crossterm::execute!(
+                        std::io::stdout(),
+                        crossterm::event::EnableBracketedPaste
+                    );
+                    done
+                });
+                if let Some(shared) = shared {
+                    shared.lock().expect("tui lock").set_modal_open(false);
+                }
+                if done.is_ok() {
+                    say(shared, &format!("Back on this computer, from {machine}"));
+                }
+                done
+            }
+            None => Ok(()),
+        });
+        if let Err(e) = done {
+            super::say_err(shared, &format!("{e:#}"));
+        }
+    }
+
+    async fn new_session(&mut self, initial_prompt: Option<String>) {
+        shutdown_hooks(self.agent.as_ref()).await;
+        *self.pending_history = std::sync::Arc::new(Vec::new());
+        *self.session_totals = SessionTotals::default().with_pricing(self.config);
+        *self.session_state = None;
+        super::session::ensure_session_state(self.session_state, self.config, self.cwd).await;
+        let short_id = self
+            .session_state
+            .as_ref()
+            .map(|s| crate::resume::short_id(&s.session_id))
+            .unwrap_or_default();
+        let new_sid = self.session_state.as_ref().map(|s| s.session_id.clone());
+
+        *self.agent =
+            match build_agent(self.config, self.cwd, new_sid.as_ref().map(|s| s.as_str())).await {
                 Ok(built) => Some(built),
-                Err(e) if config.model.is_some() => {
-                    *agent = None;
+                Err(e) if self.config.model.is_some() => {
+                    *self.agent = None;
                     say(
-                        tui.as_ref().map(|(s, _)| s),
+                        self.tui.as_ref().map(|(s, _)| s),
                         &format!("new conversation failed: {e:#}"),
                     );
-                    return Ok(Flow::Continue);
+                    return;
                 }
                 Err(_) => None,
             };
 
-            if let Some((shared, _)) = tui {
-                let mut t = shared.lock().expect("tui lock");
-                t.reset_usage();
-                t.start_fresh_conversation();
-                let detail = if !short_id.is_empty() {
-                    Some(format!("({short_id})"))
-                } else {
-                    None
-                };
-                t.push_action("New conversation started", detail.as_deref());
-                t.ensure_gap();
+        if let Some((shared, _)) = self.tui {
+            let mut t = shared.lock().expect("tui lock");
+            t.reset_usage();
+            t.start_fresh_conversation();
+            let detail = if !short_id.is_empty() {
+                Some(format!("({short_id})"))
             } else {
-                if !short_id.is_empty() {
-                    say(None, &format!("✓ New conversation started ({short_id})"));
-                } else {
-                    say(None, "✓ New conversation started");
-                }
-            }
-
-            if let Some(prompt_text) = initial_prompt {
-                if let Some((shared, _)) = tui {
-                    shared.lock().expect("tui lock").push_user_prompt(
-                        &prompt_text,
-                        &[],
-                        !prompt_text.starts_with('/'),
-                    );
-                } else {
-                    say(
-                        None,
-                        &format!("{} {prompt_text}", crate::tui::arrow_glyph()),
-                    );
-                }
-                *pending_command = Some(ReplCommand::Prompt(prompt_text));
-            }
-            Flow::Continue
-        }
-        ReplCommand::Carry(note) => {
-            let shared = tui.as_ref().map(|(s, _)| s);
-            if super::session::start_over(
-                &note,
-                agent.as_mut(),
-                session_state,
-                pending_history,
-                shared,
-            )
-            .await
-            {
-                *pending_command = Some(ReplCommand::Prompt(note));
-            }
-            Flow::Continue
-        }
-        ReplCommand::Undo | ReplCommand::Retry => {
-            if let Some(text) = handle_undo(
-                matches!(cmd, ReplCommand::Retry),
-                &mut *agent,
-                session_state,
-                pending_history,
-                tui.as_ref().map(|(s, _)| s),
-            )
-            .await
-            {
-                *pending_command = Some(ReplCommand::Prompt(text));
-            }
-            Flow::Continue
-        }
-        ReplCommand::UndoPick => {
-            super::handlers::handle_undo_pick(
-                &mut *agent,
-                session_state,
-                pending_history,
-                tui.as_ref().map(|(s, _)| s),
-            )
-            .await;
-            Flow::Continue
-        }
-        ReplCommand::Copy(arg) => {
-            let messages = agent
-                .as_ref()
-                .map_or(pending_history.as_slice(), |a| a.messages());
-            super::handlers::copy_reply(messages, arg.as_deref(), tui.as_ref().map(|(s, _)| s));
-            Flow::Continue
-        }
-        ReplCommand::Export(path) => {
-            let messages = agent
-                .as_ref()
-                .map_or(pending_history.as_slice(), |a| a.messages());
-            export_conversation(
-                messages,
-                path,
-                cwd,
-                session_state.as_ref(),
-                tui.as_ref().map(|(s, _)| s),
-            );
-            Flow::Continue
-        }
-        ReplCommand::Last => {
-            let messages = agent
-                .as_ref()
-                .map_or(pending_history.as_slice(), |a| a.messages());
-            show_last_turn(messages, tui.as_ref().map(|(s, _)| s));
-            Flow::Continue
-        }
-        ReplCommand::Cd(dir) => {
-            let shared = tui.as_ref().map(|(s, _)| s);
-            let Some(arg) = dir else {
-                say(shared, &cwd.display().to_string());
-                return Ok(Flow::Continue);
+                None
             };
-            let target = match arg.strip_prefix('~') {
-                Some(rest) => match gray_core::paths::user_home() {
-                    Some(home) => home.join(rest.trim_start_matches(['/', '\\'])),
-                    None => std::path::PathBuf::from(&arg),
-                },
-                None => {
-                    let path = std::path::PathBuf::from(&arg);
-                    if path.is_absolute() {
-                        path
-                    } else {
-                        cwd.join(path)
+            t.push_action("New conversation started", detail.as_deref());
+            t.ensure_gap();
+        } else {
+            if !short_id.is_empty() {
+                say(None, &format!("✓ New conversation started ({short_id})"));
+            } else {
+                say(None, "✓ New conversation started");
+            }
+        }
+
+        if let Some(prompt_text) = initial_prompt {
+            if let Some((shared, _)) = self.tui {
+                shared.lock().expect("tui lock").push_user_prompt(
+                    &prompt_text,
+                    &[],
+                    !prompt_text.starts_with('/'),
+                );
+            } else {
+                say(
+                    None,
+                    &format!("{} {prompt_text}", crate::tui::arrow_glyph()),
+                );
+            }
+            *self.pending_command = Some(ReplCommand::Prompt(prompt_text));
+        }
+    }
+
+    fn change_directory(&self, dir: Option<String>) {
+        let shared = self.tui.as_ref().map(|(s, _)| s);
+        let Some(arg) = dir else {
+            say(shared, &self.cwd.display().to_string());
+            return;
+        };
+        let target = match arg.strip_prefix('~') {
+            Some(rest) => match gray_core::paths::user_home() {
+                Some(home) => home.join(rest.trim_start_matches(['/', '\\'])),
+                None => std::path::PathBuf::from(&arg),
+            },
+            None => {
+                let path = std::path::PathBuf::from(&arg);
+                if path.is_absolute() {
+                    path
+                } else {
+                    self.cwd.join(path)
+                }
+            }
+        };
+        let target = target.canonicalize().unwrap_or(target);
+        if !target.is_dir() {
+            say_err(shared, &format!("not a directory: {}", target.display()));
+            return;
+        }
+        match crate::host::request_cwd(target.clone()) {
+            Ok(()) => say(shared, &format!("moving to {}…", target.display())),
+            Err(e) => say_err(shared, &e),
+        }
+    }
+
+    async fn fork(&mut self) {
+        let shared = self.tui.as_ref().map(|(s, _)| s);
+        let messages = self.messages().to_vec();
+        if messages.is_empty() {
+            say(shared, "nothing to fork (no conversation yet)");
+            return;
+        }
+        let mut forked = None;
+        super::session::ensure_session_state(&mut forked, self.config, self.cwd).await;
+        let saved = match forked.as_ref() {
+            Some(state) => {
+                let mut saved = Ok(());
+                for message in &messages {
+                    if let Err(e) = state.store.append(&state.session_id, message).await {
+                        saved = Err(e.to_string());
+                        break;
                     }
                 }
-            };
-            let target = target.canonicalize().unwrap_or(target);
-            if !target.is_dir() {
-                say_err(shared, &format!("not a directory: {}", target.display()));
-                return Ok(Flow::Continue);
+                saved
             }
-            match crate::host::request_cwd(target.clone()) {
-                Ok(()) => say(shared, &format!("moving to {}…", target.display())),
-                Err(e) => say_err(shared, &e),
+            None => Err("no session storage available".to_string()),
+        };
+        if let Err(e) = saved {
+            if self.session_state.is_some() {
+                super::session::ensure_session_state(self.session_state, self.config, self.cwd)
+                    .await;
             }
-            Flow::Continue
+            say_err(shared, &format!("fork failed: {e}"));
+            return;
         }
-        ReplCommand::Find(query) => {
-            let messages = agent
-                .as_ref()
-                .map_or(pending_history.as_slice(), |a| a.messages());
-            find_in_transcript(messages, query.as_deref(), tui.as_ref().map(|(s, _)| s));
-            Flow::Continue
-        }
-        ReplCommand::Effort(level) => {
-            handle_effort(
-                config,
-                cwd,
-                level,
-                &mut *agent,
-                tui.as_ref().map(|(s, _)| s),
-                session_state.as_ref().map(|s| s.session_id.as_str()),
-                &mut *hide_thinking,
-            )
-            .await;
-            Flow::Continue
-        }
-        ReplCommand::Theme(arg) => {
-            run_theme(tui.as_ref().map(|(s, _)| s), arg);
-            Flow::Continue
-        }
-        ReplCommand::Fork => {
-            let shared = tui.as_ref().map(|(s, _)| s);
-            let messages = agent
-                .as_ref()
-                .map_or(pending_history.as_slice(), |a| a.messages())
-                .to_vec();
-            if messages.is_empty() {
-                say(shared, "nothing to fork (no conversation yet)");
-                return Ok(Flow::Continue);
+        *self.session_state = forked;
+        let Some(state) = self.session_state.as_ref() else {
+            return;
+        };
+        let sid = state.session_id.as_str();
+        if let Some(agent) = self.agent.as_ref() {
+            agent.repin_session_id(sid);
+            if shared.is_some() {
+                crate::host::set_background_source(Some((
+                    agent.executor_handle(),
+                    super::jobs::session_ctx(self.cwd, Some(sid)),
+                    agent.hooks().to_vec(),
+                )));
             }
-            let mut forked = None;
-            super::session::ensure_session_state(&mut forked, config, cwd).await;
-            let saved = match forked.as_ref() {
-                Some(state) => {
-                    let mut saved = Ok(());
-                    for message in &messages {
-                        if let Err(e) = state.store.append(&state.session_id, message).await {
-                            saved = Err(e.to_string());
-                            break;
+        }
+        let short_id = crate::resume::short_id(&state.session_id);
+        if let Some(shared) = shared {
+            crate::host::set_live_session(Some(sid));
+            let mut t = shared.lock().expect("tui lock");
+            t.push_action("Forked into a new session", Some(&format!("({short_id})")));
+            t.ensure_gap();
+        } else {
+            say(None, &format!("✓ Forked into a new session ({short_id})"));
+        }
+    }
+
+    fn jobs(&self) -> anyhow::Result<()> {
+        let tui_shared = self.tui.as_ref().map(|(s, _)| s);
+        let sid = self.session_state.as_ref().map(|s| s.session_id.as_str());
+        let ctx = super::jobs::session_ctx(self.cwd, sid);
+        let home = crate::setup::gray_home()?;
+        let exec = self.agent.as_ref().map(|a| a.executor_handle());
+        let hooks = self
+            .agent
+            .as_ref()
+            .map(|a| a.hooks().to_vec())
+            .unwrap_or_default();
+        super::jobs::show(tui_shared, &home, exec, &hooks, ctx);
+        Ok(())
+    }
+
+    async fn provider_command(
+        &mut self,
+        cmd: String,
+        argv: Vec<String>,
+        raw: String,
+        provider_id: String,
+    ) {
+        *self.pending_command = Some(
+            match super::plugin_cmds::provider_command_outcome(&provider_id, &cmd, argv, Some(raw))
+                .await
+            {
+                Some(CommandOutcome::HostPicker { kind, arg, .. }) if kind == "model" => {
+                    ReplCommand::ModelPanes(Some(arg))
+                }
+                Some(CommandOutcome::Prompt(prompt)) => ReplCommand::Prompt(prompt),
+                Some(CommandOutcome::Panel(_))
+                | Some(CommandOutcome::Picker(_))
+                | Some(CommandOutcome::HostPicker { .. })
+                | Some(CommandOutcome::Terminal { .. })
+                | None => ReplCommand::ProviderLogin(provider_id),
+                Some(CommandOutcome::Say(text)) => {
+                    say(self.tui.as_ref().map(|(s, _)| s), &text);
+                    return;
+                }
+                Some(CommandOutcome::Card { spec, .. }) => {
+                    super::say_spec_card(self.tui.as_ref().map(|(s, _)| s), &spec);
+                    return;
+                }
+            },
+        );
+    }
+
+    async fn provider_login(&mut self, id: String) {
+        if crate::stdio::is_active() {
+            say(
+                self.tui.as_ref().map(|(s, _)| s),
+                "provider sign-in needs Gray in a terminal: sign in there once, then choose the model here",
+            );
+            return;
+        }
+        let preselect = Some(id);
+        let bg = self
+            .tui
+            .as_ref()
+            .map(|(shared, _)| shared.lock().expect("tui lock").snapshot());
+        let result = with_modal_sync(self.tui.as_ref().map(|(s, _)| s), || {
+            crate::setup::run_connect_modal_for(self.config, bg.as_ref(), preselect.as_deref())
+        });
+        match result {
+            Ok(crate::setup::ConnectOutcome::Connected) => {
+                *self.unconfigured = false;
+                push_provider_connected(self.config, self.tui, Some(self.hide_thinking));
+                super::handlers::switch_agent_model(
+                    self.agent,
+                    self.config,
+                    self.cwd,
+                    self.session_state.as_ref().map(|s| s.session_id.as_str()),
+                    self.tui.as_ref().map(|(s, _)| s),
+                )
+                .await;
+            }
+
+            Ok(crate::setup::ConnectOutcome::Removed(name)) => {
+                reload_agent(
+                    self.agent,
+                    self.config,
+                    self.cwd,
+                    self.session_state.as_ref().map(|s| s.session_id.as_str()),
+                    self.tui.as_ref().map(|(s, _)| s),
+                )
+                .await;
+                say(
+                    self.tui.as_ref().map(|(s, _)| s),
+                    &format!("removed {name}"),
+                );
+            }
+            Ok(crate::setup::ConnectOutcome::Dismissed) => {
+                if let Some((shared, _)) = self.tui {
+                    let mut t = shared.lock().expect("tui lock");
+
+                    t.ensure_gap();
+                    let _ = t.draw();
+                }
+            }
+            Err(e) => {
+                super::notice::tell(
+                    self.tui.as_ref().map(|(shared, _)| shared),
+                    "Provider error",
+                    &e.to_string(),
+                    true,
+                    &format!("provider error: {e}"),
+                );
+            }
+        }
+    }
+
+    async fn plugins(&self) {
+        let tui_shared = self.tui.as_ref().map(|(s, _)| s);
+        if tui_shared.is_none() {
+            say(tui_shared, &crate::plugin_status::table().await);
+        } else {
+            let bg = tui_shared.map(|s| s.lock().expect("tui lock").snapshot());
+            let changed = with_modal_sync(tui_shared, || {
+                crate::setup::run_plugins_manager(bg.as_ref())
+            });
+            match changed {
+                Ok(true) => say(tui_shared, "plugins updated"),
+                Ok(false) => {
+                    if let Some(shared) = tui_shared {
+                        let mut t = shared.lock().expect("tui lock");
+                        if !t.retract_slash_echo("/plugins") {
+                            let _ = t.draw();
                         }
                     }
-                    saved
                 }
-                None => Err("no session storage available".to_string()),
-            };
-            if let Err(e) = saved {
-                if session_state.is_some() {
-                    super::session::ensure_session_state(session_state, config, cwd).await;
-                }
-                say_err(shared, &format!("fork failed: {e}"));
-                return Ok(Flow::Continue);
+                Err(e) => say_err(tui_shared, &format!("plugins manager failed: {e}")),
             }
-            *session_state = forked;
-            let Some(state) = session_state.as_ref() else {
-                return Ok(Flow::Continue);
-            };
-            let sid = state.session_id.as_str();
-            if let Some(agent) = agent.as_ref() {
-                agent.repin_session_id(sid);
-                if shared.is_some() {
-                    crate::host::set_background_source(Some((
-                        agent.executor_handle(),
-                        super::jobs::session_ctx(cwd, Some(sid)),
-                        agent.hooks().to_vec(),
-                    )));
-                }
-            }
-            let short_id = crate::resume::short_id(&state.session_id);
-            if let Some(shared) = shared {
-                crate::host::set_live_session(Some(sid));
-                let mut t = shared.lock().expect("tui lock");
-                t.push_action("Forked into a new session", Some(&format!("({short_id})")));
-                t.ensure_gap();
-            } else {
-                say(None, &format!("✓ Forked into a new session ({short_id})"));
-            }
-            Flow::Continue
         }
-        ReplCommand::Redo => {
-            handle_redo(
-                &mut *agent,
-                session_state,
-                pending_history,
-                tui.as_ref().map(|(s, _)| s),
-            )
-            .await;
-            Flow::Continue
-        }
-        ReplCommand::Compact(instructions) => {
-            handle_compact(
-                config,
-                cwd,
-                instructions,
-                &mut *agent,
-                &mut *session_state,
-                pending_history,
-                tui.as_ref().map(|(s, _)| s),
-            )
-            .await;
-            Flow::Continue
-        }
-        ReplCommand::ContextWindow(val) => {
-            handle_context_window(config, cwd, agent, val, tui.as_ref().map(|(s, _)| s)).await;
-            if let Some(agent) = agent.as_mut()
-                && !config.bare
-            {
-                crate::sync_context_budget(agent, config);
-            }
-            Flow::Continue
-        }
-        ReplCommand::Settings => {
-            crate::settings::run_settings_picker(tui.as_ref().map(|(s, _)| s), cwd);
-            Flow::Continue
-        }
-        ReplCommand::Jobs => {
-            let tui_shared = tui.as_ref().map(|(s, _)| s);
-            let sid = session_state.as_ref().map(|s| s.session_id.as_str());
-            let ctx = super::jobs::session_ctx(cwd, sid);
-            let home = crate::setup::gray_home()?;
-            let exec = agent.as_ref().map(|a| a.executor_handle());
-            let hooks = agent
-                .as_ref()
-                .map(|a| a.hooks().to_vec())
-                .unwrap_or_default();
-            super::jobs::show(tui_shared, &home, exec, &hooks, ctx);
-            Flow::Continue
-        }
+    }
 
-        ReplCommand::Update(arg) => {
-            if arg.as_deref().map(str::trim) == Some("everything") {
-                *pending_command = Some(ReplCommand::Unknown("/qol update".to_string()));
-            } else {
-                super::maintenance::handle_update(tui, arg).await;
-            }
-            Flow::Continue
-        }
+    fn messages(&self) -> &[Message] {
+        self.agent
+            .as_ref()
+            .map_or(self.pending_history.as_slice(), |a| a.messages())
+    }
 
-        ReplCommand::Restart => {
-            super::maintenance::handle_restart(tui).await;
-            Flow::Continue
-        }
-
-        ReplCommand::Reload => {
-            super::customize::handle_reload(tui.as_ref().map(|(s, _)| s));
-            Flow::Continue
-        }
-        ReplCommand::ProviderCommand {
-            cmd,
-            argv,
-            raw,
-            provider_id,
-        } => {
-            *pending_command = Some(
-                match super::plugin_cmds::provider_command_outcome(
-                    &provider_id,
-                    &cmd,
-                    argv,
-                    Some(raw),
-                )
-                .await
-                {
-                    Some(CommandOutcome::HostPicker { kind, arg, .. }) if kind == "model" => {
-                        ReplCommand::ModelPanes(Some(arg))
+    async fn prepare_plugin_agent(&mut self) -> bool {
+        if self.agent.is_none() && self.config.model.is_some() {
+            super::session::ensure_session_state(self.session_state, self.config, self.cwd).await;
+            let sid = self.session_state.as_ref().map(|s| s.session_id.as_str());
+            match build_agent(self.config, self.cwd, sid).await {
+                Ok(built) => {
+                    if self.tui.is_some() || crate::stdio::is_active() {
+                        crate::host::set_live_session(sid);
+                        crate::host::set_live_provider(Some(built.provider_handle()));
                     }
-                    Some(CommandOutcome::Prompt(prompt)) => ReplCommand::Prompt(prompt),
-                    Some(CommandOutcome::Panel(_))
-                    | Some(CommandOutcome::Picker(_))
-                    | Some(CommandOutcome::HostPicker { .. })
-                    | Some(CommandOutcome::Terminal { .. })
-                    | None => ReplCommand::ProviderLogin(provider_id),
-                    Some(CommandOutcome::Say(text)) => {
-                        say(tui.as_ref().map(|(s, _)| s), &text);
-                        return Ok(Flow::Continue);
-                    }
-                    Some(CommandOutcome::Card { spec, .. }) => {
-                        super::say_spec_card(tui.as_ref().map(|(s, _)| s), &spec);
-                        return Ok(Flow::Continue);
-                    }
-                },
-            );
-            Flow::Continue
-        }
-        ReplCommand::ProviderLogin(id) => {
-            if crate::stdio::is_active() {
-                say(
-                    tui.as_ref().map(|(s, _)| s),
-                    "provider sign-in needs Gray in a terminal: sign in there once, then choose the model here",
-                );
-                return Ok(Flow::Continue);
-            }
-            let preselect = Some(id);
-            let bg = tui
-                .as_ref()
-                .map(|(shared, _)| shared.lock().expect("tui lock").snapshot());
-            let result = with_modal_sync(tui.as_ref().map(|(s, _)| s), || {
-                crate::setup::run_connect_modal_for(config, bg.as_ref(), preselect.as_deref())
-            });
-            match result {
-                Ok(crate::setup::ConnectOutcome::Connected) => {
-                    *unconfigured = false;
-                    push_provider_connected(config, tui, Some(&mut *hide_thinking));
-                    super::handlers::switch_agent_model(
-                        &mut *agent,
-                        config,
-                        cwd,
-                        session_state.as_ref().map(|s| s.session_id.as_str()),
-                        tui.as_ref().map(|(s, _)| s),
-                    )
-                    .await;
-                }
-
-                Ok(crate::setup::ConnectOutcome::Removed(name)) => {
-                    reload_agent(
-                        &mut *agent,
-                        config,
-                        cwd,
-                        session_state.as_ref().map(|s| s.session_id.as_str()),
-                        tui.as_ref().map(|(s, _)| s),
-                    )
-                    .await;
-                    say(tui.as_ref().map(|(s, _)| s), &format!("removed {name}"));
-                }
-                Ok(crate::setup::ConnectOutcome::Dismissed) => {
-                    if let Some((shared, _)) = tui {
-                        let mut t = shared.lock().expect("tui lock");
-
-                        t.ensure_gap();
-                        let _ = t.draw();
-                    }
+                    *self.agent = Some(
+                        built.with_messages(super::take_pending_history(self.pending_history)),
+                    );
                 }
                 Err(e) => {
-                    super::notice::tell(
-                        tui.as_ref().map(|(shared, _)| shared),
-                        "Provider error",
-                        &e.to_string(),
-                        true,
-                        &format!("provider error: {e}"),
-                    );
+                    say(self.tui.as_ref().map(|(s, _)| s), &format!("{e:#}"));
+                    return false;
                 }
             }
-            Flow::Continue
         }
-        ReplCommand::Plugin(raw) => {
-            handle_plugin_command(&raw, tui.as_ref().map(|(s, _)| s)).await;
-            Flow::Continue
+        if let Some(a) = self.agent.as_ref() {
+            super::session::ensure_session_state(self.session_state, self.config, self.cwd).await;
+            if let Some(state) = self.session_state.as_ref() {
+                a.repin_session_id(state.session_id.as_str());
+            }
         }
-        ReplCommand::Plugins => {
-            let tui_shared = tui.as_ref().map(|(s, _)| s);
-            if tui_shared.is_none() {
-                say(tui_shared, &crate::plugin_status::table().await);
-            } else {
-                let bg = tui_shared.map(|s| s.lock().expect("tui lock").snapshot());
-                let changed = with_modal_sync(tui_shared, || {
-                    crate::setup::run_plugins_manager(bg.as_ref())
-                });
-                match changed {
-                    Ok(true) => say(tui_shared, "plugins updated"),
-                    Ok(false) => {
-                        if let Some(shared) = tui_shared {
-                            let mut t = shared.lock().expect("tui lock");
-                            if !t.retract_slash_echo("/plugins") {
-                                let _ = t.draw();
-                            }
-                        }
-                    }
-                    Err(e) => say_err(tui_shared, &format!("plugins manager failed: {e}")),
-                }
-            }
-            Flow::Continue
+        true
+    }
+
+    async fn run_slash(&mut self, cmd: String) {
+        if !self.prepare_plugin_agent().await {
+            return;
         }
-        ReplCommand::Unknown(cmd) => {
-            if agent.is_none() && config.model.is_some() {
-                super::session::ensure_session_state(session_state, config, cwd).await;
-                let sid = session_state.as_ref().map(|s| s.session_id.as_str());
-                match build_agent(config, cwd, sid).await {
-                    Ok(built) => {
-                        if tui.is_some() || crate::stdio::is_active() {
-                            crate::host::set_live_session(sid);
-                            crate::host::set_live_provider(Some(built.provider_handle()));
-                        }
-                        *agent =
-                            Some(built.with_messages(super::take_pending_history(pending_history)));
-                    }
-                    Err(e) => {
-                        say(tui.as_ref().map(|(s, _)| s), &format!("{e:#}"));
-                        return Ok(Flow::Continue);
-                    }
-                }
+        let hooks: Vec<Arc<dyn PluginHooks>> = self
+            .agent
+            .as_ref()
+            .map(|a| a.hooks().to_vec())
+            .unwrap_or_default();
+        let Some((name, argv, raw)) = split_plugin_command(&cmd) else {
+            say(
+                self.tui.as_ref().map(|(s, _)| s),
+                "invalid plugin command: check quotes and escapes",
+            );
+            return;
+        };
+        let mut handled = name == "/btw" && super::key_watcher::is_turn_local_command(&cmd, &hooks);
+        let label = format!("Running {name}");
+        let mut outcome = match super::with_busy(
+            self.tui.as_ref().map(|(s, _)| s),
+            &label,
+            self.cwd,
+            run_plugin_command(&hooks, &name, argv.clone(), Some(raw.clone())),
+        )
+        .await
+        {
+            Some(outcome) => outcome,
+            None => {
+                say(self.tui.as_ref().map(|(s, _)| s), "cancelled");
+                return;
             }
-            if let Some(a) = agent.as_ref() {
-                super::session::ensure_session_state(session_state, config, cwd).await;
-                if let Some(state) = session_state.as_ref() {
-                    a.repin_session_id(state.session_id.as_str());
-                }
-            }
-            let hooks: Vec<Arc<dyn PluginHooks>> = agent
-                .as_ref()
-                .map(|a| a.hooks().to_vec())
-                .unwrap_or_default();
-            let Some((name, argv, raw)) = split_plugin_command(&cmd) else {
-                say(
-                    tui.as_ref().map(|(s, _)| s),
-                    "invalid plugin command: check quotes and escapes",
-                );
-                return Ok(Flow::Continue);
-            };
-            let mut handled =
-                name == "/btw" && super::key_watcher::is_turn_local_command(&cmd, &hooks);
-            let label = format!("Running {name}");
-            let mut outcome = match super::with_busy(
-                tui.as_ref().map(|(s, _)| s),
-                &label,
-                cwd,
-                run_plugin_command(&hooks, &name, argv.clone(), Some(raw.clone())),
+        };
+        if matches!(
+            outcome,
+            Some(
+                CommandOutcome::Panel(_)
+                    | CommandOutcome::Picker(_)
+                    | CommandOutcome::HostPicker { .. }
             )
-            .await
-            {
-                Some(outcome) => outcome,
-                None => {
-                    say(tui.as_ref().map(|(s, _)| s), "cancelled");
-                    return Ok(Flow::Continue);
-                }
-            };
-            if matches!(
-                outcome,
-                Some(
-                    CommandOutcome::Panel(_)
-                        | CommandOutcome::Picker(_)
-                        | CommandOutcome::HostPicker { .. }
-                )
-            ) && let Some((shared, _)) = tui.as_ref()
-            {
-                shared
-                    .lock()
-                    .expect("tui lock")
-                    .retract_slash_echo(cmd.trim());
-            }
-            while let Some(oc) = outcome.take() {
-                match oc {
-                    CommandOutcome::Say(text) => {
-                        say(tui.as_ref().map(|(s, _)| s), &text);
-                    }
-
-                    CommandOutcome::Card { spec, .. } => {
-                        super::say_spec_card(tui.as_ref().map(|(s, _)| s), &spec);
-                    }
-
-                    CommandOutcome::Prompt(prompt) => {
-                        *pending_command = Some(ReplCommand::Prompt(
-                            crate::composer::transcript::command_prompt(&cmd, &prompt),
-                        ));
-                    }
-
-                    CommandOutcome::HostPicker { kind, arg, .. } if kind == "model" => {
-                        *pending_command = Some(ReplCommand::ModelPanes(Some(arg)));
-                    }
-
-                    CommandOutcome::HostPicker { kind, arg, .. } if kind == "slash" => {
-                        let typed =
-                            |note: String| crate::composer::transcript::command_prompt(&cmd, &note);
-                        *pending_command = Some(match super::parse_command(&arg) {
-                            ReplCommand::Carry(note) => ReplCommand::Carry(typed(note)),
-                            ReplCommand::New(note) => ReplCommand::New(note.map(typed)),
-                            command => command,
-                        });
-                    }
-
-                    CommandOutcome::Terminal {
-                        argv: cmd_argv,
-                        text,
-                    } => {
-                        let shared = tui.as_ref().map(|(s, _)| s);
-                        use std::io::IsTerminal as _;
-                        match cmd_argv.split_first() {
-                            Some((prog, rest))
-                                if std::io::stdin().is_terminal()
-                                    && std::io::stdout().is_terminal() =>
-                            {
-                                let before = gray_core::paths::gray_home()
-                                    .map(|h| crate::plugin_cli::installed_names(&h));
-                                let modal =
-                                    shared.is_some() && rest.iter().any(|a| a == "--gray-modal");
-                                let bg = modal
-                                    .then(|| shared.map(|s| s.lock().expect("tui lock").snapshot()))
-                                    .flatten();
-                                let status = if modal {
-                                    with_modal_sync(shared, || {
-                                        super::maintenance::run_modal_child(prog, rest, bg.as_ref())
-                                    })
-                                } else {
-                                    with_modal_sync(shared, || {
-                                        super::maintenance::with_terminal(shared, || {
-                                            let mut child = std::process::Command::new(prog);
-                                            child.args(rest).env(
-                                                "GRAY_MODAL_THEME",
-                                                super::maintenance::modal_theme_env(),
-                                            );
-                                            if let Ok(exe) = crate::update::exe_watch::on_disk_exe()
-                                            {
-                                                child.env("GRAY_EXE", exe);
-                                            }
-                                            child.status()
-                                        })
-                                    })
-                                };
-                                match status {
-                                    Ok(s) if s.success() => {}
-                                    Ok(s) => say(shared, &format!("{name} exited: {s}")),
-                                    Err(e) => say(shared, &format!("{name}: {e}")),
-                                }
-                                if gray_core::paths::gray_home()
-                                    .map(|h| crate::plugin_cli::installed_names(&h))
-                                    != before
-                                {
-                                    let sid = session_state.as_ref().map(|s| s.session_id.as_str());
-                                    if reload_agent(agent, config, cwd, sid, shared).await {
-                                        say(shared, "plugins changed, reloaded");
-                                    }
-                                }
-                                let pending = crate::session_store::default_root()
-                                    .and_then(|r| r.parent().map(|h| h.join("pending-resume")));
-                                if let Some(path) = pending
-                                    && let Ok(sid) = std::fs::read_to_string(&path)
-                                {
-                                    let _ = std::fs::remove_file(&path);
-                                    let sid = sid.trim().to_string();
-                                    if !sid.is_empty() {
-                                        handle_resume(
-                                            config,
-                                            cwd,
-                                            ResumeArgs {
-                                                target: Some(sid),
-                                                last: false,
-                                                all: true,
-                                                window: None,
-                                            },
-                                            &mut *agent,
-                                            &mut *session_state,
-                                            &mut *session_totals,
-                                            tui.as_ref().map(|(s, _)| s),
-                                            &mut *hide_thinking,
-                                        )
-                                        .await;
-                                    }
-                                }
-                            }
-                            _ => say(
-                                shared,
-                                &text.unwrap_or_else(|| {
-                                    format!("{name} needs an interactive terminal")
-                                }),
-                            ),
-                        }
-                    }
-
-                    CommandOutcome::HostPicker { kind, text, .. } if kind == "theme" => {
-                        let tui_shared = tui.as_ref().map(|(s, _)| s);
-                        if let Some(shared) = tui_shared {
-                            theme_picker(shared);
-                        } else if let Some(text) = text {
-                            say(None, &text);
-                        }
-                    }
-
-                    CommandOutcome::HostPicker { kind, arg, text } if kind == "action" => {
-                        composer_action(tui.as_ref().map(|(s, _)| s), &arg, text);
-                    }
-
-                    CommandOutcome::HostPicker { kind, text, .. } => {
-                        let msg = text.unwrap_or_else(|| format!("unknown host picker `{kind}`"));
-                        say(tui.as_ref().map(|(s, _)| s), &msg);
-                    }
-
-                    CommandOutcome::Panel(spec) => {
-                        let tui_shared = tui.as_ref().map(|(s, _)| s);
-                        if let Some(shared) = tui_shared {
-                            let pages = super::pager::pages_from_spec(&spec);
-                            if pages.is_empty() {
-                                say_lines(tui_shared, super::pager::spec_lines(&spec));
-                            } else {
-                                let bg = shared.lock().expect("tui lock").snapshot();
-                                let mut refresh: Option<
-                                    Box<dyn FnMut() -> Vec<super::pager::PagerPage>>,
-                                > = spec.refreshable.then(|| {
-                                    let hooks = hooks.clone();
-                                    let name = name.clone();
-                                    let argv = argv.clone();
-                                    let raw = raw.clone();
-                                    Box::new(move || {
-                                        let out = tokio::task::block_in_place(|| {
-                                            tokio::runtime::Handle::current().block_on(
-                                                run_plugin_command(
-                                                    &hooks,
-                                                    &name,
-                                                    argv.clone(),
-                                                    Some(raw.clone()),
-                                                ),
-                                            )
-                                        });
-                                        super::pager::pages_from_outcome(out)
-                                    })
-                                        as Box<dyn FnMut() -> Vec<super::pager::PagerPage>>
-                                });
-                                let r = {
-                                    let refresh = refresh.as_deref_mut();
-                                    with_modal_sync(tui_shared, move || {
-                                        super::pager::run_pager(pages, refresh, &bg, false)
-                                    })
-                                };
-                                if r.is_err() {
-                                    say_lines(tui_shared, super::pager::spec_lines(&spec));
-                                }
-                            }
-                        } else if crate::stdio::is_active() {
-                            let base_argv = super::picker::strip_pick_argv(&argv);
-                            crate::stdio::emit_panel(&name, &base_argv, &spec);
-                        } else {
-                            say_lines(None, super::pager::spec_lines(&spec));
-                        }
-                    }
-
-                    CommandOutcome::Picker(spec) => {
-                        let tui_shared = tui.as_ref().map(|(s, _)| s);
-                        if let Some(shared) = tui_shared {
-                            if spec.items.is_empty() {
-                                say_lines(tui_shared, super::picker::spec_lines(&spec));
-                            } else {
-                                match super::picker::run_spec_picker(shared, &spec) {
-                                    Ok(Some(id)) => {
-                                        let picked = super::picker::pick_argv(&argv, &id);
-                                        let picked_raw =
-                                            format!("{raw} --pick {id}").trim_start().to_string();
-                                        outcome = super::with_busy(
-                                            tui_shared,
-                                            &label,
-                                            cwd,
-                                            run_plugin_command(
-                                                &hooks,
-                                                &name,
-                                                picked.clone(),
-                                                Some(picked_raw),
-                                            ),
-                                        )
-                                        .await
-                                        .flatten();
-                                    }
-                                    Ok(None) => {}
-                                    Err(_) => {
-                                        say_lines(tui_shared, super::picker::spec_lines(&spec));
-                                    }
-                                }
-                            }
-                        } else if crate::stdio::is_active() && !spec.items.is_empty() {
-                            let base_argv = super::picker::strip_pick_argv(&argv);
-                            crate::stdio::emit_picker(&name, &base_argv, &spec);
-                        } else {
-                            say_lines(None, super::picker::spec_lines(&spec));
-                        }
-                    }
-                }
-                handled = true;
-            }
-            if !handled {
-                match super::with_busy(
-                    tui.as_ref().map(|(s, _)| s),
-                    &label,
-                    cwd,
-                    crate::plugin_cli::capture_slash(name.trim_start_matches('/'), &argv),
-                )
-                .await
-                {
-                    None => {
-                        say(tui.as_ref().map(|(s, _)| s), "cancelled");
-                    }
-                    Some(Ok(Some(text))) => {
-                        say(tui.as_ref().map(|(s, _)| s), text.trim_end());
-                        handled = true;
-                    }
-                    Some(Err(e)) => {
-                        say(
-                            tui.as_ref().map(|(s, _)| s),
-                            &format!("plugin command failed: {e}"),
-                        );
-                        handled = true;
-                    }
-                    Some(Ok(None)) => {}
-                }
-            }
-            if !handled {
-                say(
-                    tui.as_ref().map(|(s, _)| s),
-                    &format!("unknown command '{cmd}' — type /help for available commands"),
-                );
-            }
-            Flow::Continue
+        ) && let Some((shared, _)) = self.tui.as_ref()
+        {
+            shared
+                .lock()
+                .expect("tui lock")
+                .retract_slash_echo(cmd.trim());
         }
-    })
+
+        let invocation = SlashInvocation {
+            hooks,
+            name,
+            argv,
+            raw,
+            label,
+        };
+        while let Some(oc) = outcome.take() {
+            outcome = self.apply_outcome(&cmd, &invocation, oc).await;
+            handled = true;
+        }
+        if !handled {
+            self.fallback(&cmd, &invocation).await;
+        }
+    }
+
+    async fn apply_outcome(
+        &mut self,
+        cmd: &str,
+        invocation: &SlashInvocation,
+        oc: CommandOutcome,
+    ) -> Option<CommandOutcome> {
+        match oc {
+            CommandOutcome::Say(text) => {
+                say(self.tui.as_ref().map(|(s, _)| s), &text);
+            }
+
+            CommandOutcome::Card { spec, .. } => {
+                super::say_spec_card(self.tui.as_ref().map(|(s, _)| s), &spec);
+            }
+
+            CommandOutcome::Prompt(prompt) => {
+                *self.pending_command = Some(ReplCommand::Prompt(
+                    crate::composer::transcript::command_prompt(cmd, &prompt),
+                ));
+            }
+
+            CommandOutcome::HostPicker { kind, arg, .. } if kind == "model" => {
+                *self.pending_command = Some(ReplCommand::ModelPanes(Some(arg)));
+            }
+
+            CommandOutcome::HostPicker { kind, arg, .. } if kind == "slash" => {
+                let typed = |note: String| crate::composer::transcript::command_prompt(cmd, &note);
+                *self.pending_command = Some(match super::parse_command(&arg) {
+                    ReplCommand::Carry(note) => ReplCommand::Carry(typed(note)),
+                    ReplCommand::New(note) => ReplCommand::New(note.map(typed)),
+                    command => command,
+                });
+            }
+
+            CommandOutcome::Terminal {
+                argv: cmd_argv,
+                text,
+            } => self.run_terminal(&invocation.name, cmd_argv, text).await,
+            CommandOutcome::HostPicker { kind, text, .. } if kind == "theme" => {
+                let tui_shared = self.tui.as_ref().map(|(s, _)| s);
+                if let Some(shared) = tui_shared {
+                    theme_picker(shared);
+                } else if let Some(text) = text {
+                    say(None, &text);
+                }
+            }
+
+            CommandOutcome::HostPicker { kind, arg, text } if kind == "action" => {
+                composer_action(self.tui.as_ref().map(|(s, _)| s), &arg, text);
+            }
+
+            CommandOutcome::HostPicker { kind, text, .. } => {
+                let msg = text.unwrap_or_else(|| format!("unknown host picker `{kind}`"));
+                say(self.tui.as_ref().map(|(s, _)| s), &msg);
+            }
+
+            CommandOutcome::Panel(spec) => self.show_panel(invocation, spec),
+            CommandOutcome::Picker(spec) => return self.pick(invocation, spec).await,
+        }
+        None
+    }
+
+    async fn run_terminal(&mut self, name: &str, cmd_argv: Vec<String>, text: Option<String>) {
+        let shared = self.tui.as_ref().map(|(s, _)| s);
+        use std::io::IsTerminal as _;
+        match cmd_argv.split_first() {
+            Some((prog, rest))
+                if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() =>
+            {
+                let before =
+                    gray_core::paths::gray_home().map(|h| crate::plugin_cli::installed_names(&h));
+                let modal = shared.is_some() && rest.iter().any(|a| a == "--gray-modal");
+                let bg = modal
+                    .then(|| shared.map(|s| s.lock().expect("tui lock").snapshot()))
+                    .flatten();
+                let status = if modal {
+                    with_modal_sync(shared, || {
+                        super::maintenance::run_modal_child(prog, rest, bg.as_ref())
+                    })
+                } else {
+                    with_modal_sync(shared, || {
+                        super::maintenance::with_terminal(shared, || {
+                            let mut child = std::process::Command::new(prog);
+                            child
+                                .args(rest)
+                                .env("GRAY_MODAL_THEME", super::maintenance::modal_theme_env());
+                            if let Ok(exe) = crate::update::exe_watch::on_disk_exe() {
+                                child.env("GRAY_EXE", exe);
+                            }
+                            child.status()
+                        })
+                    })
+                };
+                match status {
+                    Ok(s) if s.success() => {}
+                    Ok(s) => say(shared, &format!("{name} exited: {s}")),
+                    Err(e) => say(shared, &format!("{name}: {e}")),
+                }
+                if gray_core::paths::gray_home().map(|h| crate::plugin_cli::installed_names(&h))
+                    != before
+                {
+                    let sid = self.session_state.as_ref().map(|s| s.session_id.as_str());
+                    if reload_agent(self.agent, self.config, self.cwd, sid, shared).await {
+                        say(shared, "plugins changed, reloaded");
+                    }
+                }
+                self.resume_pending().await;
+            }
+            _ => say(
+                shared,
+                &text.unwrap_or_else(|| format!("{name} needs an interactive terminal")),
+            ),
+        }
+    }
+
+    async fn resume_pending(&mut self) {
+        let pending = gray_sessions::session_store::default_root()
+            .and_then(|r| r.parent().map(|h| h.join("pending-resume")));
+        if let Some(path) = pending
+            && let Ok(sid) = std::fs::read_to_string(&path)
+        {
+            let _ = std::fs::remove_file(&path);
+            let sid = sid.trim().to_string();
+            if !sid.is_empty() {
+                handle_resume(
+                    self.config,
+                    self.cwd,
+                    ResumeArgs {
+                        target: Some(sid),
+                        last: false,
+                        all: true,
+                        window: None,
+                    },
+                    self.agent,
+                    self.session_state,
+                    self.session_totals,
+                    self.tui.as_ref().map(|(s, _)| s),
+                    self.hide_thinking,
+                )
+                .await;
+            }
+        }
+    }
+
+    fn show_panel(&self, invocation: &SlashInvocation, spec: gray_core::agent::PanelSpec) {
+        let SlashInvocation {
+            hooks,
+            name,
+            argv,
+            raw,
+            ..
+        } = invocation;
+        let tui_shared = self.tui.as_ref().map(|(s, _)| s);
+        if let Some(shared) = tui_shared {
+            let pages = super::pager::pages_from_spec(&spec);
+            if pages.is_empty() {
+                say_lines(tui_shared, super::pager::spec_lines(&spec));
+            } else {
+                let bg = shared.lock().expect("tui lock").snapshot();
+                let mut refresh: Option<Box<dyn FnMut() -> Vec<super::pager::PagerPage>>> =
+                    spec.refreshable.then(|| {
+                        let hooks = hooks.clone();
+                        let name = name.clone();
+                        let argv = argv.clone();
+                        let raw = raw.clone();
+                        Box::new(move || {
+                            let out = tokio::task::block_in_place(|| {
+                                tokio::runtime::Handle::current().block_on(run_plugin_command(
+                                    &hooks,
+                                    &name,
+                                    argv.clone(),
+                                    Some(raw.clone()),
+                                ))
+                            });
+                            super::pager::pages_from_outcome(out)
+                        })
+                            as Box<dyn FnMut() -> Vec<super::pager::PagerPage>>
+                    });
+                let r = {
+                    let refresh = refresh.as_deref_mut();
+                    with_modal_sync(tui_shared, move || {
+                        super::pager::run_pager(pages, refresh, &bg, false)
+                    })
+                };
+                if r.is_err() {
+                    say_lines(tui_shared, super::pager::spec_lines(&spec));
+                }
+            }
+        } else if crate::stdio::is_active() {
+            let base_argv = super::picker::strip_pick_argv(argv);
+            crate::stdio::emit_panel(name, &base_argv, &spec);
+        } else {
+            say_lines(None, super::pager::spec_lines(&spec));
+        }
+    }
+
+    async fn pick(
+        &self,
+        invocation: &SlashInvocation,
+        spec: gray_core::agent::PickerSpec,
+    ) -> Option<CommandOutcome> {
+        let SlashInvocation {
+            hooks,
+            name,
+            argv,
+            raw,
+            label,
+        } = invocation;
+        let tui_shared = self.tui.as_ref().map(|(s, _)| s);
+        if let Some(shared) = tui_shared {
+            if spec.items.is_empty() {
+                say_lines(tui_shared, super::picker::spec_lines(&spec));
+            } else {
+                match super::picker::run_spec_picker(shared, &spec) {
+                    Ok(Some(id)) => {
+                        let picked = super::picker::pick_argv(argv, &id);
+                        let picked_raw = format!("{raw} --pick {id}").trim_start().to_string();
+                        return super::with_busy(
+                            tui_shared,
+                            label,
+                            self.cwd,
+                            run_plugin_command(hooks, name, picked.clone(), Some(picked_raw)),
+                        )
+                        .await
+                        .flatten();
+                    }
+                    Ok(None) => {}
+                    Err(_) => {
+                        say_lines(tui_shared, super::picker::spec_lines(&spec));
+                    }
+                }
+            }
+        } else if crate::stdio::is_active() && !spec.items.is_empty() {
+            let base_argv = super::picker::strip_pick_argv(argv);
+            crate::stdio::emit_picker(name, &base_argv, &spec);
+        } else {
+            say_lines(None, super::picker::spec_lines(&spec));
+        }
+        None
+    }
+
+    async fn fallback(&self, cmd: &str, invocation: &SlashInvocation) {
+        let SlashInvocation {
+            label, name, argv, ..
+        } = invocation;
+        match super::with_busy(
+            self.tui.as_ref().map(|(s, _)| s),
+            label,
+            self.cwd,
+            crate::plugin_cli::capture_slash(name.trim_start_matches('/'), argv),
+        )
+        .await
+        {
+            None => {
+                say(self.tui.as_ref().map(|(s, _)| s), "cancelled");
+            }
+            Some(Ok(Some(text))) => {
+                say(self.tui.as_ref().map(|(s, _)| s), text.trim_end());
+                return;
+            }
+            Some(Err(e)) => {
+                say(
+                    self.tui.as_ref().map(|(s, _)| s),
+                    &format!("plugin command failed: {e}"),
+                );
+                return;
+            }
+            Some(Ok(None)) => {}
+        }
+        say(
+            self.tui.as_ref().map(|(s, _)| s),
+            &format!("unknown command '{cmd}' — type /help for available commands"),
+        );
+    }
 }
 
 fn find_in_transcript(

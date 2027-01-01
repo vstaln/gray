@@ -17,8 +17,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::OnceCell;
 
-use crate::session_store::{JsonlSessionStore, default_root};
 use chat::Chat;
+use gray_sessions::session_store::{JsonlSessionStore, default_root};
 
 const SPEAKS: u64 = 1;
 const IDLE: Duration = Duration::from_secs(600);

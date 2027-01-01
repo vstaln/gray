@@ -1257,7 +1257,7 @@ fn record_ask(rows: Vec<crate::tool_fmt::ask_card::AskedRow>) {
     };
     let (Some(sid), Some(root)) = (
         crate::host::live_session(),
-        crate::session_store::default_root(),
+        gray_sessions::session_store::default_root(),
     ) else {
         return;
     };
@@ -1279,7 +1279,7 @@ pub(crate) fn load_asks(
     sid: &str,
 ) -> std::collections::HashMap<String, Vec<crate::tool_fmt::ask_card::AskedRow>> {
     let mut out = std::collections::HashMap::new();
-    let Some(root) = crate::session_store::default_root() else {
+    let Some(root) = gray_sessions::session_store::default_root() else {
         return out;
     };
     let Ok(text) = std::fs::read_to_string(asks_path(&root, sid)) else {

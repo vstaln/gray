@@ -22,6 +22,7 @@ pub fn parse_spec(s: &str) -> NameOrUrl {
 pub struct InstallOpts {
     pub argv: Vec<String>,
     pub scope: Option<String>,
+    pub force: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -157,13 +158,59 @@ fn supported_index_entry(entry: &crate::index::Entry) -> bool {
     )
 }
 
-fn name_from_url(url: &str) -> String {
+fn version_tail(base: &str) -> Option<(&str, &str)> {
+    base.match_indices('-')
+        .filter_map(|(at, _)| {
+            let version = &base[at + 1..];
+            let core = version.split(['-', '+']).next().unwrap_or(version);
+            (core
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+                && version
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+' | b'_')))
+            .then_some((&base[..at], version))
+        })
+        .next()
+}
+
+fn name_version_from_url(url: &str) -> (String, Option<String>) {
     let path = url.split(['?', '#']).next().unwrap_or(url);
     let last = path.rsplit('/').next().unwrap_or(path);
-    last.strip_suffix(".tar.gz")
+    let stem = last
+        .strip_suffix(".tar.gz")
         .or_else(|| last.strip_suffix(".tgz"))
-        .unwrap_or(last)
-        .to_string()
+        .unwrap_or(last);
+    let (base, version) = version_tail(stem)
+        .map(|(base, version)| (base, Some(version.to_string())))
+        .unwrap_or((stem, None));
+    let name = base.strip_prefix("gray-").unwrap_or(base);
+    (name.to_string(), version)
+}
+
+fn github_release(url: &str) -> Option<(String, String)> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    if parsed.scheme() != "https" || parsed.host_str() != Some("github.com") {
+        return None;
+    }
+    let segs: Vec<&str> = parsed.path_segments()?.filter(|s| !s.is_empty()).collect();
+    match segs.as_slice() {
+        [owner, repo, "releases", "download", ..] if !owner.is_empty() && !repo.is_empty() => {
+            Some((owner.to_ascii_lowercase(), repo.to_ascii_lowercase()))
+        }
+        _ => None,
+    }
+}
+
+fn same_github_release(a: &str, b: &str) -> bool {
+    match (github_release(a), github_release(b)) {
+        (Some((ao, ar)), Some((bo, br))) => ao == bo && ar == br,
+        _ => false,
+    }
+}
+
+fn same_plugin_source(recorded: &str, url: &str) -> bool {
+    recorded == url || same_github_release(recorded, url)
 }
 
 pub(crate) fn validate_install_key(key: &str) -> anyhow::Result<()> {
@@ -525,19 +572,45 @@ async fn install_url(
         "warning: unverified install from {} (no index hash; use an index name for verified installs)",
         crate::fetch::redact(url)
     );
-    let (name, download_url, strip_top) = match github_tarball_url(url) {
-        Some((repo, tarball)) => (repo, tarball, true),
-        None => (name_from_url(url), url.to_string(), false),
+    let (derived, download_url, strip_top, url_version) = match github_tarball_url(url) {
+        Some((repo, tarball)) => (repo, tarball, true, None),
+        None => {
+            let (name, version) = name_version_from_url(url);
+            (name, url.to_string(), false, version)
+        }
     };
-    if name.is_empty() {
+    if derived.is_empty() {
         anyhow::bail!(
             "cannot derive a plugin name from URL: {}",
             crate::fetch::redact(url)
         );
     }
+    let installed = installed_entries()?;
+    let name = installed
+        .get(&derived)
+        .filter(|entry| same_github_release(&entry.source, url))
+        .map(|_| derived.clone())
+        .or_else(|| {
+            installed
+                .iter()
+                .find(|(_, entry)| {
+                    same_github_release(&entry.source, url)
+                        && name_version_from_url(&entry.source).0 == derived
+                })
+                .map(|(name, _)| name.clone())
+        })
+        .unwrap_or(derived);
     validate_install_key(&name)?;
+    if let Some(existing) = installed.get(&name)
+        && !same_plugin_source(&existing.source, url)
+        && !opts.force
+    {
+        anyhow::bail!(
+            "plugin '{name}' is already installed from a different source (use --force to replace it)"
+        );
+    }
     let archive = crate::fetch::download(client, &download_url, None).await?;
-    let mut installed_version = "0.0.0".to_string();
+    let mut installed_version = url_version.clone().unwrap_or_else(|| "0.0.0".to_string());
     let mut installed_description = None;
     let dest = replace_archive_opts(&archive, &name, false, strip_top, || {
         let plugin_dir = crate::plugins_dir().join(&name);
@@ -565,7 +638,7 @@ async fn install_url(
         record_install(
             &name,
             "url",
-            "0.0.0",
+            &installed_version,
             "",
             url,
             opts.scope.clone().unwrap_or_else(|| "user".to_string()),
@@ -593,8 +666,8 @@ pub fn remove(name: &str) -> anyhow::Result<()> {
 }
 
 fn remove_inner(name: &str) -> anyhow::Result<()> {
-    if name.is_empty() || name.contains('/') || name.contains("..") {
-        anyhow::bail!("not installed: {name}");
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+        anyhow::bail!("invalid plugin name: {name}");
     }
     let _guard = hold_registry_lock()?;
     let mut lock = read_lock()?;
@@ -1019,7 +1092,11 @@ async fn update_inner(target: &str, check: bool) -> anyhow::Result<Vec<UpdateRow
         match install_index(
             &client,
             &lookup,
-            InstallOpts { argv, scope },
+            InstallOpts {
+                argv,
+                scope,
+                force: false,
+            },
             prebuilt,
             &mut BTreeSet::new(),
         )

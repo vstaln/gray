@@ -237,6 +237,9 @@ pub fn job_name(full: &str) -> String {
     if !plain(first) {
         return "job".to_string();
     }
+    if matches!(first, "for" | "while" | "until") {
+        return "loop".to_string();
+    }
     let program = first.rsplit('/').next().unwrap_or(first);
     let program = program
         .strip_suffix(".sh")

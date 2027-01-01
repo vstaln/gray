@@ -18,17 +18,24 @@ pub struct SendMsg {
     pub from: String,
     pub text: String,
     pub attachments: Vec<PathBuf>,
+    pub sender: Option<String>,
+    pub reply_to: Option<String>,
+    pub answer: Option<String>,
 }
 
 pub(crate) const SEND_FROM_PREFIX: &str = "↳ from ";
 
 pub(crate) const FROM_WINDOW: &str = "Gray window";
 
+pub(crate) fn header_label(from: &str) -> &str {
+    from.split(" · ").next().unwrap_or(from).trim()
+}
+
 pub(crate) fn split_relayed(prompt: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for line in prompt.trim().lines() {
         match (line.strip_prefix(SEND_FROM_PREFIX), out.last_mut()) {
-            (Some(from), _) => out.push((from.trim().to_string(), String::new())),
+            (Some(from), _) => out.push((header_label(from).to_string(), String::new())),
             (None, Some((_, text))) => {
                 text.push_str(line);
                 text.push('\n');
@@ -42,8 +49,33 @@ pub(crate) fn split_relayed(prompt: &str) -> Vec<(String, String)> {
     out
 }
 
-pub fn prompt_for(from: &str, text: &str) -> String {
-    format!("{SEND_FROM_PREFIX}{from}\n{text}")
+pub fn prompt_for(m: &SendMsg) -> String {
+    let header = if let Some(orig) = &m.reply_to {
+        let state = m.answer.as_deref().unwrap_or("reply");
+        format!("{SEND_FROM_PREFIX}{} · answer to {orig} ({state})", m.from)
+    } else if m.sender.as_deref().is_some_and(|s| !s.is_empty()) && m.from != FROM_WINDOW {
+        format!(
+            "{SEND_FROM_PREFIX}{} · id {} · reply: gray send --reply-to {} --status working|done|declined \"text\"",
+            m.from, m.id, m.id
+        )
+    } else {
+        format!("{SEND_FROM_PREFIX}{}", m.from)
+    };
+    format!("{header}\n{}", m.text)
+}
+
+pub fn display_for(m: &SendMsg) -> String {
+    format!("{SEND_FROM_PREFIX}{}\n{}", m.from, m.text)
+}
+
+pub(crate) fn display_prompt(text: &str) -> String {
+    text.lines()
+        .map(|line| match line.strip_prefix(SEND_FROM_PREFIX) {
+            Some(rest) => format!("{SEND_FROM_PREFIX}{}", header_label(rest)),
+            None => line.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 pub fn is_send_entry(text: &str) -> bool {
@@ -65,6 +97,7 @@ fn parse_send(text: &str, session: &str) -> Option<SendMsg> {
         return None;
     }
     let field = |k: &str| v.get(k)?.as_str().map(str::to_string);
+    let opt = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
     let attachments = v
         .get("attachments")?
         .as_array()?
@@ -77,6 +110,9 @@ fn parse_send(text: &str, session: &str) -> Option<SendMsg> {
         from: field("from")?,
         text: field("text")?,
         attachments,
+        sender: opt("sender"),
+        reply_to: opt("reply_to"),
+        answer: opt("answer"),
     })
 }
 
@@ -88,34 +124,102 @@ pub fn receipt_dir(home: &Path) -> PathBuf {
     home.join("cron").join("send-receipts")
 }
 
-fn entry_json(
-    id: &str,
-    from: &str,
-    text: &str,
-    attachments: &[PathBuf],
-    not_before_ms: Option<u64>,
-) -> String {
+fn entry_json(m: &SendMsg, not_before_ms: Option<u64>) -> String {
     let mut v = serde_json::json!({
         "kind": KIND,
-        "id": id,
-        "from": from,
-        "text": text,
-        "attachments": attachments.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "id": m.id,
+        "from": m.from,
+        "text": m.text,
+        "attachments": m.attachments.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
         "created_ms": gray_core::time::now_millis(),
     });
+    for (k, val) in [
+        ("sender", m.sender.as_deref()),
+        ("reply_to", m.reply_to.as_deref()),
+        ("answer", m.answer.as_deref()),
+    ] {
+        if let Some(s) = val {
+            v[k] = serde_json::json!(s);
+        }
+    }
     if let Some(t) = not_before_ms {
         v["not_before_ms"] = serde_json::json!(t);
     }
     v.to_string()
 }
 
-pub fn write_receipt(home: &Path, session: &str, id: &str, state: &str) -> anyhow::Result<()> {
+fn receipt_status(v: &serde_json::Value) -> String {
+    if let Some(s) = v.get("status").and_then(|s| s.as_str()) {
+        return s.to_string();
+    }
+    match v.get("state").and_then(|s| s.as_str()).unwrap_or("") {
+        STATE_STEERED | STATE_DELIVERED => "read".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn receipt_lock(home: &Path, id: &str) -> anyhow::Result<std::fs::File> {
+    let dir = receipt_dir(home);
+    if !dir.is_dir() {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(&dir)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(format!("{id}.lock")))?;
+    file.lock()?;
+    Ok(file)
+}
+
+fn read_receipt(home: &Path, id: &str) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(receipt_dir(home).join(format!("{id}.json"))).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn write_receipt_at(
+    home: &Path,
+    session: &str,
+    id: &str,
+    state: &str,
+    sender: Option<&str>,
+) -> anyhow::Result<()> {
     if !safe_id(id) {
         anyhow::bail!("unsafe send id {id:?}");
     }
-    let body = serde_json::json!({ "id": id, "session": session, "state": state });
+    let _lock = receipt_lock(home, id)?;
+    let prior = read_receipt(home, id);
+    if prior.as_ref().is_some_and(|v| {
+        matches!(
+            receipt_status(v).as_str(),
+            "working" | "replied" | "done" | "declined"
+        )
+    }) {
+        return Ok(());
+    }
+    let sender = sender
+        .map(str::to_string)
+        .or_else(|| prior.and_then(|v| v.get("sender")?.as_str().map(str::to_string)));
+    let mut body = serde_json::json!({
+        "id": id,
+        "session": session,
+        "state": state,
+        "status": "read",
+        "updated_ms": gray_core::time::now_millis(),
+    });
+    if let Some(s) = sender {
+        body["sender"] = serde_json::json!(s);
+    }
     crate::util::write_private(&receipt_dir(home), &format!("{id}.json"), &body.to_string())
         .context("write send receipt")
+}
+
+pub fn write_receipt(home: &Path, m: &SendMsg, state: &str) -> anyhow::Result<()> {
+    write_receipt_at(home, &m.session, &m.id, state, m.sender.as_deref())
 }
 
 fn remove_receipt(home: &Path, id: &str) {
@@ -156,6 +260,9 @@ pub fn claim_all(home: &Path, session: &str) -> Vec<SendMsg> {
         };
         if std::fs::remove_file(&path).is_err() {
             continue;
+        }
+        if let Err(e) = write_receipt(home, &msg, STATE_DELIVERED) {
+            log::warn!("send receipt for {}: {e:#}", msg.id);
         }
         out.push(msg);
     }
@@ -198,7 +305,7 @@ pub fn claim_steerable(home: &Path, session: &str) -> Option<SendMsg> {
         if std::fs::remove_file(&path).is_err() {
             continue;
         }
-        if let Err(e) = write_receipt(home, session, &msg.id, STATE_STEERED) {
+        if let Err(e) = write_receipt(home, &msg, STATE_STEERED) {
             log::warn!("send receipt for {}: {e:#}", msg.id);
         }
         return Some(msg);
@@ -211,7 +318,7 @@ pub fn mark_delivered(msgs: &[SendMsg]) {
         return;
     };
     for m in msgs {
-        if let Err(e) = write_receipt(&home, &m.session, &m.id, STATE_DELIVERED) {
+        if let Err(e) = write_receipt(&home, m, STATE_DELIVERED) {
             log::warn!("send receipt for {}: {e:#}", m.id);
         }
     }
@@ -232,14 +339,17 @@ pub fn hold_back(msgs: &[SendMsg]) {
 fn hold_back_one(home: &Path, m: &SendMsg) -> anyhow::Result<()> {
     let dir = session_mailbox::session_inbox(home, &m.session)
         .ok_or_else(|| anyhow::anyhow!("unsafe session id {:?}", m.session))?;
-    let body = entry_json(
-        &m.id,
-        &m.from,
-        &m.text,
-        &m.attachments,
-        Some(gray_core::time::now_millis() + RETRY_MS),
-    );
+    let status = read_receipt(home, &m.id)
+        .as_ref()
+        .map(receipt_status)
+        .unwrap_or_default();
+    if matches!(status.as_str(), "replied" | "done" | "declined") {
+        return Ok(());
+    }
+    let body = entry_json(m, Some(gray_core::time::now_millis() + RETRY_MS));
     session_mailbox::write_entry(&dir, &body)?;
-    remove_receipt(home, &m.id);
+    if status != "working" {
+        remove_receipt(home, &m.id);
+    }
     Ok(())
 }

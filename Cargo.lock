@@ -748,6 +748,7 @@ dependencies = [
  "gray-pkg",
  "gray-plugin",
  "gray-provider",
+ "gray-sessions",
  "gray-tools",
  "image",
  "libc",
@@ -874,6 +875,23 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+]
+
+[[package]]
+name = "gray-sessions"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "base64",
+ "futures",
+ "gray-core",
+ "log",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

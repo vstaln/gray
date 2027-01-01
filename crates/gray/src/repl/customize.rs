@@ -170,6 +170,21 @@ pub(crate) fn handle_reload(tui: Option<&crate::composer::SharedTui>) {
     }
 }
 
+pub(crate) async fn reload_plugins(
+    agent: &mut gray_core::agent::Agent,
+    tui: Option<&crate::composer::SharedTui>,
+) {
+    let Some(changes) = agent.reload_plugins(true).await else {
+        return;
+    };
+    if changes.is_empty() {
+        say(tui, "plugins: nothing changed");
+    }
+    for change in changes {
+        say(tui, &format!("Plugin {change}"));
+    }
+}
+
 fn handle_theme_quiet(arg: Option<&str>, lines: &mut Vec<String>) {
     let (dir, config_path) = match (theme::themes_dir(), crate::setup::saved_config_path()) {
         (Ok(d), Ok(c)) => (d, c),

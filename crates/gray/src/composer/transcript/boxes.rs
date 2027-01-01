@@ -380,7 +380,7 @@ impl Tui {
             .and_then(|cut| {
                 history[..=cut]
                     .iter()
-                    .rposition(|m| crate::session_store::real_user_text(m).is_some())
+                    .rposition(|m| gray_sessions::session_store::real_user_text(m).is_some())
             })
             .unwrap_or(0);
         if start > 0 {
@@ -588,7 +588,8 @@ impl Tui {
                         let show_prompt = !msg.injected
                             || visible.starts_with(crate::session_send::SEND_FROM_PREFIX);
                         if show_prompt && (!visible.is_empty() || !attached.is_empty()) {
-                            self.push_user_prompt(&visible, &attached, true);
+                            let shown = crate::session_send::display_prompt(&visible);
+                            self.push_user_prompt(&shown, &attached, true);
                         }
                         for notice in notices {
                             match notice {
@@ -619,7 +620,8 @@ impl Tui {
                             for (range, marker) in recalled_markers.into_iter().rev() {
                                 user_text.replace_range(range, &marker);
                             }
-                            let (mut text, _) = super::split_synthetic_prompt(&user_text);
+                            let shown = crate::session_send::display_prompt(&user_text);
+                            let (mut text, _) = super::split_synthetic_prompt(&shown);
                             for marker in unanchored_markers {
                                 if !text.is_empty() {
                                     text.push('\n');
@@ -725,11 +727,6 @@ pub(crate) fn media_stub_saved_path(text: &str) -> Option<std::path::PathBuf> {
     let rest = t.split("Saved to ").nth(1)?;
     let path = rest.split("; read it to re-view]").next()?.trim();
     (!path.is_empty()).then(|| std::path::PathBuf::from(path))
-}
-
-pub(crate) fn is_media_stub_text(text: &str) -> bool {
-    let t = text.trim();
-    t.starts_with('[') && t.ends_with(']') && t.contains(" elided from context (")
 }
 
 struct ReplayResult<'a> {

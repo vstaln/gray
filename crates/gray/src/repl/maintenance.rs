@@ -215,10 +215,10 @@ async fn restart_inner(tui: &TuiOpt, resume: bool, cwd: Option<&std::path::Path>
     if resume
         && let Some(cwd) = cwd
         && let Some(id) = crate::host::live_session()
-        && let Some(root) = crate::session_store::default_root()
+        && let Some(root) = gray_sessions::session_store::default_root()
     {
-        let store = crate::session_store::JsonlSessionStore::new(root);
-        let id = crate::session_store::SessionId::new(id);
+        let store = gray_sessions::session_store::JsonlSessionStore::new(root);
+        let id = gray_sessions::session_store::SessionId::new(id);
         if let Err(e) = store.relocate(&id, cwd).await {
             return super::say_err(shared, &format!("could not move this chat: {e}"));
         }
@@ -226,8 +226,14 @@ async fn restart_inner(tui: &TuiOpt, resume: bool, cwd: Option<&std::path::Path>
 
     let handoff = write_handoff(tui);
 
-    let _ = crossterm::terminal::disable_raw_mode();
-    super::restore_viewport(shared);
+    if let Some(shared) = shared {
+        let mut t = shared.lock().expect("tui lock");
+        t.set_modal_open(true);
+        let _ = t.terminal.clear();
+        crate::term_keys::reset_terminal_modes(true);
+    } else {
+        let _ = crossterm::terminal::disable_raw_mode();
+    }
     if !quiet {
         let line = match (cwd, resumed) {
             (Some(cwd), _) => format!("\r\nmoving to {}…\r\n", cwd.display()),
@@ -261,12 +267,12 @@ async fn restart_inner(tui: &TuiOpt, resume: bool, cwd: Option<&std::path::Path>
             cmd.env(HANDOFF_ENV, path);
         }
         cmd.args(&args).env(
-            crate::session_store::RESTART_PARENT_ENV,
+            gray_sessions::session_store::RESTART_PARENT_ENV,
             std::process::id().to_string(),
         );
         match cmd.spawn() {
             Ok(mut child) => {
-                crate::session_store::release_open_locks();
+                gray_sessions::session_store::release_open_locks();
                 let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(0);
                 std::process::exit(code)
             }
@@ -278,6 +284,10 @@ async fn restart_inner(tui: &TuiOpt, resume: bool, cwd: Option<&std::path::Path>
             let _ = std::fs::remove_file(path);
         }
         let _ = crossterm::terminal::enable_raw_mode();
+        if let Some(shared) = shared {
+            shared.lock().expect("tui lock").set_modal_open(false);
+            super::restore_viewport(Some(shared));
+        }
         super::say(
             shared,
             &format!(

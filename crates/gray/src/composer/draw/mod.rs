@@ -263,6 +263,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     }
     let live_est =
         (live_wrapped.len() as u16).saturating_add(u16::from(tui.live_tool_overflow() > 0));
+    let live_gap = u16::from(live_est > 0);
     let tail_est = stream_tail.len() as u16 + tail_gap;
 
     let chips = attachment_cells(&tui.attachments, &text);
@@ -332,13 +333,15 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
 
     let box_rows_est: u16 = box_h;
     let widget_budget = rows
-        .saturating_sub(box_h + status_h + queued_est + live_est + tail_est + panel_est + 2)
+        .saturating_sub(
+            box_h + status_h + queued_est + live_est + live_gap + tail_est + panel_est + 2,
+        )
         .min(widget_row_cap(rows));
     let mut widget_rows = tui.plugin_widget.rows(widget_budget as usize, w);
     let max_viewport_h = viewport_cap(rows);
 
     let mut band_allowance = band_budget(max_viewport_h, status_h + box_h + panel_est + 1)
-        .saturating_sub(2 * ask_gap)
+        .saturating_sub(2 * ask_gap + live_gap)
         .max(if asking { ask_est.min(6) } else { 0 });
 
     let reserve_overflow_row = tui.live_tool_overflow() > 0 && band_allowance > 0;
@@ -363,7 +366,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let desired = desired_viewport_h(
         status_h,
         queued_est,
-        live_est + tail_est + widget_h + ask_est + 2 * ask_gap,
+        live_est + live_gap + tail_est + widget_h + ask_est + 2 * ask_gap,
         box_rows_est,
         panel_est,
         footer_h,
@@ -498,9 +501,10 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         };
         let box_rows = box_h;
         let tail_y = status_y + seam_h;
-        let queued_y = status_y + status_h + tail_h;
-        let live_y = queued_y + queued_h;
-        let ask_y = live_y + live_h + ask_gap;
+        let live_y = tail_y + tail_h;
+        let pill_y = live_y + live_h + live_gap;
+        let queued_y = pill_y + status_h - seam_h;
+        let ask_y = queued_y + queued_h + ask_gap;
         let widget_y = ask_y + ask_h + ask_gap;
         let box_y = widget_y + widget_h + panel_gap;
         let panel_y = if home_mode {
@@ -512,15 +516,27 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
 
         if asking {
         } else if let Some((started, label)) = &tui.status {
+            let tool_running = tui.live_tools.iter().any(|t| t.running);
+            let silent = is_task_running
+                && !tool_running
+                && compaction_elapsed.is_none()
+                && matches!(label.as_str(), "Working" | "Thinking")
+                && tui
+                    .heard
+                    .is_some_and(|heard| heard.elapsed() >= super::SILENT_MODEL);
+            let label = match silent {
+                true => format!(
+                    "Waiting for {}",
+                    crate::setup::friendly_model_name(&tui.model_name)
+                ),
+                false => label.clone(),
+            };
             let label_text = format!(" {} {label}\u{2026}", crate::tui::glyph("\u{2b21}", "o"));
 
             let elapsed = match compaction_elapsed {
                 Some(d) => d,
                 None => super::pill_elapsed(turn_started, *started, is_task_running),
             };
-            let mut spans = shimmer_spans(&label_text, elapsed);
-
-            let tool_running = tui.live_tools.iter().any(|t| t.running);
             let tps_suffix = match compaction_elapsed {
                 Some(_) => String::new(),
                 None if tool_running => String::new(),
@@ -533,11 +549,17 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 .any(|t| t.running && t.started.is_some_and(|s| s.elapsed().as_secs() >= 3))
                 && crate::host::background_source()
                     .is_some_and(|(exec, ..)| exec.has_foreground_command());
-            let keys = if can_background {
-                "esc to interrupt  ctrl+b to background"
-            } else {
-                "esc to interrupt"
+            let keys = match can_background {
+                true if w >= 60 => "esc to interrupt  ctrl+b to background",
+                true => "esc stop  ctrl+b background",
+                false => "esc to interrupt",
             };
+            let label_room = w.saturating_sub(display_width(&format!(" {elapsed_str}  {keys}")));
+            let label_text = match label_room >= 12 {
+                true => crate::text_width::fit_chars(&label_text, label_room),
+                false => label_text,
+            };
+            let mut spans = shimmer_spans(&label_text, elapsed);
             let room = (area.width as usize)
                 .saturating_sub(spans.iter().map(|s| display_width(&s.content)).sum());
             let candidates = [
@@ -554,7 +576,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 suffix.unwrap_or_else(|| format!(" {keys}")),
                 Style::default().fg(crate::theme::theme().tool_dim),
             ));
-            let y = status_y + seam_h + tail_h + u16::from(thinking_gap);
+            let y = pill_y + u16::from(thinking_gap);
             if let Some(hint) = hint.as_ref().filter(|_| status_hint_h > 0) {
                 frame.render_widget(
                     Paragraph::new(Span::styled(
@@ -583,7 +605,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
             };
             frame.render_widget(
                 Paragraph::new(line),
-                Rect::new(x, status_y + seam_h + tail_h, area.right() - x, 1),
+                Rect::new(x, pill_y, area.right() - x, 1),
             );
         }
 

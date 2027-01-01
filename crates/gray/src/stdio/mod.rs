@@ -17,10 +17,10 @@ use protocol::{Event, Request};
 
 use crate::config::Config;
 use crate::repl::{self, SessionState, SessionTotals};
-use crate::session_store::{JsonlSessionStore, SessionId, SessionMeta, default_root};
 use gray_core::agent::Agent;
 use gray_core::event::Usage;
 use gray_core::message::Message;
+use gray_sessions::session_store::{JsonlSessionStore, SessionId, SessionMeta, default_root};
 
 pub(crate) use events::{
     emit, emit_ask, emit_panel, emit_picker, emit_say, emit_say_card, emit_say_in_turn,
@@ -733,7 +733,7 @@ async fn idle_tick(
     }
     let mut images = Vec::new();
     for m in &sends {
-        emit_say_in_turn(&crate::session_send::prompt_for(&m.from, &m.text));
+        emit_say_in_turn(&crate::session_send::display_for(m));
         images.extend(m.attachments.iter().cloned());
     }
     crate::session_send::mark_delivered(&sends);
@@ -741,10 +741,6 @@ async fn idle_tick(
 }
 
 async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::path::Path) {
-    let action = crate::compact::expiry_action();
-    if action == crate::compact::ExpiryAction::Off {
-        return;
-    }
     let Some((sent, sent_in, sent_to)) = lock(&LAST_SENT).clone() else {
         return;
     };
@@ -764,11 +760,17 @@ async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::p
     }
     sess.expiry_tried = Some(sent);
     let sid = sess.sid();
+    let general = crate::compact::is_general_chat(sid.as_deref());
+    let action = crate::compact::expiry_action(general);
+    if action == crate::compact::ExpiryAction::Off {
+        return;
+    }
     let Some(agent) = sess.agent.as_mut() else {
         return;
     };
     if (sent_in, Some(sent_to)) != (sid.clone(), config.model.clone())
-        || agent.estimate_tokens() < crate::compact::effective_compact_ceiling(config) / 2
+        || (!general
+            && agent.estimate_tokens() < crate::compact::effective_compact_ceiling(config) / 2)
     {
         return;
     }
@@ -898,7 +900,7 @@ pub async fn run_stdio_mode(
     type Resumed = (
         SessionId,
         SessionMeta,
-        Vec<crate::session_store::SessionEntry>,
+        Vec<gray_sessions::session_store::SessionEntry>,
         JsonlSessionStore,
     );
     let mut loaded: Option<Resumed> = None;
@@ -921,7 +923,7 @@ pub async fn run_stdio_mode(
         let mut best: Option<(
             SessionId,
             SessionMeta,
-            Vec<crate::session_store::SessionEntry>,
+            Vec<gray_sessions::session_store::SessionEntry>,
         )> = None;
         if let Some(c) = cwd_now.as_deref()
             && let Some(rid) = store.recall_validated(c).await

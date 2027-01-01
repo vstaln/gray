@@ -1,12 +1,29 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Chats that need you stand at the top** of the desktop app's sidebar: first the ones that ask you something, then the ones at work, then the ones that have just finished. The rest follow by date as before, and with nothing going on the list looks the same. The menu beside Chats can still group by date, by folder or not at all.
+- **Plugins reload while a chat is running.** Write, edit, install, update, enable or disable a plugin and the same chat uses it from its next step, with its history and background commands intact. A new version has to start and answer before it replaces the old one. When it fails, the old one keeps running and the agent sees the error, so it can fix its own plugin. A plugin that checks commands only changes when you type `/reload`.
+- **Pictures an agent looks at no longer fill the chat** in the desktop app. They stand large under the step while the agent looks at them, then shrink to the end of its line, where a click opens them. They stay there when the turn folds.
+- **`gray plugin docs` prints how to write a plugin,** so an agent can look it up offline.
+- **Chats take one line in the desktop app,** with the title and the time, so about a third more fit. A chat that works or waits for you keeps a second line that says what it is doing or asking. Point at a chat to archive it in one click. Settings > Layout > Sidebar brings back the line with the model and folder.
+
+### Changed
+- **Step labels in the desktop app stay up for at least a second,** so you can read what an agent does. Steps that are over sooner are skipped, and `Thinking` appears only when the thinking lasts.
+- `/reload` also reloads plugins.
+- **The slash menu in the desktop app opens short:** four commands from plugins and four of Gray's own, the ones you run most first, and a row for all of them. Typing still searches every command.
+
+### Fixed
+- **Replies glide up in the desktop app:** a long reply slides to its next line instead of jumping there, up to three lines at a time. It stays still when the system asks for less motion.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added
 - **A desktop app for Linux, macOS and Windows.** Chats with tabs and split panes, subagents, goals, routines, a Changes pane for staging and committing, and chats that work in their own Git worktree. The macOS app is not signed by Apple; the README says how to open it.
 - **Open as many tabs as you like in the desktop app.** Opening a chat no longer replaces the one you were reading. Settings, Plugins, Search and pages such as Routines are tabs too: they stay open when you go elsewhere and come back after a restart. Ctrl+K still opens the quick search.
 - **A small window in the corner of the desktop app** shows a subagent at work, pictures or a background job. A subagent's steps say what was read, run or changed, show the pictures it looked at, and open to the full path or command with its output. Drag or flick it and it settles in the nearest corner. "Keep in a corner" is on enlarged pictures, on picture files and on each background job.
-- **Videos, music, PDFs and 3D models open inside the desktop app.** Click one in a reply and it plays in the browser pane, `.glb` and `.vrm` models included. Videos and music have their own player, with speed and keyboard controls, and full screen fills the whole screen, on web pages too. This needs Chrome, Chromium, Edge or Brave; without one, they open in their own app as before. HTML files have "Open as a page" in the right-click menu, and a picture in the side pane zooms with the scroll wheel or a click, moves when dragged, and has an Enlarge button.
+- **Videos, music, PDFs and 3D models open inside the desktop app.** Click one in a reply and it plays in the browser pane, `.glb` and `.vrm` models included. Videos and music have their own player, with speed and keyboard controls, and full screen fills the whole screen, on web pages too. This needs Chrome, Chromium, Edge or Brave; without one, they open in their own app as before. HTML files have "Open as a page" in the right-click menu, and a picture in the side panel zooms with the scroll wheel or a click, moves when dragged, and has an Enlarge button.
 - **The first message of a chat eases in** in the desktop app. It rises from the message box while the logo un-draws and the wallpaper dims. Turn off Motion to skip it.
 - **Subscription plugins can let the vendor's own agent run the turn.** Its steps show up in Gray as they happen, `tool/before` hooks and narrowed grants apply to its tools, and `kit` works in its shell. `--max-cost-usd` and `--max-requests` count each of its steps. Pictures its tools look at appear in the chat. The Claude, Antigravity and Codex plugins use this and need this version of Gray.
 - **Models made of several, such as Fusion, have their own entry in the desktop app's model menu.** It lists the provider that leads each one.
@@ -19,13 +36,14 @@
 - **The wallpaper can switch to another one** every 15 minutes, hour or day in the desktop app. Settings > Appearance has the choice.
 - **Right-click a file or link in a reply** in the desktop app to open it, open its folder, add it to your message or copy its path or address.
 - **Steps in the desktop app fold into one line that says what was done**, like `2 thoughts, 5 commands, 3 files read`. It opens in place, and a finished reply shows the same counts as icons; point at them for the full sentence. Tools are folded by default, and Settings can list them instead.
-- **Files named in a reply are links in the desktop app,** in plain text and in code quotes. A name is looked for in the chat's folder, in every folder the same reply mentions and in Downloads. Code, text and pictures open in the side pane, at the line if one was given, and Office documents open in their own app.
+- **Files named in a reply are links in the desktop app,** in plain text and in code quotes. A name is looked for in the chat's folder, in every folder the same reply mentions and in Downloads. Code, text and pictures open in the side panel, at the line if one was given, and Office documents open in their own app.
 - **The desktop app shows which files a reply changed** and can undo them after asking.
-- **Watch Gray write and run things in the side pane** of the desktop app. The Live tab follows the file or script while it is being written, then its output. Each step has a button that opens the file it changed, its page or its script there.
-- **The side pane opens by itself when Gray writes code** in the desktop app and shows only the code, as it is typed. Close it and it stays closed until your next message. Turn it off with the switch at the top of the pane or in Settings.
-- **Web links in replies open in the side pane** of the desktop app when Chrome, Chromium, Edge or Brave is installed. Settings can send them to your own browser instead.
+- **Watch Gray write and run things in the side panel** of the desktop app. The Live tab follows the file or script while it is being written, then its output. Each step has a button that opens the file it changed, its page or its script there.
+- **The side panel opens by itself when Gray writes code** in the desktop app and shows only the code, as it is typed. Close it and it stays closed until your next message. Turn it off with the switch at the top of the pane or in Settings.
+- **Web links in replies open in the side panel** of the desktop app when Chrome, Chromium, Edge or Brave is installed. Settings can send them to your own browser instead.
 - **Choose what the desktop app's browser pane searches with:** DuckDuckGo, Google or Bing.
 - **Context size is a slider** in the desktop app. Click the context meter to set how much a chat holds before it is compacted.
+- **One line called Background under the message box** in the desktop app shows that subagents or commands are running, and goes away when they end. Click it for a panel with each one, what it is doing and a Stop button.
 - **Go through your messages in a chat** in the desktop app. The line above it names the message you are reading the reply to, with buttons for the previous and next one.
 - **Snooze a chat in the desktop app** until later today, tomorrow or next week.
 - **Set a half-written message aside with Ctrl+S** and bring it back later, even after a restart.
@@ -67,7 +85,7 @@
 - **Math in replies is drawn in the desktop app.** Dollar amounts stay as text.
 - **Point at a link in a reply to see its address,** and search the list in Settings > Shortcuts.
 - **Steps that use a connected service show its logo in the desktop app**, for about 30 known names such as Neon, GitHub and Apify.
-- **Plugins can add to more of the desktop app:** a tab in the side pane, a section under the chat list, something under an empty chat or a reply, an entry in a message's menu or the palette, and a section in Settings. Settings > Layout hides and moves them.
+- **Plugins can add to more of the desktop app:** a tab in the side panel, a section under the chat list, something under an empty chat or a reply, an entry in a message's menu or the palette, and a section in Settings. Settings > Layout hides and moves them.
 - **Plugins have their own page in the desktop app.** Open a plugin to sign in, switch accounts, see what is left of your usage and change its settings. A plugin made of several parts has a switch for each.
 - **A reply in the terminal ends with the files it changed,** and `/undo` puts them back.
 - **Links in replies have an icon.** Known sites such as GitHub show their logo, other sites a globe, and links to files the same icon as file names.
@@ -75,6 +93,7 @@
 - **The desktop app replaces itself when it is updated,** while chats keep working. It waits while you type, record or read further up.
 - **Edit the sidebar in place.** Point at a row and press the minus to remove it. Add, under the rows, puts one back.
 - **`/find` searches the chat you are in** from the terminal.
+- **Plainer titles in the desktop app.** Steps that ran a `gray` or `kit` command are named after what they do, such as "Start Subagent", "Saved Output" or "Update Gray", and a command that needs your approval asks "Run this command?".
 
 ### Changed
 - **One button opens the side panel** in the desktop app, and a second chat opens from its Chat tab.
@@ -123,7 +142,7 @@
 - **`/compact` in a short chat says why it did nothing.**
 - **The model button no longer disappears for a chat on another machine.** It stays when the machine is slow, cannot be reached or runs an older Gray, and the menu says what is wrong.
 - **An update no longer stops monitors and background commands.** The desktop app closed a chat's engine while they were still running and left "3 monitors" on screen with nothing behind it. A running monitor is now a line you can open.
-- **You can right-click any picture** in a chat or the side pane to copy it, save it, copy its path or open it in another app. Before, this only worked in the full view.
+- **You can right-click any picture** in a chat or the side panel to copy it, save it, copy its path or open it in another app. Before, this only worked in the full view.
 - **JPEGs that store each color separately no longer turn green** when Gray shrinks them for the model. The desktop app's browser pane turned green the same way with Chrome 161.
 - **You can select text in your own messages** in the desktop app, and in error and warning notices, by dragging or double-clicking as in replies. A selection can run from your message into the reply, and a right-click offers Copy and Add to message.
 - **The limit card names the provider that hit the limit** and gives its reset time to the second. Before, switching models afterwards could rename it.
