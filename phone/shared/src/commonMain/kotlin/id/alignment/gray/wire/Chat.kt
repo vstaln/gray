@@ -63,6 +63,7 @@ fun clock() = Clock.System.now().toEpochMilliseconds()
 private class Owed(val row: JsonObject, val node: Item.User?, val done: CompletableDeferred<JsonObject>?) {
     val type get() = row.text("type")
     var seen = false
+    var taken = false
 }
 
 class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, private val folder: String?) {
@@ -108,6 +109,7 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
     var changes by mutableStateOf<(() -> Unit)?>(null)
 
     val cwd get() = hello?.text("cwd") ?: folder
+    private val restarted get() = "Gray on ${wire.computer.name} was restarted, so this chat stopped there."
 
     val agents = Agents(this)
 
@@ -527,10 +529,20 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
         scope.launch {
             try {
                 wire.ask("send") { put("sub", sub); put("k", k); put("row", row) }
+                owed[k]?.taken = true
             } catch (why: Trouble) {
                 if (wire.ready && live) settle(k, row { put("ok", false); put("error", why.message) })
             }
         }
+    }
+
+    /** The computer had this and then lost it in a restart. Sending it again could do the work twice. */
+    private fun forget(k: Long) {
+        val sent = owed.remove(k) ?: return
+        sent.done?.complete(row { put("ok", false); put("error", SILENT) })
+        if (sent.type == "command") rewriting = false
+        sent.node?.let(::undo)
+        if (sent.node != null || sent.done != null) trouble = restarted
     }
 
     private fun settle(k: Long, said: JsonObject) {
@@ -704,7 +716,9 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
                 chat = now
                 live = true
                 val seen = body.long("seen") ?: 0
-                owed.forEach { (k, sent) -> if (k > seen) pass(k, sent.row) else sent.seen = true }
+                owed.entries.toList().forEach { (k, sent) ->
+                    if (k <= seen) sent.seen = true else if (sent.taken) forget(k) else pass(k, sent.row)
+                }
             }
             row != null -> {
                 val n = body.long("n") ?: 0
@@ -829,7 +843,7 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
 
     private fun turnStart(row: JsonObject) {
         val at = clock() - (row.long("ago") ?: 0)
-        val mine = row.long("req")?.let { owed[it]?.node?.key }
+        val mine = row.long("req")?.let { owed[it]?.run { taken = true; node?.key } }
             ?: row.text("prompt")?.takeIf { !row.yes("elsewhere") }?.let { said ->
                 items.lastOrNull { it is Item.User && it.waiting && it.text.trim() == unmarked(said, it.files.size).trim() }?.key
             }
@@ -907,7 +921,7 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
         if (rebooted) {
             rebooted = false
             finish()
-            trouble = "Gray on ${wire.computer.name} was restarted, so this chat stopped there."
+            trouble = restarted
         }
         if (row.yes("running")) seeJobs()
         loaded = true
