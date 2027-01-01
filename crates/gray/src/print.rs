@@ -7,7 +7,7 @@ use gray_core::agent::{Agent, ToolContext};
 use gray_core::event::AgentEvent;
 use gray_core::input::{InputEnvelope, InputError};
 use gray_core::message::Message;
-use gray_core::redaction::{redact_for_disclosure, redact_message};
+use gray_core::redaction::redact_for_disclosure;
 use gray_sessions::session_store::{JsonlSessionStore, SessionId, SessionMeta};
 
 use crate::build_agent_plain;
@@ -1078,7 +1078,7 @@ async fn run_print_inner(
             .last()
             .filter(|m| m.role == gray_core::message::Role::Assistant)
     {
-        output.text = redact_message(message).text_content();
+        output.text = message.text_content();
     }
 
     let checkpoint_failed = checkpoint_failed.load(std::sync::atomic::Ordering::Relaxed);
@@ -1200,10 +1200,9 @@ fn session_checkpoint(
                     if failed.load(Relaxed) {
                         return;
                     }
-                    let whole: Vec<Message> = fresh.iter().map(redact_message).collect();
-                    match store.append_replacement(&sid, &whole, replayed).await {
+                    match store.append_replacement(&sid, &fresh, replayed).await {
                         Ok(()) => {
-                            done.store(whole.len(), Relaxed);
+                            done.store(fresh.len(), Relaxed);
                             saved.store(rev, Relaxed);
                         }
                         Err(_) => failed.store(true, Relaxed),
@@ -1213,13 +1212,7 @@ fn session_checkpoint(
                 for (i, m) in fresh.iter().enumerate() {
                     let context = context.filter(|_| i + 1 == fresh.len());
                     let saved = store
-                        .append_with_usage_duration_and_context(
-                            &sid,
-                            &redact_message(m),
-                            None,
-                            None,
-                            context,
-                        )
+                        .append_with_usage_duration_and_context(&sid, m, None, None, context)
                         .await;
                     if saved.is_err() {
                         failed.store(true, Relaxed);
@@ -1244,9 +1237,8 @@ pub async fn append_new_messages(
     let messages = agent.messages();
     let context_tokens = agent.measured_context_tokens();
     if history_rewritten || messages.len() < prior_count {
-        let redacted: Vec<Message> = messages.iter().map(redact_message).collect();
         return store
-            .append_replacement(sid, &redacted, agent.replayed_len())
+            .append_replacement(sid, messages, agent.replayed_len())
             .await
             .map_err(|e| anyhow::anyhow!("failed to persist compacted session: {e}"));
     }
@@ -1254,11 +1246,10 @@ pub async fn append_new_messages(
     for (i, msg) in new.iter().enumerate() {
         let is_last = i + 1 == new.len();
 
-        let redacted = redact_message(msg);
         store
             .append_with_usage_duration_and_context(
                 sid,
-                &redacted,
+                msg,
                 usage.filter(|_| is_last),
                 duration_ms.filter(|_| is_last),
                 context_tokens.filter(|_| is_last),
