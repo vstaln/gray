@@ -65,7 +65,7 @@ fun pieces(text: String): List<String> {
     return out
 }
 
-private val HEADING = Regex("^ {0,3}(#{1,6})\\s+(.*?)\\s*#*\\s*$")
+private val HEADING = Regex("^ {0,3}(#{1,6})\\s+(.*)$")
 private val RULE = Regex("^ {0,3}(?:(?:\\*\\s*){3,}|(?:-\\s*){3,}|(?:_\\s*){3,})$")
 private val FENCE = Regex("^( {0,3})(`{3,}|~{3,})\\s*([^\\s`]*).*$")
 private val BULLET = Regex("^(\\s{0,3})([-*+]|\\d{1,9}[.)])(\\s+)(.*)$")
@@ -75,7 +75,14 @@ private val TASK = Regex("^\\[([ xX])]\\s+(.*)$")
 fun blocks(text: String): List<Block> = ArrayList<Block>().also { read(text.replace("\t", "    ").split('\n'), 0, 0, it) }
 
 private fun table(lines: List<String>, at: Int) =
-    '|' in lines[at] && at + 1 < lines.size && '-' in lines[at + 1] && '|' in lines[at + 1] && DIVIDER.matches(lines[at + 1])
+    '|' in lines[at] && at + 1 < lines.size && '-' in lines[at + 1] && '|' in lines[at + 1] && DIVIDER.matches(lines[at + 1]) &&
+        cells(lines[at]).isNotEmpty()
+
+private fun titled(text: String): String {
+    val whole = text.trimEnd()
+    val bare = whole.trimEnd('#')
+    return if (bare.isEmpty() || bare.last().isWhitespace()) bare.trimEnd() else whole
+}
 
 private fun starts(lines: List<String>, at: Int): Boolean {
     val line = lines[at]
@@ -128,7 +135,7 @@ private fun read(lines: List<String>, indent: Int, quote: Int, out: MutableList<
         }
         val heading = HEADING.matchEntire(line)
         if (heading != null) {
-            out += Block.Para(inline(heading.groupValues[2]), heading.groupValues[1].length, null, indent, quote)
+            out += Block.Para(inline(titled(heading.groupValues[2])), heading.groupValues[1].length, null, indent, quote)
             at++
             continue
         }
