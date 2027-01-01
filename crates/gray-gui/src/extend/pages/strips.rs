@@ -141,9 +141,11 @@ impl Gray {
         out
     }
 
-    pub fn page_badge(&self, id: &str) -> Option<u64> {
+    pub fn page_badge(&self, id: &str) -> Option<(String, bool)> {
         let said = self.pages.said.get(id)?.as_ref().ok()?;
-        said["badge"].as_u64().filter(|n| *n > 0)
+        let count = said["badge"].as_u64().filter(|n| *n > 0)?;
+        let words = said["badge_text"].as_str().filter(|t| !t.is_empty());
+        Some(words.map_or((count.to_string(), false), |words| (words.into(), true)))
     }
 
     pub(super) fn ask_strips(&mut self, cx: &mut Context<Self>) {
