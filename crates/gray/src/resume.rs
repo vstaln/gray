@@ -80,7 +80,7 @@ fn paths_match(a: &Path, b: &Path) -> bool {
 
 pub fn is_empty_session(s: &SessionSummary) -> bool {
     let has = |o: &Option<String>| o.as_deref().is_some_and(|t| !t.trim().is_empty());
-    !(has(&s.first_user_text) || has(&s.last_user_text))
+    !(has(&s.first_user_text) || has(&s.last_user_text) || has(&s.title))
 }
 
 pub fn is_auxiliary_session(s: &SessionSummary) -> bool {

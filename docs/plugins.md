@@ -205,7 +205,9 @@ instead of growing without end. `--name` is the chat's title everywhere.
 `--provider`, `--model`, `--effort` and `--paused true` are for whatever runs the
 chat with no window open, such as the gateway. An open chat keeps the model
 picked in it. Run the command again to change one thing: what you leave out
-stays, and an empty value goes back to Gray's own setting. It prints the result.
+stays, and an empty value goes back to Gray's own setting. It prints the result
+as JSON, with the chat in `session`. `gray sessions keep --new --name "Build scout"`
+starts an empty chat in the current folder and keeps that.
 
 The settings are in `$GRAY_HOME/sessions/<SESSION_ID>.standing`, a JSON object.
 Keys Gray does not know are kept. `gray sessions release <SESSION_ID>` makes it

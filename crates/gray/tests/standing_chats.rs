@@ -124,3 +124,26 @@ fn only_a_saved_session_can_be_kept() {
     }
     assert_eq!(std::fs::read_dir(home.join("sessions")).unwrap().count(), 0);
 }
+
+#[test]
+fn a_new_standing_chat_starts_empty_and_is_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    let said = ok(
+        home,
+        &["sessions", "keep", "--new", "--name", "Build scout"],
+    );
+    let said: Value = serde_json::from_str(&said).unwrap();
+    let id = said["session"].as_str().unwrap();
+    assert!(kept(home, id));
+    assert_eq!(record(home, id), json!({}));
+    let listed = ok(home, &["sessions", "list"]);
+    assert!(
+        listed.contains(id) && listed.contains("Build scout"),
+        "{listed}"
+    );
+    for wrong in [&["--new"][..], &["--new", "--name", "x", id], &[]] {
+        let args = [&["sessions", "keep"], wrong].concat();
+        assert!(!gray(home, &args).status.success(), "{args:?}");
+    }
+}
