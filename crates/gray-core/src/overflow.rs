@@ -15,6 +15,7 @@ const OVERFLOW_PATTERNS: &[&str] = &[
     r"reduce the length of the messages",
     r"maximum context length is \d+ tokens",
     r"exceeds (?:the )?maximum allowed input length of [\d,]+ tokens?",
+    r"input exceeds (?:the )?maximum length of [\d,]+ characters",
     r"input \(\d+ tokens\) is longer than the model'?s context length \(\d+ tokens\)",
     r"exceeds the limit of \d+",
     r"exceeds the available context size",
