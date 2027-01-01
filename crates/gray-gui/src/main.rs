@@ -17,6 +17,7 @@ mod view;
 use crate::art::assets;
 use crate::config::prefs;
 use crate::look::hexart;
+use crate::system::links;
 use crate::system::mend;
 use crate::system::path;
 use gpui_kit::*;
@@ -84,20 +85,37 @@ fn main() {
         }
         _ => {}
     }
+    let link = std::env::args()
+        .nth(1)
+        .filter(|arg| arg.starts_with(links::SCHEME));
+    #[cfg(unix)]
+    if let Some(link) = &link
+        && system::door::knock(&format!("visit {link}"))
+    {
+        return;
+    }
     path::widen();
     let folder = std::env::args()
         .nth(1)
         .map(PathBuf::from)
         .and_then(|p| p.canonicalize().ok());
-    gpui_kit::application()
-        .with_assets(assets::GrayAssets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            cx.set_global(gpui_kit::base::LinkTip(view::address));
-            if let Some(program) = program {
-                cx.set_restart_path(program.clone());
-            }
-            cx.text_system()
+    let (asked, visits) = async_channel::unbounded();
+    if let Some(link) = link {
+        let _ = asked.try_send(link);
+    }
+    let gray = gpui_kit::application();
+    gray.on_open_urls(move |urls| {
+        for url in urls {
+            let _ = asked.try_send(url);
+        }
+    });
+    gray.with_assets(assets::GrayAssets).run(move |cx| {
+        gpui_kit::init(cx);
+        cx.set_global(gpui_kit::base::LinkTip(view::address));
+        if let Some(program) = program {
+            cx.set_restart_path(program.clone());
+        }
+        cx.text_system()
                 .add_fonts(vec![
                     std::borrow::Cow::Borrowed(
                         include_bytes!("../fonts/GraySans-Regular.ttf") as &[u8]
@@ -164,35 +182,39 @@ fn main() {
                     ),
                 ])
                 .expect("load gray fonts");
-            cx.set_app_identity("gray-gui", "Gray");
-            hexart::redraw_with::<gpui_kit::component::input::InputState>(cx);
-            hexart::redraw_with::<gpui_kit::component::input::TextareaState>(cx);
-            hexart::redraw_with::<gpui_kit::component::slider::SliderState>(cx);
-            hexart::redraw_with::<gpui_kit::component::color_picker::ColorPickerState>(cx);
-            hexart::redraw_with::<gpui_kit::component::diff::DiffState>(cx);
-            hexart::redraw_with::<gpui_kit::component::text::TextViewState>(cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(size(px(1240.), px(820.)), cx)),
-                window_min_size: Some(size(px(420.), px(420.))),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Gray".into()),
-                    ..Default::default()
-                }),
-                app_id: Some("gray-gui".into()),
+        cx.set_app_identity("gray-gui", "Gray");
+        hexart::redraw_with::<gpui_kit::component::input::InputState>(cx);
+        hexart::redraw_with::<gpui_kit::component::input::TextareaState>(cx);
+        hexart::redraw_with::<gpui_kit::component::slider::SliderState>(cx);
+        hexart::redraw_with::<gpui_kit::component::color_picker::ColorPickerState>(cx);
+        hexart::redraw_with::<gpui_kit::component::diff::DiffState>(cx);
+        hexart::redraw_with::<gpui_kit::component::text::TextViewState>(cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::centered(size(px(1240.), px(820.)), cx)),
+            window_min_size: Some(size(px(420.), px(420.))),
+            titlebar: Some(TitlebarOptions {
+                title: Some("Gray".into()),
                 ..Default::default()
-            };
-            let (main, _) = gpui_kit::open_window(options, cx, move |window, cx| {
-                let gray = cx.new(|cx| app::Gray::new(folder, window, cx));
-                cx.new(|cx| hexart::Framed::new(gray, cx))
-            })
-            .expect("open window");
-            cx.on_window_closed(move |cx, closed| {
-                if closed == main.window_id() {
-                    let _ = prefs::flush();
-                    cx.quit();
-                }
-            })
+            }),
+            app_id: Some("gray-gui".into()),
+            ..Default::default()
+        };
+        let (main, _) = gpui_kit::open_window(options, cx, move |window, cx| {
+            let gray = cx.new(|cx| app::Gray::new(folder, window, cx));
+            gray.update(cx, |_, cx| links::follow(visits, window, cx));
+            cx.new(|cx| hexart::Framed::new(gray, cx))
+        })
+        .expect("open window");
+        cx.on_window_closed(move |cx, closed| {
+            if closed == main.window_id() {
+                let _ = prefs::flush();
+                cx.quit();
+            }
+        })
+        .detach();
+        cx.background_executor()
+            .spawn(async { links::register() })
             .detach();
-            cx.activate(true);
-        });
+        cx.activate(true);
+    });
 }

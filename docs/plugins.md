@@ -22,6 +22,9 @@ executable install probes `manifest` before registering anything; a
 too. `GRAY_PLUGIN_PATH=/path/to/bin gray plugin install <name>` overrides
 the binary a name resolves to.
 
+A `gray://plugin/<index-name>` link opens the plugin's page in the desktop app.
+The link installs nothing: the person reads the page and presses Install.
+
 Index entries are `gray-native`/`tarball` with `sha256:<hex>`:
 
 ```json
