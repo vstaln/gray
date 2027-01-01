@@ -694,6 +694,12 @@ impl Gray {
                 None if self.boxed => return self.home_view(hidden, room, cx),
                 None => "home-in".to_string(),
             };
+            let filled = self
+                .pages
+                .open
+                .as_ref()
+                .is_some_and(|id| self.live_fills(id));
+            let moves = moves && !filled;
             let page = v_flex().size_full().child(self.home_view(hidden, room, cx));
             return motion::slid(SharedString::from(what), page, 10., moves).into_any_element();
         }

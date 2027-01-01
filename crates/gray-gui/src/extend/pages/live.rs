@@ -74,9 +74,11 @@ pub(super) struct Live {
     stamp: Vec<Option<SystemTime>>,
     tell: Option<Sender<Told>>,
     shapes: Rc<Vec<Shape>>,
+    old: Option<Pixels>,
     failed: Option<String>,
     at: Rc<Cell<Bounds<Pixels>>>,
     held: bool,
+    fills: bool,
     pub(super) focus: FocusHandle,
     _heard: Task<()>,
 }
@@ -461,18 +463,24 @@ fn play(
     let _ = show.send_blocking(Err(why));
 }
 
+/// The last drawing of a filled page that was left, and how wide it was.
+pub(super) struct Left(Rc<Vec<Shape>>, Pixels);
+
 impl Live {
-    fn new(page: Page, argv: Vec<String>, cx: &mut Context<Self>) -> Self {
+    fn new(page: Page, argv: Vec<String>, left: Option<Left>, cx: &mut Context<Self>) -> Self {
+        let (shapes, old) = left.map_or_else(Default::default, |left| (left.0, Some(left.1)));
         let mut live = Self {
             page,
             argv,
             files: Vec::new(),
             stamp: Vec::new(),
             tell: None,
-            shapes: Rc::default(),
+            shapes,
+            old,
             failed: None,
             at: Rc::default(),
             held: false,
+            fills: false,
             focus: cx.focus_handle(),
             _heard: Task::ready(()),
         };
@@ -481,8 +489,15 @@ impl Live {
         live
     }
 
+    /// Takes the drawing down, to be put up again when the page is back.
+    fn leave(&mut self) -> Left {
+        let wide = self.at.get().size.width;
+        Left(std::mem::take(&mut self.shapes), self.old.unwrap_or(wide))
+    }
+
     /// Puts the new frame up and frees the pictures that it no longer has.
     fn show(&mut self, shapes: Vec<Shape>, cx: &mut App) {
+        self.old = None;
         let old = std::mem::replace(&mut self.shapes, Rc::new(shapes));
         for image in images(&old) {
             if !images(&self.shapes).any(|new| Arc::ptr_eq(new, image)) {
@@ -588,12 +603,9 @@ impl Render for Live {
             true => cx.theme().ring,
             false => ink.line,
         };
-        let frame = div()
-            .size_full()
-            .overflow_hidden()
-            .border_1()
-            .border_color(edge)
-            .rounded(ink.round);
+        let frame = div().size_full().overflow_hidden().when(!self.fills, |s| {
+            s.border_1().border_color(edge).rounded(ink.round)
+        });
         if let Some(why) = &self.failed {
             return frame
                 .p(ink.gap(16.))
@@ -610,6 +622,7 @@ impl Render for Live {
                 .into_any_element();
         }
         let (shapes, at, tell) = (self.shapes.clone(), self.at.clone(), self.tell.clone());
+        let old = self.old;
         let look = Look {
             wide: 0.,
             tall: 0.,
@@ -622,7 +635,8 @@ impl Render for Live {
             move |area, _, window, cx| {
                 let mask = ContentMask { bounds: area };
                 window.with_content_mask(Some(mask), |window| {
-                    for shape in shapes.iter() {
+                    let fits = old.is_none_or(|wide| wide == area.size.width);
+                    for shape in shapes.iter().filter(|_| fits) {
                         shape.paint(area.origin, &ink, window, cx);
                     }
                 });
@@ -671,7 +685,7 @@ impl Render for Live {
                 this.mouse("move", ev.position, json!({"held": this.held}));
             }))
             .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
-                if this.focus.is_focused(window) {
+                if this.fills || this.focus.is_focused(window) {
                     let by = ev.delta.pixel_delta(gpui_kit::px(20.));
                     let by = json!({"dx": f32::from(by.x), "dy": f32::from(by.y)});
                     this.mouse("wheel", ev.position, by);
@@ -697,21 +711,31 @@ impl Gray {
             .filter_map(|p| Some((p.id.clone(), (p.clone(), self.live_argv(&p)?))))
             .collect();
         let before = self.pages.live.len();
-        self.pages.live.retain(|id, live| {
-            let live = live.read(cx);
+        let (known, left) = (&self.pages.said, &mut self.pages.left);
+        self.pages.live.retain(|id, kept| {
+            let live = kept.read(cx);
             let same = |(page, argv): &(Page, Vec<String>)| {
                 *argv == live.argv && page.session == live.page.session && page.cwd == live.page.cwd
             };
-            wanted.get(id).is_some_and(same)
+            let stays = wanted.get(id).is_some_and(same);
+            if !stays && live.fills && known.contains_key(id) {
+                left.insert(id.clone(), kept.update(cx, |live, _| live.leave()));
+            }
+            stays
         });
         let mut changed = before != self.pages.live.len();
         for (id, (page, argv)) in wanted {
             if let Some(live) = self.pages.live.get(&id) {
                 live.update(cx, Live::refresh);
+                let fills = self.live_fills(&id);
+                live.update(cx, |live, _| live.fills = fills);
                 continue;
             }
             let whole = page.place.is_empty();
-            let live = cx.new(|cx| Live::new(page, argv, cx));
+            let left = self.pages.left.remove(&id);
+            let live = cx.new(|cx| Live::new(page, argv, left, cx));
+            let fills = self.live_fills(&id);
+            live.update(cx, |live, _| live.fills = fills);
             cx.subscribe_in(&live, window, |this, _, Opens(chat), window, cx| {
                 this.act(Act::Open(chat.clone()), window, cx)
             })
@@ -742,9 +766,13 @@ impl Gray {
         Some(div().w_full().h(tall).my(ink.gap(8.)).child(live))
     }
 
+    pub fn live_fills(&self, id: &str) -> bool {
+        let said = self.pages.said.get(id).and_then(|said| said.as_ref().ok());
+        said.is_some_and(|said| said["live"]["fill"] == true)
+    }
+
     pub(super) fn page_filled(&self, id: &str) -> Option<Entity<Live>> {
-        let said = self.pages.said.get(id)?.as_ref().ok()?;
-        let fills = said["live"]["fill"] == true;
-        fills.then(|| self.pages.live.get(id).cloned()).flatten()
+        let live = self.pages.live.get(id).filter(|_| self.live_fills(id));
+        live.cloned()
     }
 }

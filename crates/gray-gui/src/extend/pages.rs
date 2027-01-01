@@ -123,6 +123,7 @@ pub struct Pages {
     want: Option<String>,
     popped: BTreeMap<String, Option<AnyWindowHandle>>,
     live: BTreeMap<String, Entity<live::Live>>,
+    left: BTreeMap<String, live::Left>,
 }
 
 impl Pages {
@@ -554,6 +555,7 @@ impl Gray {
         if self.searching() {
             self.reopen_search(window, cx);
         }
+        self.keep_live(window, cx);
         cx.notify();
     }
 
@@ -744,12 +746,11 @@ impl Gray {
         let page = sub.or_else(|| find(id));
         let id = page.as_ref().map_or(id, |p| p.id.as_str()).to_string();
         let id = id.as_str();
-        if let Some(live) = self.page_filled(id).filter(|_| back.is_none()) {
+        if back.is_none() && self.live_fills(id) {
             return v_flex()
                 .size_full()
                 .track_focus(&self.home_focus)
-                .child(self.topbar(None, hidden, cx))
-                .child(div().flex_1().min_h_0().p(px(12.)).child(live))
+                .children(self.page_filled(id))
                 .into_any_element();
         }
         let mut column = v_flex().w_full().max_w(px(760.)).pb(ink.gap(48.));
