@@ -670,7 +670,7 @@ impl Render for Live {
                 this.mouse("move", ev.position, json!({"held": this.held}));
             }))
             .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {
-                if this.focus.is_focused(window) {
+                if this.fills || this.focus.is_focused(window) {
                     let by = ev.delta.pixel_delta(gpui_kit::px(20.));
                     let by = json!({"dx": f32::from(by.x), "dy": f32::from(by.y)});
                     this.mouse("wheel", ev.position, by);
