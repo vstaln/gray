@@ -210,12 +210,21 @@ impl Gray {
             let set = tool.verb() == Some(Verb::Wait) && !listed && !subject.is_empty();
             set.then(|| took(own))
         });
+        let carded = turn
+            .items
+            .iter()
+            .position(|item| matches!(&item.kind, Kind::Tool(tool) if !tool.done))
+            .is_some_and(|i| {
+                self.talks[side].rows.contains(&Row::Item(t, i))
+                    && (self.prefs.shows("previews") || self.unfolded(side, t, i))
+                    && busy.is_some_and(|(tool, _)| tool.handoff().is_none())
+            });
         let printed = match busy {
             Some((tool, own)) if tool.shell() && tool.tail.is_empty() && own >= 10_000 => {
                 vec!["No output yet".to_string()]
             }
-            Some((tool, _)) => tool.tail.clone(),
-            None => Vec::new(),
+            Some((tool, _)) if !carded => tool.tail.clone(),
+            _ => Vec::new(),
         };
         let line = h_flex()
             .id(("head", t))
