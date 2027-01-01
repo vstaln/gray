@@ -421,6 +421,60 @@ lists it in the app's palette (Ctrl+K). Anything it prints goes into the message
 Everyone can hide or move all of these under Settings, Layout, or by id,
 `plugin.<plugin>.<id>`, with `show` and `order` in `settings.json`.
 
+### Live pages
+
+A page can also be a live drawing: a game, a map, an instrument. Add `live` to
+the JSON it prints:
+
+```json
+{"version": 1, "live": {"argv": ["live", "synth"], "height": 480, "fill": true}}
+```
+
+`height` is in pixels. `"fill": true` gives a sidebar page the whole window
+instead. While the page can be seen, the app keeps `argv` running and writes one
+line of JSON to its stdin for each frame:
+
+```json
+{"width": 800, "height": 480, "time": 1.25, "dark": true, "still": false,
+ "focused": true, "events": [{"mouse": "down", "x": 40, "y": 12, "button": "left"}]}
+```
+
+Answer each line with one line on stdout, and flush it:
+
+```json
+{"fps": 60, "draw": [["rect", 10, 10, 80, 40, "accent:0.4", 6],
+                     ["text", 50, 20, 14, "text", "Hello", "center"]]}
+```
+
+`fps` says how soon to ask again, up to 120. With `0` the app asks only when
+something happens. It never asks before the last frame is on screen, and it asks
+less often on a computer that draws slowly, so move things by `time` and not by
+counting frames.
+
+| Shape | After the name |
+|---|---|
+| `rect` | x, y, width, height, color, corner radius |
+| `circle` | x, y, radius, color |
+| `ring` | x, y, radius, color, line width |
+| `line` | color, line width, `[x, y, x, y, ...]` |
+| `fill` | color, `[x, y, x, y, ...]` |
+| `text` | x, y, size, color, text, `left`, `center` or `right`, `mono` for the code font |
+
+A color is `#rrggbb`, `#rrggbbaa`, or one of the theme's own: `text`, `mute`,
+`line`, `page`, `side`, `code`, `hover`, `add`, `del`, `warn`, `accent`. Add an
+opacity to those with `accent:0.4`. Prefer them, so that the page fits every theme.
+
+Events are `{"mouse": "down" | "up" | "move" | "wheel", "x", "y"}` and
+`{"key": "a", "down": true, "held": false, "text": "a", "shift": false}`. Keys and
+the wheel arrive only after the page is clicked, or at once on a sidebar page, and
+Escape gives the keyboard back. Shortcuts with Ctrl, Alt or Cmd stay with the app.
+When `still` is true the person has turned animation off.
+
+When the page is left, its stdin closes and it has half a second to exit. It is
+started again when its program changes on disk. If it exits, prints something else
+or takes over 5 seconds to answer, the page shows its last line of stderr and a
+**Start again** button.
+
 ### Example: your messages in the side panel
 
 Finished plugins to install or copy from are in

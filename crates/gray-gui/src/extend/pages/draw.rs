@@ -485,6 +485,7 @@ impl Gray {
         };
         let out = v_flex()
             .children(self.page_fields(id, &said["actions"], ink, cx))
+            .children(self.page_live(id, ink))
             .child(self.page_sections(id, said, ink, cx));
         match self.page_editor(id, "page", &said["actions"], ink, cx) {
             Some(editor) => out.child(editor.py(ink.gap(10.))),

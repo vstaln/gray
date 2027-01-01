@@ -1,6 +1,6 @@
 use std::io::Read;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -463,12 +463,12 @@ fn argv(name: &str, cwd: &Path) -> Option<Vec<String>> {
         .collect()
 }
 
-pub fn ask(
+pub fn start(
     name: &str,
     cwd: &Path,
     session: Option<&str>,
     words: &[&str],
-) -> Result<String, String> {
+) -> Result<Command, String> {
     let argv = argv(name, cwd).ok_or_else(|| format!("The {name} plugin is off"))?;
     let (program, args) = argv.split_first().ok_or("The plugin has no program")?;
     let mut command = crate::command(program);
@@ -476,10 +476,17 @@ pub fn ask(
         Some(id) => command.env("GRAY_SESSION_ID", id),
         None => command.env_remove("GRAY_SESSION_ID"),
     };
-    let mut child = command
-        .args(args)
-        .args(words)
-        .current_dir(cwd)
+    command.args(args).args(words).current_dir(cwd);
+    Ok(command)
+}
+
+pub fn ask(
+    name: &str,
+    cwd: &Path,
+    session: Option<&str>,
+    words: &[&str],
+) -> Result<String, String> {
+    let mut child = start(name, cwd, session, words)?
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
