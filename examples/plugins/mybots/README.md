@@ -28,6 +28,8 @@ Hermes and OpenClaw.
 - **By itself:** click "Works only when you ask" and type when: `every 1h`,
   `daily 9am`, `weekdays 9:00`. Its answers wait in its chat. Empty the line to
   stop it. Every run uses your model, as a message from you would.
+- **Up to 24 times a day:** click the line under it and type another number. The
+  last answer of the day says that the bot stops, and it starts again at midnight.
 - **By asking, in any chat:** "make a bot that checks my disk every morning".
 
 A bot works in your home folder, with the same permissions as any other chat.
