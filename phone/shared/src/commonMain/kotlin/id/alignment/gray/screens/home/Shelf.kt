@@ -95,7 +95,7 @@ class Shelf private constructor(val wire: Wire) {
 
     private fun save(change: Kept.() -> Kept) {
         kept = kept.change()
-        store["kept"] = json.encodeToString(kept)
+        if (!wire.forgotten) store["kept"] = json.encodeToString(kept)
     }
 
     private suspend fun begin() {

@@ -94,6 +94,8 @@ actual class Store actual constructor(private val name: String) {
 
     actual operator fun get(key: String): String? = saved.stringForKey("$name.$key")
     actual operator fun set(key: String, value: String?) = saved.setObject(value, "$name.$key")
+    actual fun clear(start: String) = saved.dictionaryRepresentation().keys.filterIsInstance<String>()
+        .filter { it.startsWith("$name.$start") }.forEach { saved.removeObjectForKey(it) }
 }
 
 actual object Vault {

@@ -134,7 +134,7 @@ class Seat(val wire: Wire, val draft: Draft, first: Chat?, folder: String?) {
     }
 
     fun keep() {
-        if (draft.text == saved) return
+        if (draft.text == saved || wire.forgotten) return
         saved = draft.text
         drafts[place] = saved.ifBlank { null }
     }
