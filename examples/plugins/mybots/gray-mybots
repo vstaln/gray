@@ -185,7 +185,7 @@ def everyone():
     return sorted(filter(None, found), key=lambda b: (since(b), b["id"]))
 
 
-def save(name, **changed):
+def save(name, /, **changed):
     """Changes one bot and keeps whatever else its file holds."""
     path = BOTS / name / "bot.json"
     bot = json.loads(path.read_text())

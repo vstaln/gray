@@ -132,6 +132,10 @@ fn a_chat_makes_and_restyles_bots() {
     assert!(chat.call("bot_change", own)["is_error"].is_null());
     assert_eq!(bot(home, "scout")["look"]["form"], "own");
     chat.call("bot_change", json!({"bot": "scout", "form": "drum"}));
+    let renamed = chat.call("bot_change", json!({"bot": "scout", "name": "Ranger"}));
+    assert_eq!(renamed["content"], "Changed Ranger: name.");
+    assert_eq!(bot(home, "scout")["name"], "Ranger");
+    chat.call("bot_change", json!({"bot": "ranger", "name": "Scout"}));
     let look = &bot(home, "scout")["look"];
     assert!(look["parts"].is_null(), "{look}");
 
