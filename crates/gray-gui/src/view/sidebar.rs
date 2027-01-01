@@ -355,7 +355,8 @@ impl Gray {
                             let act = Act::Set(vec!["sidebar", "group"], Some(to.into()));
                             choice(&me, name, act).checked(group == to)
                         };
-                        menu.item(by("By date", "date"))
+                        menu.item(by("By status", "status"))
+                            .item(by("By date", "date"))
                             .item(by("By folder", "project"))
                             .item(by("One list", "none"))
                             .separator()

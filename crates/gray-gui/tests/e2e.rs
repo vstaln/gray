@@ -373,6 +373,70 @@ fn a_session_streams_runs_tools_and_resumes_in_a_real_gray() {
     assert!(last.contains("USE A TOOL please") && last.contains("tool-output"));
 }
 
+const STATUS: &str = r#"#!/usr/bin/env python3
+import json, sys, time
+now = int(time.time() * 1000)
+sid = sys.argv[sys.argv.index("--session") + 1] if "--session" in sys.argv else None
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": sid, **row}), flush=True)
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+chats = [{"id": f"chat-{n}", "cwd": "/tmp", "title": name, "model": "stub", "last_message_at": now - n * 1000, "last_end": "done"}
+         for n, name in enumerate(["First", "Second", "Third", "Fourth"])]
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=chats)
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=[])
+    elif kind == "history": done(items=[], model="stub", provider_id="stub")
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "prompt":
+        out("turn_start", prompt=r["text"])
+        if r["text"] == "ask me":
+            out("ask", ask_id=7, questions=[{"id": "a", "header": "", "question": "Go on?", "options": [{"label": "Yes", "description": ""}]}])
+            continue
+        time.sleep(4); out("text", delta="done"); out("turn_end", ok=True); out("result", id=r["id"], ok=True)
+    elif kind == "shutdown": break
+"#;
+
+#[test]
+fn chats_that_need_you_stand_first() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-status");
+    fs::write(&stub, STATUS).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("status", 4, &stub, r#"{"lasting_chats": false}"#, &[]);
+    let listed =
+        |names: [&'static str; 4]| move |s: &Value| s["listed"] == serde_json::json!(names);
+    gui.wait(
+        "the chats by date",
+        listed(["First", "Second", "Third", "Fourth"]),
+    );
+    let prompt = |chat: &str, text: &str| {
+        gui.key("ctrl+k");
+        gui.type_text(chat);
+        gui.wait("the chat in the palette", |s| {
+            s["picker"]["items"][0] == chat
+        });
+        gui.key("Return");
+        gui.wait("the chat", |s| s["title"] == chat && s["loading"] == false);
+        gui.send(text);
+    };
+    prompt("Fourth", "work");
+    gui.wait(
+        "the working chat on top",
+        listed(["Fourth", "First", "Second", "Third"]),
+    );
+    prompt("Third", "ask me");
+    gui.wait("the question above the working chat", |s| {
+        listed(["Third", "Fourth", "First", "Second"])(s) && s["running"] == true
+    });
+    gui.key("ctrl+n");
+    gui.wait("the finished chat above the rest", |s| {
+        s["unread"][0] == "chat-3" && listed(["Third", "Fourth", "First", "Second"])(s)
+    });
+    sleep(Duration::from_millis(500));
+    gui.shot("list");
+}
+
 const STUB: &str = r#"#!/usr/bin/env python3
 import json, os, sys
 def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": sid, **row}), flush=True)

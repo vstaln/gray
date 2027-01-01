@@ -417,7 +417,7 @@ fn defaults() -> Map<String, Value> {
         "loading_logo": true,
         "started": false,
         "home": "new",
-        "sidebar": {"side": "left", "group": "date", "icons": true, "files": false},
+        "sidebar": {"side": "left", "group": "status", "icons": true, "files": false},
         "question": "bubble",
         "recall": "chat",
         "density": "normal",
@@ -634,7 +634,10 @@ impl Prefs {
     }
 
     pub fn group(&self) -> &'static str {
-        self.word(&["sidebar", "group"], &["date", "project", "none"])
+        self.word(
+            &["sidebar", "group"],
+            &["status", "date", "project", "none"],
+        )
     }
 
     pub fn sidebar_left(&self) -> bool {
