@@ -7,7 +7,7 @@ struct Screen: UIViewControllerRepresentable {
 }
 
 @main
-struct Gray: App {
+struct Gray: SwiftUI.App {
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
