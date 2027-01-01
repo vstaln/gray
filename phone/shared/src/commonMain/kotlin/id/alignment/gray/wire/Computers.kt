@@ -37,8 +37,8 @@ data class Ticket(val url: String, val secret: String) {
             val scheme = link.substringBefore("://", "").lowercase()
             val rest = link.substringAfter("://")
             val authority = rest.takeWhile { it !in "/?#" }
-            val host = authority.substringAfterLast('@').substringBefore(':').lowercase()
-            if (host.isEmpty() || link.any { it.isWhitespace() }) return null
+            val host = authority.substringBefore(':').lowercase()
+            if (host.isEmpty() || '@' in authority || link.any { it.isWhitespace() }) return null
             if (scheme == "gray" && host == "pair") {
                 val parts = rest.substringBefore('#').substringAfter('?', "").split('&')
                     .associate { it.substringBefore('=') to it.substringAfter('=') }
