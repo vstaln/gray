@@ -2,6 +2,8 @@ use std::path::Path;
 
 pub fn atomic_write_json(path: &Path, value: &impl serde::Serialize) -> anyhow::Result<()> {
     let body = serde_json::to_string_pretty(value)?;
+    let linked = std::fs::canonicalize(path);
+    let path = linked.as_deref().unwrap_or(path);
     std::fs::create_dir_all(parent_dir(path))?;
     replace_file(path, body)?;
     #[cfg(unix)]
