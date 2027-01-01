@@ -184,6 +184,9 @@ impl Gray {
             self.files_view.review.branch_of = cwd.clone();
             self.branch = None;
         }
+        if !shown && !self.prefs.shows("changed_lines") {
+            return self.read_branch(round, key, cwd, cx);
+        }
         let task = cx.background_executor().spawn(async move {
             let far = remote::far(&cwd);
             let (repos, added) = match far {
@@ -293,6 +296,32 @@ impl Gray {
                     }
                 }
                 this.snapshot(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn read_branch(&mut self, round: usize, key: usize, cwd: PathBuf, cx: &mut Context<Self>) {
+        let from = cwd.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { git::branch(&from) });
+        cx.spawn(async move |this, cx| {
+            let branch = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let conv = this.conv_at(0);
+                if (conv.key, &conv.cwd) != (key, &cwd) || round < this.files_view.review.answered {
+                    return;
+                }
+                this.files_view.review.answered = round;
+                this.branch = branch;
+                if !this.files_view.review.open() {
+                    this.files_view.changes = None;
+                    this.files_view.stats = (0, 0);
+                    this.files_view.review.seen = None;
+                    this.files_view.review.none = None;
+                }
                 cx.notify();
             });
         })
