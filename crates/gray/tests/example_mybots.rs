@@ -274,6 +274,11 @@ fn jobs_look_different_and_the_page_rests() {
     let said = chat.call("bot_list", json!({}));
     assert!(said["content"].as_str().unwrap().contains("#123456"));
 
+    // A shape whose faces are cut in two by the sorting, which once stopped the page.
+    let cut =
+        json!({"name": "Cut", "form": "hopper", "mark": "eye", "top": "none", "foot": "legs"});
+    chat.call("bot_make", cut);
+
     let mut page = Talk::start(home, &["live"]);
     let mut fps = Vec::new();
     for i in 0..400 {
