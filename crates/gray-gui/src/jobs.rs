@@ -337,77 +337,98 @@ impl Gray {
         }
         let single = jobs.list.len() == 1 && agents.is_empty();
         let key = self.conv_at(side).key;
-        let rows =
-            jobs.list.iter().enumerate().map(|(at, job)| {
-                let id = job.id.clone();
-                let kept = id.clone();
-                let stop = Button::new(("stop-job", at))
-                    .ghost()
-                    .small()
-                    .rounded(ink.round)
-                    .label(if job.stopping { "Stopping" } else { "Stop" })
-                    .disabled(job.stopping)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.act(Act::StopJob(id.clone()), window, cx)
-                    }));
-                let scroll = jobs.scrolls.get(&job.id).cloned().unwrap_or_default();
-                let output = div()
-                    .id(("job-output", at))
-                    .track_scroll(&scroll)
-                    .overflow_y_scroll()
-                    .min_h_0()
-                    .when(single, |s| s.flex_1())
-                    .when(!single, |s| s.max_h(px(260.)))
-                    .p(px(12.))
-                    .bg(ink.code)
-                    .rounded(ink.round)
-                    .text_color(ink.mute)
-                    .map(|s| match job.output.is_empty() {
-                        true => s.child("No output yet"),
-                        false => s.child(view::verbatim(("job-text", at), "", &job.output, cx)),
-                    });
-                let output = crate::quote::selectable(output, side, cx);
-                v_flex()
-                    .gap(ink.gap(8.))
-                    .when(single, |s| s.flex_1().min_h_0())
-                    .when(!single, |s| s.flex_none())
-                    .child(
-                        h_flex()
-                            .gap(px(10.))
-                            .child(div().id(("job-name", at)).min_w_0().truncate().map(|s| {
-                                match (job.command.is_empty(), job.title.is_empty()) {
-                                    (true, _) => s.child(job.name().to_string()),
-                                    (false, false) => s
-                                        .tooltip(view::whole(job.command.clone()))
-                                        .child(job.title.clone()),
-                                    (false, true) => s
-                                        .font_family(ink.mono.clone())
-                                        .text_size(ink.mono_size)
-                                        .tooltip(view::whole(job.command.clone()))
-                                        .child(job.command.clone()),
-                                }
-                            }))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(ink.mute)
-                                    .child(ran(job.elapsed)),
-                            )
-                            .child(div().flex_1())
-                            .child(
-                                Button::new(("keep-job", at))
-                                    .ghost()
-                                    .small()
-                                    .child(Icon::new(GIcon::Corner).size(px(15.)))
-                                    .tooltip("Keep in a corner")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.keep_job(key, &kept, cx)
-                                    })),
-                            )
-                            .child(div().flex_none().child(stop)),
-                    )
-                    .child(output)
+        let rows = jobs.list.iter().enumerate().map(|(at, job)| {
+            let id = job.id.clone();
+            let kept = id.clone();
+            let quiet = job.output.is_empty();
+            let stop = Button::new(("stop-job", at))
+                .map(|s| match quiet {
+                    true => s.outline(),
+                    false => s.ghost(),
+                })
+                .small()
+                .rounded(ink.round)
+                .label(if job.stopping { "Stopping" } else { "Stop" })
+                .disabled(job.stopping)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(Act::StopJob(id.clone()), window, cx)
+                }));
+            let scroll = jobs.scrolls.get(&job.id).cloned().unwrap_or_default();
+            let name = div().id(("job-name", at)).min_w_0().truncate().map(|s| {
+                match (job.command.is_empty(), job.title.is_empty()) {
+                    (true, _) => s.child(job.name().to_string()),
+                    (false, false) => s
+                        .tooltip(view::whole(job.command.clone()))
+                        .child(job.title.clone()),
+                    (false, true) => s
+                        .font_family(ink.mono.clone())
+                        .text_size(ink.mono_size)
+                        .tooltip(view::whole(job.command.clone()))
+                        .child(job.command.clone()),
+                }
             });
+            let time = div()
+                .flex_none()
+                .text_color(ink.mute)
+                .child(ran(job.elapsed));
+            let doing = job.command.lines().next().unwrap_or_default();
+            let doing = (quiet && !job.title.is_empty() && !doing.is_empty()).then(|| {
+                div()
+                    .truncate()
+                    .text_size(ink.size(13.))
+                    .text_color(ink.mute)
+                    .child(doing.to_string())
+            });
+            let head = h_flex()
+                .gap(px(10.))
+                .when(quiet, |s| {
+                    s.flex_none()
+                        .px(px(12.))
+                        .py(ink.gap(10.))
+                        .bg(ink.code)
+                        .rounded(ink.round)
+                })
+                .child(view::spinner(ink.mute))
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(h_flex().gap(px(10.)).child(name).child(time))
+                        .children(doing),
+                )
+                .child(
+                    Button::new(("keep-job", at))
+                        .ghost()
+                        .small()
+                        .child(Icon::new(GIcon::Corner).size(px(15.)))
+                        .tooltip("Keep in a corner")
+                        .on_click(cx.listener(move |this, _, _, cx| this.keep_job(key, &kept, cx))),
+                )
+                .child(div().flex_none().child(stop));
+            if quiet {
+                return head.into_any_element();
+            }
+            let output = div()
+                .id(("job-output", at))
+                .track_scroll(&scroll)
+                .overflow_y_scroll()
+                .min_h_0()
+                .when(single, |s| s.flex_1())
+                .when(!single, |s| s.max_h(px(260.)))
+                .p(px(12.))
+                .bg(ink.code)
+                .rounded(ink.round)
+                .text_color(ink.mute)
+                .child(view::verbatim(("job-text", at), "", &job.output, cx));
+            let output = crate::quote::selectable(output, side, cx);
+            v_flex()
+                .gap(ink.gap(8.))
+                .when(single, |s| s.flex_1().min_h_0())
+                .when(!single, |s| s.flex_none())
+                .child(head)
+                .child(output)
+                .into_any_element()
+        });
         v_flex()
             .id("jobs")
             .flex_1()
