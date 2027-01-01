@@ -85,11 +85,17 @@ pub struct BashTool {
 }
 
 impl BashTool {
-    /// Environment contributed by enabled plugins (`shell_env` manifests);
-    /// merged once when the registry is built.
+    /// Environment contributed by enabled plugins (`shell_env` manifests).
     pub fn with_plugin_env(self, env: PluginEnv) -> Self {
         *self.plugin_env.write().unwrap_or_else(|e| e.into_inner()) = env;
         self
+    }
+
+    pub fn replace_plugin_env(&self, env: PluginEnv) {
+        self.plugin_env
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .replace_plugins(env);
     }
 
     pub fn add_host_env(&self, vars: Vec<(String, String)>, path_prepend: Vec<PathBuf>) {

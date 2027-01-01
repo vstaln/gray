@@ -276,7 +276,12 @@ impl Dispatch<'_> {
                 }
             }
             ReplCommand::Restart => super::maintenance::handle_restart(self.tui).await,
-            ReplCommand::Reload => super::customize::handle_reload(shared),
+            ReplCommand::Reload => {
+                super::customize::handle_reload(shared);
+                if let Some(agent) = self.agent.as_mut() {
+                    super::customize::reload_plugins(agent, shared).await;
+                }
+            }
             ReplCommand::ProviderCommand {
                 cmd,
                 argv,

@@ -173,7 +173,7 @@ pub(crate) const REGISTRY: &[CmdDef] = &[
     },
     CmdDef {
         name: "reload",
-        desc: "re-read theme and keybindings",
+        desc: "re-read theme, keybindings, prompts and plugins",
         aliases: &[],
         scope: CmdScope::Global,
         surface: CmdSurface::Text,

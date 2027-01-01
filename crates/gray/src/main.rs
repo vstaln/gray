@@ -593,6 +593,10 @@ async fn run_plugin_inner(cmd: gray::PluginCmd) -> anyhow::Result<()> {
             }
             Ok(())
         }
+        PluginCmd::Docs => {
+            print!("{}", include_str!("../../../docs/plugins.md"));
+            Ok(())
+        }
         PluginCmd::List => {
             let rows = gray::plugin_cli::list_rows()?;
             if rows.is_empty() {

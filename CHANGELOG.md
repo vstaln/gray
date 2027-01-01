@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Plugins reload while a chat is running.** Write, edit, install, update, enable or disable a plugin and the same chat uses it from its next step, with its history and background commands intact. A new version has to start and answer before it replaces the old one. When it fails, the old one keeps running and the agent sees the error, so it can fix its own plugin. A plugin that checks commands only changes when you type `/reload`.
+- **`gray plugin docs` prints how to write a plugin,** so an agent can look it up offline.
+
+### Changed
+- `/reload` also reloads plugins.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added

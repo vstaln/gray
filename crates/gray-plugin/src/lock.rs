@@ -112,6 +112,11 @@ impl LockFile {
         self.invalid.remove(name).is_some() || parsed
     }
 
+    /// Entries that are there and could not be read.
+    pub(crate) fn unreadable(&self) -> impl Iterator<Item = &String> {
+        self.invalid.keys()
+    }
+
     pub fn is_tombstoned(&self, name: &str) -> bool {
         !self.plugins.contains_key(name) && self.tombstones.contains_key(name)
     }

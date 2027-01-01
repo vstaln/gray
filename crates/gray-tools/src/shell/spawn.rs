@@ -76,6 +76,7 @@ fn shell_quote(word: &str) -> String {
 pub struct PluginEnv {
     vars: Vec<(String, String)>,
     path_prepend: Vec<PathBuf>,
+    host: (Vec<(String, String)>, Vec<PathBuf>),
 }
 
 const RESERVED_ENV: &[&str] = &[
@@ -106,6 +107,8 @@ impl PluginEnv {
         path_prepend: impl IntoIterator<Item = PathBuf>,
     ) {
         for (key, value) in vars {
+            self.host.0.retain(|(k, _)| *k != key);
+            self.host.0.push((key.clone(), value.clone()));
             match self.vars.iter_mut().find(|(k, _)| *k == key) {
                 Some(slot) => slot.1 = value,
                 None => self.vars.push((key, value)),
@@ -115,8 +118,15 @@ impl PluginEnv {
             .into_iter()
             .filter(|dir| dir.is_absolute())
             .collect();
+        self.host.1.splice(0..0, front.iter().cloned());
         front.append(&mut self.path_prepend);
         self.path_prepend = front;
+    }
+
+    pub fn replace_plugins(&mut self, plugins: PluginEnv) {
+        let (vars, path) = std::mem::take(&mut self.host);
+        *self = plugins;
+        self.add_host(vars, path);
     }
 
     pub fn add_plugin(

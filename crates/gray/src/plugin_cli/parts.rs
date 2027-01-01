@@ -8,6 +8,9 @@ pub struct PartInfo {
     pub description: String,
 }
 
+const PICKED_UP: &str =
+    "Open chats use it from their next step, or after /reload if the plugin checks commands.";
+
 pub fn parts_of(home: &Path, bundle: &str) -> Vec<PartInfo> {
     let Ok(manifest) = metadata(home, bundle) else {
         return Vec::new();
@@ -362,7 +365,7 @@ pub(super) fn write_parts(
         _ => format!(" (on: {})", names(&on)),
     };
     println!(
-        "{bundle}: {} of {} parts on{detail} — applies to new sessions",
+        "{bundle}: {} of {} parts on{detail}. {PICKED_UP}",
         on.len(),
         parts.len(),
     );
@@ -439,7 +442,7 @@ pub(super) fn toggle_part(
     }
     gray_pkg::parts::set(bundle, part, on)?;
     Ok(format!(
-        "{part} is part of {bundle}: turned it {} (applies to new sessions)",
+        "{part} is part of {bundle}: turned it {}. {PICKED_UP}",
         if on { "on" } else { "off" }
     ))
 }

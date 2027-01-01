@@ -1,7 +1,8 @@
 # Customization
 
-Everything here is plain files under `~/.gray` or the project, no code. Plugins cover the rest (see
-[plugins.md](https://github.com/vstaln/gray/blob/main/docs/plugins.md)). `gray --dump-customization` prints this guide.
+Everything here is plain files under `~/.gray` or the project, no code. Plugins cover the rest: `gray plugin docs`
+prints how to write one, and a plugin you write or change works in the same chat, from the next step on.
+`gray --dump-customization` prints this guide.
 
 | To change | Edit | Applies |
 | --- | --- | --- |
@@ -14,7 +15,8 @@ Everything here is plain files under `~/.gray` or the project, no code. Plugins 
 | your own `/commands` | `~/.gray/prompts/<name>.md` | `/reload` |
 | what Gray is told in every chat | `~/.gray/AGENTS.md` | new chats |
 | what Gray is told in one project | `AGENTS.md` in that project | next message |
-| features | `gray plugin list`, `gray plugin parts essentials`, `gray plugin disable essentials/<part>` | at once in the desktop app; new chats in the terminal |
+| features | `gray plugin list`, `gray plugin parts essentials`, `gray plugin disable essentials/<part>` | next step of the same chat, or `/reload` while the plugin checks commands |
+| a new tool, `/command`, hook or page | a plugin: `gray plugin docs`, then `gray plugin install ./my-plugin` | next step of the same chat |
 
 Read a file before changing it, change only the keys you need and keep the rest.
 
@@ -523,8 +525,10 @@ these chats yet.
 
 ## `/reload`
 
-Re-reads the theme, keybindings and prompt templates
-without restarting.
+Re-reads the theme, keybindings, status line, prompt templates
+and plugins without restarting. Plugins that changed are picked up
+without it too; `/reload` tries a failed one again and is the only
+thing that reloads a plugin that checks commands (`tool/before`).
 
 ## Status line
 

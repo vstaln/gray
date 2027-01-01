@@ -38,6 +38,7 @@ use frame::{
     context_frame_floor, restore_media, restore_text, scrub_media_for_frame, scrub_text_for_frame,
     serialized_len,
 };
+pub(crate) use process::last_stderr;
 pub use process::sidecar_stderr_path;
 use process::{
     RESPAWN_MAX_FAILURES, RespawnState, SidecarExit, binary_replaced, knows_asks, program_mtime,
@@ -122,6 +123,8 @@ pub struct SidecarPlugin {
 
     global: std::sync::atomic::AtomicBool,
 
+    installed: std::sync::Mutex<Option<crate::Installed>>,
+
     context_oversize_logged: std::sync::atomic::AtomicBool,
 
     self_ref: std::sync::Weak<SidecarPlugin>,
@@ -143,6 +146,10 @@ struct Links {
     notify: Arc<std::sync::Mutex<Option<NotifyHandler>>>,
     grants: Arc<std::sync::Mutex<BTreeSet<String>>>,
     on_respawn: Arc<std::sync::Mutex<Option<RespawnHandler>>>,
+    /// Another owner replaces this process when its files change.
+    managed: Arc<AtomicBool>,
+    /// A newer version took over; this process is never started again.
+    retired: Arc<AtomicBool>,
 }
 
 fn manifest_commands(manifest: &Value) -> Value {
@@ -261,6 +268,7 @@ impl SidecarPlugin {
             tools,
             session_id: std::sync::Mutex::new(String::new()),
             global: std::sync::atomic::AtomicBool::new(false),
+            installed: std::sync::Mutex::default(),
             context_oversize_logged: std::sync::atomic::AtomicBool::new(false),
             self_ref: std::sync::Weak::new(),
         };
@@ -279,6 +287,7 @@ impl SidecarPlugin {
             tools: Arc::default(),
             session_id: std::sync::Mutex::new(String::new()),
             global: std::sync::atomic::AtomicBool::new(false),
+            installed: std::sync::Mutex::default(),
             context_oversize_logged: std::sync::atomic::AtomicBool::new(false),
             self_ref: me.clone(),
         })
@@ -441,12 +450,16 @@ impl SidecarPlugin {
     }
 
     pub async fn shutdown(&self, grace: Duration) {
+        self.stop("session_end", grace).await;
+    }
+
+    async fn stop(&self, reason: &str, grace: Duration) {
         let Some(live) = self.live.get() else {
             return;
         };
         let _ = live
             .transport
-            .send_notification("plugin/shutdown", json!({"reason": "session_end"}))
+            .send_notification("plugin/shutdown", json!({"reason": reason}))
             .await;
         let mut child = live.transport.child.lock().await;
         let _ = timeout(grace, child.wait()).await;
@@ -1020,6 +1033,25 @@ impl Plugin for SidecarPlugin {
     }
     async fn shutdown(&self) {
         self.shutdown(Duration::from_secs(2)).await;
+    }
+    async fn retire(&self, reason: &str) {
+        if let Some(live) = self.live.get() {
+            live.transport.finish_requests().await;
+        }
+        self.links.retired.store(true, Ordering::Relaxed);
+        self.stop(reason, Duration::from_secs(5)).await;
+    }
+    fn installed(&self) -> Option<crate::Installed> {
+        self.installed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+    fn set_installed(&self, installed: crate::Installed) {
+        *self.installed.lock().unwrap_or_else(|e| e.into_inner()) = Some(installed);
+    }
+    fn set_managed(&self) {
+        self.links.managed.store(true, Ordering::Relaxed);
     }
 }
 

@@ -8,28 +8,26 @@ use gray_provider::{OpenAiProvider, OpenAiProviderProfile};
 use gray_tools::Registry;
 
 use crate::profile::{PluginEntry, load_entries};
-use crate::{HostHandler, Manifest, Plugin, PluginHookAdapter, SidecarPlugin, merge_manifests};
+use crate::{HostHandler, Manifest, Plugin, SidecarPlugin, merge_manifests};
 
-fn is_live_plugin(p: &dyn Plugin) -> bool {
+pub(crate) fn is_live_plugin(p: &dyn Plugin) -> bool {
     p.manifest().protocol.as_deref() == Some(crate::DYNAMIC_PROTOCOL)
 }
 
-pub fn dynamic_plugins(plugins: &[Arc<dyn Plugin>]) -> Vec<Arc<dyn Plugin>> {
-    plugins
-        .iter()
-        .filter(|p| is_live_plugin(p.as_ref()))
-        .cloned()
-        .collect()
+pub fn from_plugins(plugins: &[Arc<dyn Plugin>]) -> (Registry, Vec<Manifest>) {
+    from_plugins_with(Arc::default(), plugins)
 }
 
-pub fn from_plugins(plugins: &[Arc<dyn Plugin>]) -> (Registry, Vec<Manifest>) {
+pub(crate) fn from_plugins_with(
+    bash: Arc<gray_tools::BashTool>,
+    plugins: &[Arc<dyn Plugin>],
+) -> (Registry, Vec<Manifest>) {
     let manifests: Vec<Manifest> = plugins.iter().map(|p| p.manifest()).collect();
     crate::set_command_labels(&manifests);
     let owners = merge_manifests(manifests.clone());
 
-    let mut tools: Vec<Arc<dyn Tool>> = vec![Arc::new(
-        gray_tools::BashTool::default().with_plugin_env(merged_shell_env(plugins)),
-    )];
+    bash.replace_plugin_env(merged_shell_env(plugins));
+    let mut tools: Vec<Arc<dyn Tool>> = vec![bash];
     for p in plugins {
         let owner_name = p.manifest().name;
 
@@ -124,11 +122,19 @@ pub struct SpawnOutcome {
 
 static SPAWN_OUTCOMES: std::sync::Mutex<Option<Vec<SpawnOutcome>>> = std::sync::Mutex::new(None);
 
+/// Keeps `/plugins` right after a reload started (`Some`) or stopped (`None`) one.
+pub(crate) fn set_spawn_outcome(name: &str, outcome: Option<SpawnOutcome>) {
+    let mut all = SPAWN_OUTCOMES.lock().unwrap_or_else(|e| e.into_inner());
+    let all = all.get_or_insert_default();
+    all.retain(|o| o.name != name);
+    all.extend(outcome);
+}
+
 pub fn spawn_outcomes() -> Option<Vec<SpawnOutcome>> {
     SPAWN_OUTCOMES.lock().ok().and_then(|s| s.clone())
 }
 
-const TARGET_TRIPLES: [&str; 5] = [
+pub(crate) const TARGET_TRIPLES: [&str; 5] = [
     "x86_64-unknown-linux-musl",
     "aarch64-unknown-linux-musl",
     "x86_64-apple-darwin",
@@ -427,28 +433,10 @@ pub async fn active_plugins(
     }
 
     let mut outcomes: Vec<SpawnOutcome> = Vec::new();
-    let wanted: Vec<_> = user_lock
-        .plugins
-        .iter()
-        .filter(|(name, entry)| {
-            crate::lock::effective_enabled(&user_lock, &project_lock, name)
-                && entry.runtime_role.as_deref() != Some("provider_only")
-        })
-        .collect();
-    for (p, global) in spawn_lock_plugins(wanted, pdir.as_deref(), &handler, &mut outcomes).await {
-        p.set_global(global);
-        plugins.push(p);
-    }
+    let wanted = wanted_in(&user_lock, &project_lock, pdir.as_deref(), false);
+    plugins.extend(spawn_lock_plugins(wanted, &handler, &mut outcomes).await);
 
-    let global_home = gray_core::paths::gray_user_home();
-    let same_home = match (&gray_core::paths::gray_home(), &global_home) {
-        (Some(a), Some(b)) => {
-            a == b || std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok()
-        }
-        (None, None) => true,
-        _ => false,
-    };
-    if !same_home && let Some(gh) = global_home {
+    if let Some(gh) = other_user_home() {
         let gpath = crate::lock::lock_path(&gh);
         let global_lock = match crate::lock::LockFile::load_with_errors(&gpath) {
             Ok((lf, errs)) => {
@@ -465,23 +453,11 @@ pub async fn active_plugins(
                 crate::lock::LockFile::default()
             }
         };
-        let gpdir = gh.join("plugins");
         let booted: std::collections::HashSet<String> =
             plugins.iter().map(|p| p.manifest().name.clone()).collect();
-        let wanted: Vec<_> = global_lock
-            .plugins
-            .iter()
-            .filter(|(name, entry)| {
-                entry.global
-                    && crate::lock::effective_enabled(&global_lock, &project_lock, name)
-                    && entry.runtime_role.as_deref() != Some("provider_only")
-                    && !booted.contains(*name)
-            })
-            .collect();
-        for (p, _) in spawn_lock_plugins(wanted, Some(&gpdir), &handler, &mut outcomes).await {
-            p.set_global(true);
-            plugins.push(p);
-        }
+        let mut wanted = wanted_in(&global_lock, &project_lock, Some(&gh.join("plugins")), true);
+        wanted.retain(|w| !booted.contains(&w.name));
+        plugins.extend(spawn_lock_plugins(wanted, &handler, &mut outcomes).await);
     }
     if let Ok(mut s) = SPAWN_OUTCOMES.lock() {
         *s = Some(outcomes);
@@ -532,151 +508,215 @@ pub fn set_autostart(allowed: bool) {
     AUTOSTART.store(allowed, std::sync::atomic::Ordering::Relaxed);
 }
 
-async fn spawn_lock_plugins(
-    wanted: Vec<(&String, &crate::lock::LockEntry)>,
+/// One plugin that a lock file says should run.
+#[derive(Clone)]
+pub(crate) struct Wanted {
+    pub(crate) name: String,
+    pub(crate) entry: crate::lock::LockEntry,
+    pub(crate) pdir: Option<PathBuf>,
+    pub(crate) global: bool,
+}
+
+fn wanted_in(
+    lock: &crate::lock::LockFile,
+    project: &crate::lock::LockFile,
     pdir: Option<&Path>,
+    only_global: bool,
+) -> Vec<Wanted> {
+    lock.plugins
+        .iter()
+        .filter(|(name, entry)| {
+            (entry.global || !only_global)
+                && crate::lock::effective_enabled(lock, project, name)
+                && entry.runtime_role.as_deref() != Some("provider_only")
+        })
+        .map(|(name, entry)| Wanted {
+            name: name.clone(),
+            entry: entry.clone(),
+            pdir: pdir.map(Path::to_path_buf),
+            global: entry.global,
+        })
+        .collect()
+}
+
+/// The user's own Gray home, when this session runs with another one.
+fn other_user_home() -> Option<PathBuf> {
+    let user = gray_core::paths::gray_user_home()?;
+    let same = gray_core::paths::gray_home().is_some_and(|home| {
+        home == user || std::fs::canonicalize(&home).ok() == std::fs::canonicalize(&user).ok()
+    });
+    (!same).then_some(user)
+}
+
+/// What the lock files ask for right now, and the names of entries that could
+/// not be read, which say nothing about what is wanted.
+pub(crate) fn wanted_now(cwd: &Path) -> anyhow::Result<(Vec<Wanted>, Vec<String>)> {
+    let load = |path: PathBuf| {
+        crate::lock::LockFile::load(&path).with_context(|| path.display().to_string())
+    };
+    let home = gray_core::paths::gray_home().context("no Gray home")?;
+    let project = load(crate::lock::project_lock_path(cwd))?;
+    let user = load(crate::lock::lock_path(&home))?;
+    let mut unreadable: Vec<String> = project
+        .unreadable()
+        .chain(user.unreadable())
+        .cloned()
+        .collect();
+    let mut wanted = wanted_in(&user, &project, Some(&home.join("plugins")), false);
+    if let Some(other) = other_user_home() {
+        let lock = load(crate::lock::lock_path(&other))?;
+        unreadable.extend(lock.unreadable().cloned());
+        let more = wanted_in(&lock, &project, Some(&other.join("plugins")), true);
+        for w in more {
+            if !wanted.iter().any(|known| known.name == w.name) {
+                wanted.push(w);
+            }
+        }
+    }
+    Ok((wanted, unreadable))
+}
+
+async fn spawn_lock_plugins(
+    wanted: Vec<Wanted>,
     handler: &Option<HostHandler>,
     outcomes: &mut Vec<SpawnOutcome>,
-) -> Vec<(Arc<dyn Plugin>, bool)> {
-    let started = futures::future::join_all(wanted.into_iter().map(|(name, entry)| async move {
-        let mut outcomes = Vec::new();
-        let plugin = spawn_lock_plugin(name, entry, pdir, handler, &mut outcomes).await;
-        (plugin.map(|p| (p, entry.global)), outcomes)
+) -> Vec<Arc<dyn Plugin>> {
+    let started = futures::future::join_all(wanted.iter().map(|w| async move {
+        let plugin = spawn_lock_plugin(w, handler, true).await;
+        if let Err(Failure::Start(e)) = &plugin {
+            log::warn!(target: "gray_plugin", "lock plugin {:?} failed to spawn: {e}", w.name);
+            push_builder_warning(format!(
+                "plugin {:?} failed to start — /plugins to see why",
+                w.name
+            ));
+        }
+        (w, plugin)
     }))
     .await;
     let mut plugins = Vec::new();
-    for (plugin, mut reported) in started {
-        outcomes.append(&mut reported);
-        plugins.extend(plugin);
+    for (w, plugin) in started {
+        let error = match plugin {
+            Ok(p) => {
+                plugins.push(p);
+                None
+            }
+            Err(Failure::Setup(e) | Failure::Start(e)) => Some(e),
+        };
+        outcomes.push(SpawnOutcome {
+            name: w.name.clone(),
+            error,
+        });
     }
     plugins
 }
 
-async fn spawn_lock_plugin(
-    name: &str,
-    entry: &crate::lock::LockEntry,
-    pdir: Option<&Path>,
-    handler: &Option<HostHandler>,
-    outcomes: &mut Vec<SpawnOutcome>,
-) -> Option<Arc<dyn Plugin>> {
-    if let Some(pd) = pdir {
-        let dir = pd.join(name);
-        if entry.ecosystem == crate::claude_code::ECOSYSTEM
-            || (entry.argv.is_empty() && crate::claude_code::is_claude_plugin(&dir))
-        {
-            match crate::claude_code::ClaudeCodePlugin::load(name, &dir) {
-                Ok(p) => return Some(Arc::new(p) as Arc<dyn Plugin>),
-                Err(e) => {
-                    outcomes.push(SpawnOutcome {
-                        name: name.to_string(),
-                        error: Some(format!("{e:#}")),
-                    });
-                    return None;
-                }
-            }
-        }
+pub(crate) enum Failure {
+    /// Nothing here can be run.
+    Setup(String),
+    /// It ran and did not answer.
+    Start(String),
+}
+
+/// The command that runs a plugin on this machine.
+pub(crate) fn lock_argv(w: &Wanted) -> Result<Vec<String>, String> {
+    let Wanted {
+        name, entry, pdir, ..
+    } = w;
+    let dir = pdir.as_ref().map(|pd| pd.join(name));
+    let Some(recorded) = entry.argv.first() else {
+        let dir = dir.ok_or_else(|| "no plugins folder".to_string())?;
+        return resolve_argv(&dir).map_err(|e| format!("{e:#}"));
+    };
+    let path = Path::new(recorded);
+    let is_path = path.is_absolute() || recorded.contains('/') || recorded.contains('\\');
+    if !is_path || path.is_file() {
+        return Ok(entry.argv.clone());
     }
-    let argv: Vec<String> = if let Some(recorded) = entry.argv.first() {
-        let recorded_path = std::path::Path::new(recorded);
-        let is_path =
-            recorded_path.is_absolute() || recorded.contains('/') || recorded.contains('\\');
-        if !is_path || recorded_path.is_file() {
-            entry.argv.clone()
-        } else {
-            let Some(pd) = pdir else {
-                outcomes.push(SpawnOutcome {
-                    name: name.to_string(),
-                    error: Some(format!(
-                        "lock.json records {recorded}, which is not on this machine"
-                    )),
-                });
-                return None;
-            };
-            match resolve_argv(&pd.join(name)) {
-                Ok(a) => a
-                    .into_iter()
-                    .chain(entry.argv.iter().skip(1).cloned())
-                    .collect(),
-                Err(e) => {
-                    outcomes.push(SpawnOutcome {
-                        name: name.to_string(),
-                        error: Some(format!(
-                            "lock.json records {recorded}, which is not on this machine, and {} cannot start here: {e:#}",
-                            pd.join(name).display()
-                        )),
-                    });
-                    return None;
-                }
-            }
-        }
-    } else {
-        let pd = pdir?;
-        match resolve_argv(&pd.join(name)) {
-            Ok(a) => a,
-            Err(e) => {
-                outcomes.push(SpawnOutcome {
-                    name: name.to_string(),
-                    error: Some(format!("{e:#}")),
-                });
-                return None;
-            }
+    let missing = format!("lock.json records {recorded}, which is not on this machine");
+    let Some(dir) = dir else {
+        return Err(missing);
+    };
+    match resolve_argv(&dir) {
+        Ok(a) => Ok(a
+            .into_iter()
+            .chain(entry.argv.iter().skip(1).cloned())
+            .collect()),
+        Err(e) => Err(format!(
+            "{missing}, and {} cannot start here: {e:#}",
+            dir.display()
+        )),
+    }
+}
+
+/// The folder of a Claude Code plugin, which Gray reads and does not run.
+pub(crate) fn claude_dir(w: &Wanted) -> Option<PathBuf> {
+    let dir = w.pdir.as_ref()?.join(&w.name);
+    (w.entry.ecosystem == crate::claude_code::ECOSYSTEM
+        || (w.entry.argv.is_empty() && crate::claude_code::is_claude_plugin(&dir)))
+    .then_some(dir)
+}
+
+/// `cached` lets a plugin that has not changed wait for its first use.
+pub(crate) async fn spawn_lock_plugin(
+    w: &Wanted,
+    handler: &Option<HostHandler>,
+    cached: bool,
+) -> Result<Arc<dyn Plugin>, Failure> {
+    let plugin = match claude_dir(w) {
+        Some(dir) => Arc::new(
+            crate::claude_code::ClaudeCodePlugin::load(&w.name, &dir)
+                .map_err(|e| Failure::Setup(format!("{e:#}")))?,
+        ) as Arc<dyn Plugin>,
+        None => {
+            let argv = lock_argv(w).map_err(Failure::Setup)?;
+            spawn_sidecar(w, argv, handler, cached)
+                .await
+                .map_err(|e| Failure::Start(format!("{e:#}")))?
         }
     };
+    plugin.set_global(w.global);
+    plugin.set_installed(crate::Installed::of(w));
+    Ok(plugin)
+}
 
-    let lazy_cache = pdir.map(|pd| crate::lazy::manifest_path(pd, name));
-    let cache_stale = lazy_cache
+async fn spawn_sidecar(
+    w: &Wanted,
+    argv: Vec<String>,
+    handler: &Option<HostHandler>,
+    cached: bool,
+) -> anyhow::Result<Arc<dyn Plugin>> {
+    let name = &w.name;
+    let cache = w
+        .pdir
+        .as_deref()
+        .map(|pd| crate::lazy::manifest_path(pd, name));
+    let cache_stale = cache
         .as_deref()
         .and_then(|cache| crate::lazy::cache_is_stale(cache, &argv));
-    let lazy_manifest = lazy_cache
+    let lazy_manifest = cache
         .as_deref()
-        .filter(|_| cache_stale != Some(true))
+        .filter(|_| cached && cache_stale != Some(true))
         .and_then(crate::lazy::cached_manifest)
         .filter(|m| !(m.autostart && AUTOSTART.load(std::sync::atomic::Ordering::Relaxed)));
-    if let Some(m) = lazy_manifest {
-        let p = SidecarPlugin::lazy(argv.clone(), m);
-        if let Some(h) = handler {
-            p.set_host_handler(h.clone()).await;
-        }
-
-        p.set_capabilities(p.manifest().capabilities.to_vec());
-        outcomes.push(SpawnOutcome {
-            name: name.to_string(),
-            error: None,
-        });
-        return Some(p as Arc<dyn Plugin>);
-    }
-    match SidecarPlugin::spawn(argv).await {
-        Ok(p) => {
-            if let Some(h) = handler {
-                p.set_host_handler(h.clone()).await;
-            }
-
-            p.set_capabilities(p.manifest().capabilities.to_vec());
+    let plugin = match lazy_manifest {
+        Some(m) => SidecarPlugin::lazy(argv, m),
+        None => {
+            let p = SidecarPlugin::spawn(argv).await?;
             if cache_stale == Some(true)
                 && p.manifest().protocol.as_deref() != Some(crate::DYNAMIC_PROTOCOL)
-                && let Some(cache) = lazy_cache.as_deref()
+                && let Some(cache) = cache.as_deref()
                 && let Err(e) = crate::lazy::persist_manifest(cache, p.raw_manifest())
             {
                 log::debug!(target: "gray_plugin", "could not refresh cached manifest for {name:?}: {e}");
             }
-            outcomes.push(SpawnOutcome {
-                name: name.to_string(),
-                error: None,
-            });
-            Some(Arc::new(p) as Arc<dyn Plugin>)
+            Arc::new(p)
         }
-        Err(e) => {
-            log::warn!(target: "gray_plugin", "lock plugin {name:?} failed to spawn: {e:#}");
-            push_builder_warning(format!(
-                "plugin {name:?} failed to start — /plugins to see why"
-            ));
-            outcomes.push(SpawnOutcome {
-                name: name.to_string(),
-                error: Some(format!("{e:#}")),
-            });
-            None
-        }
+    };
+    if let Some(h) = handler {
+        plugin.set_host_handler(h.clone()).await;
     }
+    plugin.set_capabilities(plugin.manifest().capabilities);
+    Ok(plugin)
 }
 
 pub const PROMPT_CACHE_KEY_MAX_LENGTH: usize = 64;
@@ -763,7 +803,7 @@ pub async fn build_agent(opts: BuilderOptions) -> anyhow::Result<Agent> {
     } else if bare {
         Vec::new()
     } else {
-        active_plugins(&profile_path, host_handler, abort_on_spawn_failure)
+        active_plugins(&profile_path, host_handler.clone(), abort_on_spawn_failure)
             .await?
             .0
     };
@@ -776,11 +816,13 @@ pub async fn build_agent(opts: BuilderOptions) -> anyhow::Result<Agent> {
         plugins.push(p);
     }
 
-    for p in &plugins {
-        p.set_session_id(session_id.as_deref().unwrap_or(""));
-    }
-    let (registry, manifests) = from_plugins(&plugins);
-    let dynamic = dynamic_plugins(&plugins);
+    let live = crate::LiveRegistry::new(
+        plugins,
+        &cwd,
+        session_id.as_deref().unwrap_or(""),
+        (!bare).then_some(host_handler),
+    );
+    let (registry, manifests) = live.surface();
     let key_pool = key_pool_credential_source;
     let system = (system_prompt)(&registry, &manifests);
     let provider: Box<dyn gray_core::agent::Provider> =
@@ -831,36 +873,9 @@ pub async fn build_agent(opts: BuilderOptions) -> anyhow::Result<Agent> {
 
     let tool_defs = registry.defs();
 
-    let tool_labels: Vec<(String, String)> = manifests
-        .iter()
-        .flat_map(|m| m.tools.iter())
-        .filter_map(|t| {
-            t.label
-                .as_ref()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .map(|s| (t.name.clone(), s.to_string()))
-        })
-        .collect();
-    let tool_previews: Vec<(String, String)> = manifests
-        .iter()
-        .flat_map(|m| m.tools.iter())
-        .filter_map(|t| {
-            t.preview
-                .as_ref()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .map(|s| (t.name.clone(), s.to_string()))
-        })
-        .collect();
-
-    let registry = Arc::new(registry);
-    let executor: Arc<dyn ToolExecutor> = if dynamic.is_empty() {
-        registry
-    } else {
-        Arc::new(crate::LiveRegistry::new(registry, dynamic))
-    };
-    let hooks = PluginHookAdapter::for_plugins(&plugins, &cwd.to_string_lossy());
+    let hooks = live.hooks();
+    let (tool_labels, tool_previews) = tool_words(&manifests);
+    let executor: Arc<dyn ToolExecutor> = Arc::new(live);
     let agent = Agent::new(provider, executor);
     Ok(agent
         .with_system(system)
@@ -869,4 +884,21 @@ pub async fn build_agent(opts: BuilderOptions) -> anyhow::Result<Agent> {
         .with_tool_previews(tool_previews)
         .with_context_window(context_window)
         .with_hooks(hooks))
+}
+
+type Words = Vec<(String, String)>;
+
+/// The labels and previews plugins gave their tools.
+pub(crate) fn tool_words(manifests: &[Manifest]) -> (Words, Words) {
+    let words = |of: fn(&gray_core::message::ToolDef) -> &Option<String>| {
+        manifests
+            .iter()
+            .flat_map(|m| m.tools.iter())
+            .filter_map(|t| {
+                let word = of(t).as_deref().map(str::trim).filter(|s| !s.is_empty())?;
+                Some((t.name.clone(), word.to_string()))
+            })
+            .collect()
+    };
+    (words(|t| &t.label), words(|t| &t.preview))
 }

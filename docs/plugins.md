@@ -42,6 +42,73 @@ cargo install --git https://github.com/vstaln/<repo> --locked
 gray plugin install <name>
 ```
 
+### A tool from scratch
+
+Save this as `gray-mine`, run `chmod +x gray-mine`, then
+`gray plugin install --yes ./gray-mine`. The next step of the same chat can run
+`kit greet --name Ana`.
+
+```python
+#!/usr/bin/env python3
+import json, sys
+
+MANIFEST = {
+    "name": "mine", "version": "0.1.0", "protocol": "1.0",
+    "tools": [{"name": "greet", "description": "Say hello to someone.",
+               "parameters": {"type": "object", "required": ["name"],
+                              "properties": {"name": {"type": "string"}}}}],
+    "commands": [], "hooks": [], "capabilities": [],
+}
+
+if sys.argv[1:] == ["manifest"]:
+    print(json.dumps(MANIFEST))
+    sys.exit()
+for line in sys.stdin:
+    ask = json.loads(line)
+    if ask.get("method") == "plugin/shutdown":
+        break
+    if "id" not in ask:
+        continue
+    if ask["method"] == "plugin/manifest":
+        answer = {"result": MANIFEST}
+    elif ask["method"] == "tool/call":
+        answer = {"result": {"content": f"Hello {ask['params']['args']['name']}!"}}
+    else:
+        answer = {"error": {"code": -32601, "message": "unknown method"}}
+    print(json.dumps({"id": ask["id"], **answer}), flush=True)
+```
+
+### Changing a plugin while Gray runs
+
+Gray looks for changes before each step of a reply, so an edit, an install, an
+update, `enable` and `disable` all work in the chat that is open. The chat, its
+history and its background commands carry on.
+
+- **What counts as a change:** the plugin's entry in `lock.json`, its parts, the
+  file it runs, scripts named in its arguments and, for a `plugin.sh`, the
+  scripts and builds in that folder and one folder down.
+- **The new version has to answer first.** Gray starts it beside the old one and
+  asks for its manifest. If it fails or takes longer than 10 seconds, the old
+  one keeps running and the agent is told why, with what the plugin wrote to
+  stderr. Gray tries again when its files change.
+- **The old version finishes its calls,** then gets `plugin/shutdown` with the
+  reason `upgrade` (`session_end` when it was turned off or removed).
+- **Keep state on disk.** The new version is a new process and knows nothing the
+  old one had in memory. `session_start` is only sent to a plugin that was not
+  running before.
+- **Two versions run side by side for a moment.** Open a port, a lock or a
+  connection when it is first needed, not on start.
+- **A plugin that checks what the agent does** (`tool/before` or
+  `required_hooks`) keeps running as it was until the person types `/reload` or
+  starts a new chat. An agent can therefore not turn off its own guard halfway
+  through a reply. This goes for a whole bundle, so parts of `essentials` wait
+  while its approval prompt is on. This is no sandbox: what an agent may do on
+  the machine is not limited by it.
+- Plugins listed in a project's `gray.yml` are read when a chat starts.
+
+Write the new file beside the old one and move it into place, so that Gray never
+starts half a file.
+
 ## Wire (v1)
 
 Host→sidecar is NDJSON over stdio: `plugin/manifest`, `tool/call`,

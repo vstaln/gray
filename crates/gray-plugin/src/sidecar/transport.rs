@@ -4,6 +4,8 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 const UPGRADE_GRACE: Duration = Duration::from_secs(2);
 
+const DRAIN_POLL: Duration = Duration::from_millis(200);
+
 enum FrameWrite {
     Ok,
     Failed(String),
@@ -71,6 +73,9 @@ pub(super) struct Transport {
     spawned_mtime: std::sync::Mutex<Option<std::time::SystemTime>>,
 
     pub(super) on_respawn: Arc<std::sync::Mutex<Option<RespawnHandler>>>,
+
+    managed: Arc<AtomicBool>,
+    retired: Arc<AtomicBool>,
 }
 
 pub(super) const MAX_FRAME: usize = 256 * 1024;
@@ -276,6 +281,8 @@ impl Transport {
             notify,
             grants,
             on_respawn,
+            managed,
+            retired,
         } = links.clone();
         let host_slots = Arc::new(tokio::sync::Semaphore::new(MAX_HOST_TASKS));
         spawn_reader(
@@ -301,8 +308,16 @@ impl Transport {
             respawn: std::sync::Mutex::new(RespawnState::default()),
             spawned_mtime: std::sync::Mutex::new(program_mtime(&argv)),
             on_respawn,
+            managed,
+            retired,
             argv,
         })
+    }
+
+    pub(super) async fn finish_requests(&self) {
+        while !self.pending.lock().await.map.is_empty() {
+            tokio::time::sleep(DRAIN_POLL).await;
+        }
     }
 
     pub(super) async fn ensure_alive(&self, allow_upgrade: bool) -> bool {
@@ -312,6 +327,7 @@ impl Transport {
         if matches!(child.try_wait(), Ok(None)) {
             let spawned = *self.spawned_mtime.lock().unwrap_or_else(|e| e.into_inner());
             if !allow_upgrade
+                || self.managed.load(Ordering::Relaxed)
                 || !pending.map.is_empty()
                 || !binary_replaced(&child, &self.argv, spawned)
             {
@@ -324,6 +340,9 @@ impl Transport {
                 let _ = child.kill().await;
             }
             upgraded = true;
+        }
+        if self.retired.load(Ordering::Relaxed) {
+            return false;
         }
         let (status, exit, wait_err) = match child.try_wait() {
             Ok(None) => return true,

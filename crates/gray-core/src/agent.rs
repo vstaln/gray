@@ -284,6 +284,12 @@ pub trait ToolExecutor: Send + Sync {
 
     fn repin_session(&self, _id: &str) {}
 
+    /// Starts, replaces and stops plugins that changed on disk. `asked`: the
+    /// person asked for it. `None`: nothing changed.
+    async fn reload_plugins(&self, _asked: bool) -> Option<PluginReload> {
+        None
+    }
+
     fn background_jobs(&self, _ctx: &ToolContext) -> Vec<BackgroundJob> {
         Vec::new()
     }
@@ -310,6 +316,62 @@ pub trait ToolExecutor: Send + Sync {
         name: &str,
         args: serde_json::Value,
     ) -> BoxFuture<'static, ToolOutput>;
+}
+
+/// The plugins after a reload, and what happened to each one that changed.
+pub struct PluginReload {
+    pub changes: Vec<PluginChange>,
+    pub hooks: Vec<Arc<dyn PluginHooks>>,
+    pub tool_labels: Vec<(String, String)>,
+    pub tool_previews: Vec<(String, String)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluginChange {
+    pub name: String,
+    pub state: PluginState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PluginState {
+    Running {
+        version: String,
+        replaced: bool,
+    },
+    Stopped,
+    Failed {
+        error: String,
+        /// The version from before is still running.
+        kept: bool,
+    },
+    /// It checks what the agent does, so it waits for the person's `/reload`.
+    Held,
+}
+
+impl std::fmt::Display for PluginChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = &self.name;
+        match &self.state {
+            PluginState::Running { version, replaced } => {
+                let verb = if *replaced { "reloaded" } else { "started" };
+                write!(f, "{name} {verb} ({version})")
+            }
+            PluginState::Stopped => write!(f, "{name} stopped"),
+            PluginState::Failed { error, kept: true } => {
+                write!(
+                    f,
+                    "{name} not reloaded, the version from before keeps running: {error}"
+                )
+            }
+            PluginState::Failed { error, kept: false } => {
+                write!(f, "{name} not started: {error}")
+            }
+            PluginState::Held => write!(
+                f,
+                "{name} changed, and keeps running as it was until the user types /reload, because it checks commands"
+            ),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1196,6 +1258,24 @@ impl Agent {
             log::info!(target: "gray_agent", "tool list changed ({} -> {} tools); held until the prompt cache is cold or the next compaction", self.tools.len(), defs.len());
             self.pending_tools = Some(defs);
         }
+    }
+
+    /// Takes over plugins that changed on disk, and tells the model about it.
+    pub async fn reload_plugins(&mut self, asked: bool) -> Option<Vec<PluginChange>> {
+        let reload = self.executor.reload_plugins(asked).await?;
+        self.hooks = reload.hooks;
+        self.tool_labels = reload.tool_labels.into_iter().collect();
+        self.tool_previews = reload.tool_previews.into_iter().collect();
+        self.refresh_tools();
+        if let Some(bridge) = &self.kit_bridge {
+            bridge.sync_tools(&self.tools);
+            bridge.sync_hooks(&self.hooks);
+        }
+        if !reload.changes.is_empty() {
+            let note = crate::agent_loop::reload_note(&reload.changes);
+            self.messages.push(Message::user_injected(note));
+        }
+        Some(reload.changes)
     }
 
     fn tool_change_is_free(&self) -> bool {

@@ -207,6 +207,7 @@ pub struct ClaudeCodePlugin {
     user_prompt_cmds: Vec<HookCmd>,
     session_context: OnceCell<Option<String>>,
     global: AtomicBool,
+    installed: std::sync::Mutex<Option<crate::Installed>>,
 }
 
 impl ClaudeCodePlugin {
@@ -236,6 +237,7 @@ impl ClaudeCodePlugin {
             user_prompt_cmds,
             session_context: OnceCell::new(),
             global: AtomicBool::new(false),
+            installed: std::sync::Mutex::default(),
         })
     }
 }
@@ -290,5 +292,16 @@ impl Plugin for ClaudeCodePlugin {
 
     fn set_global(&self, global: bool) {
         self.global.store(global, Ordering::Relaxed);
+    }
+
+    fn installed(&self) -> Option<crate::Installed> {
+        self.installed
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    fn set_installed(&self, installed: crate::Installed) {
+        *self.installed.lock().unwrap_or_else(|e| e.into_inner()) = Some(installed);
     }
 }
