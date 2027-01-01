@@ -12,7 +12,7 @@ import java.util.TimeZone
 actual fun offset(at: Long): Long = TimeZone.getDefault().getOffset(at).toLong()
 
 private fun place(name: String, bytes: ByteArray): Uri {
-    val folder = File(context.cacheDir, "shared").apply { deleteRecursively(); mkdirs() }
+    val folder = File(context.cacheDir, "shared/out").apply { deleteRecursively(); mkdirs() }
     val file = File(folder, File(name).name.ifEmpty { "file" })
     file.writeBytes(bytes)
     return FileProvider.getUriForFile(context, "id.alignment.gray.files", file)
