@@ -1,10 +1,12 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
 
@@ -250,7 +252,77 @@ fn a_watch_that_cannot_look_says_so_once() {
     let id = row["id"].as_str().unwrap();
     assert!(desk.plugin(&["stop", id]).status().unwrap().success());
     let none = desk.call("watch_list", json!({}));
-    assert_eq!(none["content"], "No pull request is watched.");
+    assert_eq!(none["content"], "Nothing is watched.");
+}
+
+/// A web site with one page, whose text the test can change.
+fn site(first: &str) -> (String, Arc<Mutex<String>>) {
+    let text = Arc::new(Mutex::new(first.to_string()));
+    let (door, shown) = (TcpListener::bind("127.0.0.1:0").unwrap(), text.clone());
+    let url = format!("http://{}/page", door.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for guest in door.incoming() {
+            let mut guest = guest.unwrap();
+            let _ = guest.read(&mut [0; 4096]);
+            let body = shown.lock().unwrap().clone();
+            let size = body.len();
+            let _ = write!(
+                guest,
+                "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{body}"
+            );
+        }
+    });
+    (url, text)
+}
+
+#[test]
+fn a_page_speaks_up_when_the_watched_lines_change() {
+    let shop = |price: u32, visitors: u32| {
+        format!(
+            "<title>Lamp</title><p>Hello</p><p>Price</p><p>${price}</p><p>In stock</p>\
+             <p>About us</p><p>{visitors} visitors</p><script>{visitors}</script>"
+        )
+    };
+    let (desk, (url, text)) = (Desk::new(), site(&shop(40, 1)));
+    let missing = desk.call("watch_page", json!({"url": url, "near": "zebra"}));
+    assert_eq!(missing["is_error"], true);
+    let said = desk.call("watch_page", json!({"url": url, "near": "price"}));
+    assert!(said["is_error"].is_null(), "{said}");
+
+    *text.lock().unwrap() = shop(40, 2);
+    assert_eq!(desk.look(), QUIET, "only visitors changed");
+    *text.lock().unwrap() = shop(35, 3);
+    let said = desk.look();
+    assert!(said.contains("Gone:\n> $40\n\nNew:\n> $35"), "{said}");
+    assert!(!said.contains("visitors"), "{said}");
+    assert_eq!(desk.look(), QUIET);
+}
+
+#[test]
+fn a_feed_speaks_up_for_new_entries() {
+    let feed = |ids: &[&str]| {
+        let rows = ids.iter().map(|id| {
+            format!("<item><guid>{id}</guid><title>{id}</title><link>https://x/{id}</link></item>")
+        });
+        format!(
+            "<rss><channel><title>News</title>{}</channel></rss>",
+            rows.collect::<String>()
+        )
+    };
+    let (desk, (url, text)) = (Desk::new(), site(&feed(&["one"])));
+    let said = desk.call("watch_page", json!({"url": url}));
+    assert!(
+        said["content"].as_str().unwrap().contains("Newest: one"),
+        "{said}"
+    );
+    assert_eq!(desk.look(), QUIET);
+    *text.lock().unwrap() = feed(&["two", "one"]);
+    let said = desk.look();
+    assert!(
+        said.contains("> two https://x/two") && !said.contains("> one"),
+        "{said}"
+    );
+    assert_eq!(desk.look(), QUIET);
 }
 
 #[test]
