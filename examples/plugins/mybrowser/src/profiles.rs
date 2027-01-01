@@ -144,6 +144,21 @@ impl Profile {
         put(&self.folder().join("profile.json"), &kept.to_string()).map_err(|e| e.to_string())
     }
 
+    fn running(&self) -> bool {
+        let Ok(owner) = std::fs::read_link(self.data().join("SingletonLock")) else {
+            return false;
+        };
+        let owner = owner.to_string_lossy().into_owned();
+        let Some((_, pid)) = owner.rsplit_once('-') else {
+            return true;
+        };
+        let alive = Command::new("kill")
+            .args(["-0", pid])
+            .stderr(Stdio::null())
+            .status();
+        alive.is_ok_and(|status| status.success())
+    }
+
     pub fn claim(&self) -> Option<File> {
         let lock = File::options()
             .create(true)
@@ -278,7 +293,7 @@ pub fn delete(id: &str) -> Said<()> {
     let profile = Profile::get(id)?;
     let busy = || format!("Close the window of {} first.", profile.called());
     let _lock = profile.claim().ok_or_else(busy)?;
-    if std::fs::symlink_metadata(profile.data().join("SingletonLock")).is_ok() {
+    if profile.running() {
         return Err(busy());
     }
     std::fs::remove_dir_all(profile.folder()).map_err(|e| e.to_string())

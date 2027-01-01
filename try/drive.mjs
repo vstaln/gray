@@ -97,7 +97,7 @@ class Chat {
 }
 const num = (r, re) => Number(r.content.match(new RegExp(`\\[(\\d+) ${re}`))?.[1]);
 async function scene(name, f) {
-  try { await Promise.race([f(), sleep(80000).then(() => { throw new Error("took too long"); })]); }
+  try { await Promise.race([f(), sleep(120000).then(() => { throw new Error("took too long"); })]); }
   catch (e) { ok(name, false, e.stack); }
 }
 
@@ -266,10 +266,15 @@ await scene("two profiles", async () => {
   const errors = [my("delete", "home")]; console.log(errors);
   ok("an open profile can't be deleted", /Close the window/.test(errors[0]), errors[0]);
 });
+const targets9334 = async () => (await fetch("http://127.0.0.1:9334/json/list")).json();
 const mains = () => sh("pgrep -af '[u]ser-data-dir=/tmp/gray home' || true").trim().split("\n").filter((l) => l && !/--type=|^\d+ (sh|\/bin\/sh) /.test(l) && !/crashpad/.test(l)).map((l) => l.split(" ")[0]);
 const quit = async () => {
-  const ids = mains(); console.log("closing", ids.join(" ")); if (ids.length) sh(`kill -TERM ${ids.join(" ")} || true`);
-  if (!await until("the browser to close", () => !mains().length, 15000)) console.log(sh("pgrep -af '[u]ser-data-dir=/tmp/gray home' | cut -c1-250"));
+  for (const id of sh("xdotool search --onlyvisible --name '.' || true").trim().split("\n")) { try { if (/brave|chrome/i.test(sh(`xdotool getwindowclassname ${id}`))) { console.log("closing the window", sh(`xdotool getwindowname ${id}`).trim()); sh(`xdotool windowquit ${id}`); } } catch {} }
+  if (!await until("the browser to close", () => !mains().length, 6000)) {
+    shot("still-open");
+    for (const port of [9333, 9334]) { try { const v = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json(); console.log("asking", port, "to close"); await Promise.race([cdp(v, (call) => call("Browser.close")), sleep(1500)]); } catch {} }
+    if (!await until("the browser to close when asked", () => !mains().length, 10000)) console.log(sh("pgrep -af '[u]ser-data-dir=/tmp/gray home' | cut -c1-250"));
+  }
   await sleep(1000);
 };
 await scene("a bot", async () => {
@@ -295,6 +300,11 @@ await scene("opened by the person", async () => {
   ok("a profile that is open without Gray is said plainly", r.is_error && /open without Gray/.test(r.content), r.content);
   await quit();
   r = await e.run("open", {url: SITE, profile: "Work"}, YES); ok("and works once it is closed", /Little shop/.test(r.content), r.content);
+  await quit();
+  my("open", "home"); await sleep(4000); t = (await targets9334()).find((x) => x.type === "page");
+  await cdp(t, (call) => call("Page.navigate", {url: SITE})); await sleep(1500);
+  await js(t, "fetch('/code', {method: 'POST', body: 'otp=1'}).then(() => 1)"); await quit();
+  r = await e.run("open", {url: "http://shop.test/account", profile: "Home"}, YES); ok("what the person signs in to in an ordinary window, Gray finds signed in", /Hello Ana/.test(r.content), r.content);
   await quit();
   r = await e.run("look"); ok("a closed browser is said plainly", r.is_error && /browser was closed/.test(r.content), r.content); e.close();
   ok("deleting a profile leaves nothing", !my("delete", "home").trim() && !my("delete", "work").trim() && !fs.readdirSync(`${HOME}/mybrowser/profiles`).length, my("profiles"));
