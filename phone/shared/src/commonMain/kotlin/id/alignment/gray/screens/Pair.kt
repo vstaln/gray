@@ -44,7 +44,8 @@ class PairScreen(private val ticket: Ticket? = null) : Screen() {
     override fun Show() {
         val computers = App.computers
         val nav = nav
-        var using by remember { mutableStateOf(ticket) }
+        var offered by remember { mutableStateOf(ticket) }
+        var using by remember { mutableStateOf<Ticket?>(null) }
         var code by remember { mutableStateOf<String?>(null) }
         var trouble by remember { mutableStateOf<String?>(null) }
         var scanning by remember { mutableStateOf(false) }
@@ -82,7 +83,19 @@ class PairScreen(private val ticket: Ticket? = null) : Screen() {
                     .verticalScroll(rememberScrollState()).padding(18.dp, 10.dp, 18.dp, 24.dp),
                 Arrangement.spacedBy(16.dp),
             ) {
-                if (using != null) {
+                val offer = offered
+                if (offer != null) {
+                    Words("Connect to ${offer.url.substringAfter("://")}?", style = type.large)
+                    Words(
+                        "A link opened Gray to pair with this address. What you write in its chats goes there. " +
+                            "Connect only if you have just asked that computer to pair.", color = shade.mute,
+                    )
+                    TextButton("Connect", Modifier.fillMaxWidth(), Tone.Main) {
+                        offered = null
+                        using = offer
+                    }
+                    TextButton("Cancel", Modifier.fillMaxWidth(), onClick = nav::back)
+                } else if (using != null) {
                     Words(if (shown == null) "Connecting" else "Check the number", style = type.large)
                     if (shown == null) Words("Reaching your computer.", color = shade.mute) else {
                         Words("Your computer should show the same one. If it does, type y there.", color = shade.mute)
