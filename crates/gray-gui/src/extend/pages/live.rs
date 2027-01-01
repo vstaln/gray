@@ -79,9 +79,10 @@ fn tint(said: &Value) -> Tint {
 
 fn points(said: &Value) -> Vec<Point<Pixels>> {
     let all = said.as_array().map_or(&[][..], Vec::as_slice);
-    let pairs = all.chunks_exact(2);
+    let (pairs, _) = all.as_chunks::<2>();
     pairs
-        .map(|p| point(gpui_kit::px(num(&p[0])), gpui_kit::px(num(&p[1]))))
+        .iter()
+        .map(|[x, y]| point(gpui_kit::px(num(x)), gpui_kit::px(num(y))))
         .collect()
 }
 
