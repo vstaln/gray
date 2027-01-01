@@ -6,11 +6,13 @@ What was wrong or missing?
 
 What is different for the person using Gray?
 
-## Why this way
+## Why is this not a plugin?
+
+If a plugin can do it, please make it a plugin. For a fix or a removal, write "fix" or "removal".
 
 ## Screenshots
 
-Before and after, from the real app. Use a recording for motion. Delete this section if nothing visible changed.
+Before and after, from the real app. Delete this section if nothing visible changed.
 
 ## Checks
 
@@ -18,4 +20,4 @@ What did you run, and what happened? What did you not test?
 
 ---
 
-Please read [CONTRIBUTING.md](https://github.com/vstaln/gray/blob/main/CONTRIBUTING.md) first. Delete this line and the questions above as you answer them.
+Please read [CONTRIBUTING.md](https://github.com/vstaln/gray/blob/main/CONTRIBUTING.md) first, then delete this line.

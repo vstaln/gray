@@ -1,40 +1,51 @@
 # Contributing to Gray
 
-Gray is minimal on purpose. The best pull request makes it better without making it bigger.
+**If it can be a plugin, make it a plugin.** Do not put it in Gray's own code.
 
-## Before you start
+Gray is minimal on purpose, and the best code is the code nobody had to write. We follow [Ponytail](https://github.com/DietrichGebert/ponytail), so stop at the first step that works:
 
-- For a new feature, a removed feature or a redesign, open an issue first. Small fixes can go straight to a pull request.
-- Ask whether it belongs in a plugin. `gray-core` stays small, and most new features should be plugins.
-- Anything that changes how data is saved, or touches sign-in, keys or payments, needs a yes from the maintainer first.
+1. **Does it need to exist?** If nobody has needed it yet, skip it.
+2. **Can it be a plugin?** Then it is a plugin.
+3. **Does Gray already do it?** Reuse that.
+4. **Does Rust, the system or a dependency we already have do it?** Use that. Do not add a new dependency for a few lines of code.
+5. **Only then** change Gray, with the fewest lines that work.
 
-## Design
+Understand the problem before you climb. Minimal never means skipping security, accessibility or protection against lost data.
 
-- **Remove before you add.** Cut taglines, helper text, secondary labels and duplicate status lines. If a screen needs them to make sense, fix the layout.
-- **Use plain words.** One thing has one name everywhere. No clumsy generated titles and no counts that nobody asked for.
-- **No decoration around things.** An icon does not need a circle, a box or a button shape behind it.
-- **Match what is there.** Use Gray Sans, Gray Serif and Gray Mono, the theme's colors and the existing orange highlight. The same kind of text has the same font and size on every screen.
-- **Motion has to earn its place.** It should be smooth, explain what changed and respect the reduced motion setting. No effects that follow the mouse.
-- **Remember what people set.** When someone resizes or changes something, it stays that way until they change it again.
-- **Keep opinions optional.** A strong visual choice should be a setting or a plugin.
-- **Look at good apps first.** If another app has already solved the problem well, learn from it and link it in the pull request.
+## Plugin or Gray?
 
-A change should improve the experience for the person using Gray, the developer extending it and the agent running inside it, without breaking any of them.
+A plugin can add tools, commands, settings, model providers, keys in the message box, and pages, panels and live drawings in the desktop app. It can also change the theme and layout. It can be written in any language and live in your own repository. Start with [docs/plugins.md](docs/plugins.md).
+
+These belong in Gray itself:
+
+- a fix for something that is already there
+- removing or simplifying code
+- a small, general hook that a plugin needs and cannot get any other way
+
+If your plugin is stuck, send only the missing hook and keep the feature in the plugin. A pull request that adds a feature to Gray has to say why a plugin cannot do it.
 
 ## Code
 
-- Fix the cause, not the symptom, with the smallest change that does it.
-- Use general mechanisms. No special cases for one provider or one machine.
-- Write Rust, and let names carry the meaning. Do not add code comments. Explanations go in the commit message.
-- Do not add unit or integration tests unless the maintainer asks. Run the real program and say what happened.
-- Run `cargo fmt` and `cargo clippy --locked --workspace -- -D warnings` before you push.
+- Deleting beats adding, and boring beats clever.
+- Fix the cause once, where every caller passes through, and not the symptom.
+- No abstraction with one use, no setting nobody asked for and nothing "for later".
+- No special cases for one provider or one machine.
+- Gray itself is Rust. Run `cargo fmt` and `cargo clippy --locked --workspace -- -D warnings` before you push.
+- No code comments, and no unit or integration tests unless the maintainer asks. This is stricter than Ponytail. Explain in the commit message, and check by running the real program.
+
+## Design
+
+- Cut taglines, helper text, secondary labels and duplicate status lines. If a screen needs them to make sense, fix the layout.
+- Use plain words, and one name for one thing.
+- Do not put circles, boxes or button shapes behind icons.
+- Use Gray Sans, Gray Serif and Gray Mono, the theme's colors and the existing orange highlight. The same kind of text looks the same on every screen.
+- Motion is smooth, has a reason and respects the reduced motion setting. Nothing follows the mouse.
+- What people resize or change stays that way.
 
 ## Pull requests
 
-- One fix or feature each, usually under 200 changed lines. Split bigger work into steps that each work on their own.
-- The title says what changes for the person using Gray, such as "Show routines on the phone".
-- The description says what was wrong, what is different now, why you did it this way and how you checked it.
-- **If it changes anything people can see, include before and after screenshots.** Use a recording for motion. Show the real app, not a mockup.
-- Say what you did not test.
-- AI help is welcome. Read every line and run the result yourself before you ask someone else to.
-- No pull requests made only to raise a count.
+- One change each, usually under 200 lines.
+- Say what was wrong, what is different now, how you checked it and what you did not test.
+- **If people can see the change, include before and after screenshots of the real app.** Use a recording for motion.
+- Ask first before you remove a feature, change how data is saved, or touch sign-in, keys or payments.
+- AI help is welcome. Read every line and run it yourself first.
