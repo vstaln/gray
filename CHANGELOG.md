@@ -13,6 +13,9 @@
 - **Step labels in the desktop app stay up for at least a second,** so you can read what an agent does. Steps that are over sooner are skipped, and `Thinking` appears only when the thinking lasts.
 - `/reload` also reloads plugins.
 
+### Fixed
+- **Replies glide up in the desktop app:** a long reply slides to its next line instead of jumping there, up to three lines at a time. It stays still when the system asks for less motion.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added

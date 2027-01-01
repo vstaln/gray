@@ -130,6 +130,49 @@ impl Drop for Gui {
     }
 }
 
+const TALKER: &str = r#"#!/usr/bin/env python3
+import json, sys, time
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": sid, **row}), flush=True)
+sid = None
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+if "--session" in sys.argv: sys.exit(0)
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=[])
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=[])
+    elif kind == "history": done(items=[])
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "prompt":
+        sid = "stub-session"
+        out("turn_start", prompt=r["text"])
+        for n in range(120):
+            out("text", delta=f"line {n}\n\n"); time.sleep(0.05)
+        out("turn_end", ok=True); done()
+    elif kind == "shutdown": break
+"#;
+
+#[test]
+fn a_reply_glides_up_and_settles_at_its_end() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-talker");
+    fs::write(&stub, TALKER).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("talker", 7, &stub, r#"{"lasting_chats": false}"#, &[]);
+    gui.send("talk");
+    gui.wait("the reply to run behind its end", |s| {
+        let behind = s["behind"].as_f64().unwrap_or_default();
+        s["running"] == true && s["following"] == true && behind > 1. && behind < 300.
+    });
+    gui.wait("the reply to end", |s| {
+        s["running"] == false && row(s, "text", "line 119")
+    });
+    gui.wait("the end in view", |s| {
+        gui.key("a");
+        s["following"] == true && s["behind"].as_f64().is_some_and(|behind| behind.abs() < 1.)
+    });
+}
+
 fn row(state: &Value, kind: &str, text: &str) -> bool {
     state["rows"]
         .as_array()

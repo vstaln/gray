@@ -272,6 +272,14 @@ pub struct Talk {
     pub offered: Option<String>,
 }
 
+impl Talk {
+    /// How far the end of the chat lies below the bottom of its view.
+    fn behind(&self) -> Option<Pixels> {
+        let last = self.list.bounds_for_item(self.rows.len().checked_sub(1)?)?;
+        Some(last.bottom() - self.slack - self.list.viewport_bounds().bottom())
+    }
+}
+
 #[derive(Default)]
 pub struct Inbox {
     pub waiting: Vec<usize>,
