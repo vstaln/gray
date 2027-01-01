@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -27,7 +27,7 @@ struct Lines {
 pub struct Chat {
     alone: bool,
     lines: Mutex<Lines>,
-    writer: Mutex<Option<TcpStream>>,
+    writer: Arc<Mutex<Option<TcpStream>>>,
 }
 
 fn door(profile: &Profile) -> Option<Value> {
@@ -72,6 +72,13 @@ fn connect(profile: &Profile, alone: bool) -> Said<TcpStream> {
     Err(format!("{} did not start.", profile.called()))
 }
 
+fn send(writer: &Mutex<Option<TcpStream>>, row: &Value) -> std::io::Result<()> {
+    match writer.lock().unwrap().as_mut() {
+        Some(stream) => stream.write_all(format!("{row}\n").as_bytes()),
+        None => Err(std::io::ErrorKind::NotConnected.into()),
+    }
+}
+
 impl Chat {
     pub fn new(alone: bool) -> Self {
         Self {
@@ -101,14 +108,12 @@ impl Chat {
         Ok(profile.id)
     }
 
-    fn send(&self, row: &Value) -> std::io::Result<()> {
-        match self.writer.lock().unwrap().as_mut() {
-            Some(stream) => stream.write_all(format!("{row}\n").as_bytes()),
-            None => Err(std::io::ErrorKind::NotConnected.into()),
-        }
-    }
-
-    pub fn ask(&self, verb: &str, args: &Value, person: impl Fn(&Value) -> String) -> Said<String> {
+    pub fn ask(
+        &self,
+        verb: &str,
+        args: &Value,
+        person: impl Fn(&Value) -> String + Clone + Send + 'static,
+    ) -> Said<String> {
         let mut lines = self.lines.lock().unwrap();
         let id = self.profile(&lines, verb, args)?;
         for again in [false, true] {
@@ -130,15 +135,20 @@ impl Chat {
             } else {
                 json!({})
             };
-            if self
-                .send(&json!({"id": asked, "verb": verb, "args": args}))
-                .is_ok()
+            if send(
+                &self.writer,
+                &json!({"id": asked, "verb": verb, "args": args}),
+            )
+            .is_ok()
             {
                 for said in (&mut line.rows).lines().map_while(Result::ok) {
                     let said: Value = serde_json::from_str(&said).unwrap_or_default();
                     if said.get("ask").is_some() {
-                        let answer = person(&said);
-                        let _ = self.send(&json!({"answer": said["ask"], "said": answer}));
+                        let (person, writer) = (person.clone(), self.writer.clone());
+                        std::thread::spawn(move || {
+                            let answer = person(&said);
+                            let _ = send(&writer, &json!({"answer": said["ask"], "said": answer}));
+                        });
                     } else if said["id"] == asked {
                         return match said["error"].as_str() {
                             Some(why) => Err(why.into()),
@@ -156,6 +166,6 @@ impl Chat {
     }
 
     pub fn cancel(&self) {
-        let _ = self.send(&json!({"cancel": true}));
+        let _ = send(&self.writer, &json!({"cancel": true}));
     }
 }

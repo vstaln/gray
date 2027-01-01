@@ -150,7 +150,8 @@ fn sidecar() {
                     let params = &ask["params"];
                     let tool = params["name"].as_str().unwrap_or_default();
                     let verb = tool.strip_prefix("browser_").unwrap_or(tool);
-                    let result = match chat.ask(verb, &params["args"], |said| person.ask(said)) {
+                    let result = match chat.ask(verb, &params["args"], move |said| person.ask(said))
+                    {
                         Ok(text) => json!({"content": present(&text)}),
                         Err(why) => json!({"content": why, "is_error": true}),
                     };
