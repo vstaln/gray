@@ -890,9 +890,17 @@ impl Gray {
                         secondary,
                     } => {
                         this.at = side;
+                        let lines = this.prefs.enter_breaks();
+                        if lines && !secondary {
+                            if !this.chose(window, cx) {
+                                let composer = this.talks[side].composer.clone();
+                                composer.update(cx, |c, cx| c.replace("\n", window, cx));
+                            }
+                            return;
+                        }
                         let before = this.conv().queued.len();
                         this.submit(window, cx);
-                        if *secondary && this.conv().queued.len() > before {
+                        if *secondary && !lines && this.conv().queued.len() > before {
                             this.send_now(side, before, window, cx);
                         }
                     }

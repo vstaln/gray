@@ -278,11 +278,7 @@ impl Gray {
         self.stash_away(draft, files, window, cx);
     }
 
-    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.finish_job(true, cx) {
-            return;
-        }
-        self.keep_note(cx);
+    pub fn chose(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let named = |line: &str| self.route(line).is_some();
         let typed = self.typed_in(self.at, cx).trim().to_string();
         let exact = typed.strip_prefix('/').is_some_and(named);
@@ -292,7 +288,15 @@ impl Gray {
                 && !(p.slash_cmd.is_none() && exact && p.at == 0)
                 && !(p.slash_cmd.is_some() && arg_empty && p.at == 0)
         };
-        if self.picking.picker.as_ref().is_some_and(choosing) && self.accept(window, cx) {
+        self.picking.picker.as_ref().is_some_and(choosing) && self.accept(window, cx)
+    }
+
+    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.finish_job(true, cx) {
+            return;
+        }
+        self.keep_note(cx);
+        if self.chose(window, cx) {
             return;
         }
         let text = self.talks[self.at]
