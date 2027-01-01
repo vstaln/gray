@@ -788,13 +788,14 @@ impl Gray {
         }
         self.listing = true;
         let task = cx.background_executor().spawn(async move {
-            query(
+            let listed = query(
                 &home(),
                 &[json!({"type": "list_sessions", "all": true, "limit": NEWEST})],
-            )
+            );
+            (listed, live::keepers())
         });
         cx.spawn(async move |this, cx| {
-            let answer = task.await;
+            let (answer, keepers) = task.await;
             let _ = this.update(cx, |this, cx| {
                 this.listing = false;
                 if let Ok((_, answers)) = answer {
@@ -810,6 +811,10 @@ impl Gray {
                         .iter()
                         .copied()
                         .chain(older)
+                        .filter(|s| {
+                            let by = keepers.get(s["id"].as_str().unwrap_or_default());
+                            !by.is_some_and(|by| pages::whole(by))
+                        })
                         .map(|s| Session {
                             id: text_of(s, "id"),
                             cwd: text_of(s, "cwd").into(),

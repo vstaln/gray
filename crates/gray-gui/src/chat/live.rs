@@ -106,6 +106,22 @@ fn session_file(id: &str, ext: &str) -> Option<PathBuf> {
     safe_id(id).then(|| sessions().join(format!("{id}.{ext}")))
 }
 
+pub fn keepers() -> HashMap<String, String> {
+    let files = std::fs::read_dir(sessions())
+        .into_iter()
+        .flatten()
+        .flatten();
+    files
+        .filter_map(|file| {
+            let path = file.path();
+            let id = path.file_stem()?.to_str()?.to_string();
+            (path.extension()? == "standing").then_some(())?;
+            let said: Value = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+            Some((id, said["by"].as_str()?.to_string()))
+        })
+        .collect()
+}
+
 fn holder(id: &str) -> Value {
     let Some(path) = session_file(id, "open") else {
         return Value::Null;

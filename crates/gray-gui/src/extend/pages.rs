@@ -152,6 +152,12 @@ pub fn all() -> Vec<Page> {
     every().into_iter().filter(|p| p.place.is_empty()).collect()
 }
 
+pub fn whole(plugin: &str) -> bool {
+    every()
+        .iter()
+        .any(|p| p.plugin == plugin && p.place.is_empty())
+}
+
 pub fn of(plugin: &str) -> Vec<Page> {
     every().into_iter().filter(|p| p.plugin == plugin).collect()
 }

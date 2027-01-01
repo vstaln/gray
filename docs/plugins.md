@@ -209,6 +209,10 @@ stays, and an empty value goes back to Gray's own setting. It prints the result
 as JSON, with the chat in `session`. `gray sessions keep --new --name "Build scout"`
 starts an empty chat in the current folder and keeps that.
 
+While the plugin named in `--by` has a page of its own in the sidebar, the desktop
+app leaves the chat out of its list, since the page is the way to it. Release the
+chat, or turn the plugin off, and it is listed like any other.
+
 The settings are in `$GRAY_HOME/sessions/<SESSION_ID>.standing`, a JSON object.
 Keys Gray does not know are kept. `gray sessions release <SESSION_ID>` makes it
 an ordinary chat again, history included.
