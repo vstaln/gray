@@ -396,6 +396,9 @@ pub async fn install_specs(
     yes: bool,
     parts: Option<Vec<String>>,
 ) -> anyhow::Result<()> {
+    if let [spec] = specs {
+        return install_spec(home, spec, force, yes, parts).await;
+    }
     let mut failed = Vec::new();
     for spec in specs {
         if let Err(e) = install_spec(home, spec, force, yes, parts.clone()).await {

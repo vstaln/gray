@@ -78,7 +78,15 @@ pub async fn download(
     let tmp_dir = crate::plugins_dir().join("tmp");
     std::fs::create_dir_all(&tmp_dir)?;
     log::debug!("downloading plugin archive from {}", redact(url));
-    let mut resp = client.get(url).send().await?.error_for_status()?;
+    let host = reqwest::Url::parse(url)?;
+    let host = host.host_str().unwrap_or("the download site");
+    let mut resp = client.get(url).send().await.map_err(|e| {
+        let why = anyhow::Error::from(e.without_url());
+        anyhow::anyhow!("could not reach {host}: {}", why.root_cause())
+    })?;
+    if resp.status().is_client_error() || resp.status().is_server_error() {
+        anyhow::bail!("{host} answered {}", resp.status());
+    }
 
     if resp.status().is_redirection() {
         anyhow::bail!("download redirected to a disallowed URL");

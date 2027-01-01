@@ -432,7 +432,11 @@ fn gray(name: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     let last = said.lines().rev().find(|l| !l.trim().is_empty());
     Err(last.map_or_else(
         || format!("{} could not be changed", titled(name)),
-        |l| l.trim().to_string(),
+        |l| {
+            let why = l.trim();
+            let why = why.strip_prefix("error: ").unwrap_or(why);
+            format!("{}: {why}", titled(name))
+        },
     ))
 }
 
