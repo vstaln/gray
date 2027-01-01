@@ -175,13 +175,12 @@ async fn pump_main(
         let Some(chunk) = received else {
             break;
         };
-        let redacted = gray_core::redaction::redact_bytes_for_log(&chunk);
-        mem.push(&redacted);
+        mem.push(&chunk);
         if let Some(sink) = &output_sink {
-            sink.emit(&redacted);
+            sink.emit(&chunk);
         }
 
-        if !log_truncated && log.is_some() && log_capped(log_bytes, redacted.len() as u64) {
+        if !log_truncated && log.is_some() && log_capped(log_bytes, chunk.len() as u64) {
             if let Some(f) = log.as_mut() {
                 let marker = format!(
                     "\n[gray: shell log truncated at {}MiB; memory view continues]\n",
@@ -198,9 +197,9 @@ async fn pump_main(
         let written = match log.as_mut() {
             None => false,
             Some(f) => {
-                let ok = f.write_all(&redacted).await.is_ok();
+                let ok = f.write_all(&chunk).await.is_ok();
                 if ok {
-                    log_bytes += redacted.len() as u64;
+                    log_bytes += chunk.len() as u64;
                     flush_at.get_or_insert_with(|| Instant::now() + LOG_FLUSH_EVERY);
                 }
                 ok
