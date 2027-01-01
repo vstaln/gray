@@ -139,6 +139,9 @@ impl Gray {
         }
         let mut moved = false;
         let leaf = self.leaf();
+        if leaf.is_none() {
+            self.leave_aside(window, cx);
+        }
         if leaf != Some(Leaf::Activity)
             && self.leaves.iter().any(|l| l.1 == Leaf::Activity)
             && self.inbox().is_empty()

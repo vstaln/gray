@@ -125,6 +125,7 @@ pub struct Pages {
     popped: BTreeMap<String, Option<AnyWindowHandle>>,
     live: BTreeMap<String, Entity<live::Live>>,
     hosted: Option<hosted::Hosted>,
+    tucked: Option<(usize, PathBuf)>,
 }
 
 impl Pages {

@@ -105,6 +105,7 @@ impl Gray {
         if self.grid.many() {
             return self.act(Act::Open(chat), window, cx);
         }
+        let folder = self.folder_here();
         self.pages.hosted = Some(Hosted {
             page,
             chat: chat.clone(),
@@ -116,7 +117,32 @@ impl Gray {
         if self.hosted().is_some() {
             let key = self.conv_at(0).key;
             self.tabs.retain(|tab| *tab != key);
+            self.pages.tucked = Some((key, folder));
+            self.save_window(cx);
             self.sync(cx);
+        }
+    }
+
+    fn tucked(&self, side: usize) -> Option<&PathBuf> {
+        let (key, folder) = self.pages.tucked.as_ref()?;
+        let here = side == 0 && self.talks[0].key == *key && !self.tabs.contains(key);
+        here.then_some(folder)
+    }
+
+    pub fn folder_here(&self) -> PathBuf {
+        let folder = self.tucked(0).unwrap_or(&self.conv_at(0).cwd);
+        folder.clone()
+    }
+
+    pub fn session_kept(&self, side: usize) -> Option<&str> {
+        let session = self.conv_at(side).session.as_deref();
+        session.filter(|_| self.tucked(side).is_none())
+    }
+
+    pub fn leave_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(folder) = self.tucked(0).cloned() {
+            self.apart = true;
+            self.show_new(0, folder, window, cx);
         }
     }
 

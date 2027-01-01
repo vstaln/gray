@@ -797,7 +797,7 @@ impl Gray {
 
     fn start_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apart = true;
-        let cwd = reading_dir(&worktree::project_of(&self.conv_at(0).cwd));
+        let cwd = reading_dir(&worktree::project_of(&self.folder_here()));
         let cwd = self.new_folder(cwd);
         self.show_new(0, cwd, window, cx);
         self.find_folder(window, cx);
