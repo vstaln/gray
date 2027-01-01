@@ -459,10 +459,18 @@ counting frames.
 | `line` | color, line width, `[x, y, x, y, ...]` |
 | `fill` | color, `[x, y, x, y, ...]` |
 | `text` | x, y, size, color, text, `left`, `center` or `right`, `mono` for the code font |
+| `image` | x, y, width, height, picture, corner radius |
 
 A color is `#rrggbb`, `#rrggbbaa`, or one of the theme's own: `text`, `mute`,
 `line`, `page`, `side`, `code`, `hover`, `add`, `del`, `warn`, `accent`. Add an
 opacity to those with `accent:0.4`. Prefer them, so that the page fits every theme.
+
+A picture is the full path of a PNG, JPEG, WebP, GIF or BMP file, or the file
+itself as `data:image/png;base64,...`, up to 4096 pixels on a side. It is stretched
+to the size you give. The app reads it once and keeps it while each frame names the
+same one, and reads a file again when it changes. So a page can draw its own
+pictures, such as shaded 3D, and send a new one for each frame. One answer holds up
+to 4 MB. A picture that can't be read is left out.
 
 Events are `{"mouse": "down" | "up" | "move" | "wheel", "x", "y"}` and
 `{"key": "a", "down": true, "held": false, "text": "a", "shift": false}`. Keys and
