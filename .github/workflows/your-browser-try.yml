@@ -30,3 +30,33 @@ jobs:
           name: pictures-${{ matrix.browser }}
           path: /tmp/out
           if-no-files-found: ignore
+  app:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            crates/gray-gui
+            .
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libfontconfig1-dev libfreetype-dev \
+            libvulkan-dev mesa-vulkan-drivers libgl1-mesa-dri libegl1 libssl-dev libzstd-dev \
+            libasound2-dev clang xvfb xdotool imagemagick openbox ffmpeg fonts-dejavu-core
+      - run: cargo build --locked -p gray && (cd crates/gray-gui && cargo build --locked)
+      - run: timeout 240 node try/drive.mjs
+        env:
+          BROWSER: chromium
+          SCENE: app
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-app
+          path: /tmp/out
+          if-no-files-found: ignore

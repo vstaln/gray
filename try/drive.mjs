@@ -18,7 +18,8 @@ const shot = (name) => { try { sh(`import -window root ${OUT}/${String(++shots).
 let bad = 0;
 const ok = (what, yes, more = "") => { console.log(`${yes ? "ok  " : "FAIL"} ${what}${yes ? "" : `\n     ${more}`}`); if (!yes) { bad++; shot("FAIL"); } };
 
-spawn("Xvfb", [":77", "-screen", "0", "1280x860x24"], {stdio: "ignore"});
+const APP = process.env.SCENE === "app";
+spawn("Xvfb", [":77", "-screen", "0", APP ? "1760x900x24" : "1280x860x24"], {stdio: "ignore"});
 await sleep(1000);
 spawn("openbox", [], {env, stdio: "ignore"});
 console.log(sh(`'${plugin}' page`));
@@ -28,7 +29,7 @@ console.log(sh(`find "${cfg}" -name '*.json' | head; cat "${cfg}/${binary}/Nativ
 const ext = "/tmp/gray home/mybrowser/extension";
 
 const args = [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--remote-debugging-port=9333", "--no-sandbox",
-  "--host-resolver-rules=MAP *.test 127.0.0.1:8000", "--window-size=1200,800", "--window-position=20,20", "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable",
+  "--host-resolver-rules=MAP *.test 127.0.0.1:8000", APP ? "--window-size=860,860" : "--window-size=1200,800", APP ? "--window-position=880,10" : "--window-position=20,20", "--disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable",
   "--remote-debugging-pipe", "--enable-unsafe-extension-debugging", "about:blank"];
 const browser = spawn(binary, args, {env, stdio: ["ignore", "ignore", fs.openSync(`${OUT}/browser.log`, "w"), "pipe", "pipe"], detached: true});
 let pipeId = 0;
@@ -98,6 +99,9 @@ async function grant(t, label) {
   await sleep(600);
   await click(t, "button", label);
   await sleep(1500);
+  await allowed(t);
+}
+async function allowed(t) {
   if (!(await targets()).some((x) => x.targetId === t.targetId)) return;
   shot("browser-asks");
   for (const keys of ["Tab Return", "Tab Tab Return", "Tab Tab Tab Return"]) {
@@ -106,6 +110,36 @@ async function grant(t, label) {
     if (!(await targets()).some((x) => x.targetId === t.targetId)) return console.log("browser prompt answered with", keys);
     shot("browser-asks-still");
   }
+}
+
+if (APP) {
+  await import("./model.mjs");
+  const home = env.GRAY_HOME, root = process.cwd();
+  fs.writeFileSync(`${home}/config.json`, "{}");
+  sh(`'${root}/target/debug/gray' plugin install --yes '${plugin}'; mkdir -p /tmp/project /tmp/guihome /tmp/xdg`);
+  const gui = spawn(`${root}/crates/gray-gui/target/debug/gray-gui`, ["/tmp/project"], {env: {...env, VK_ICD_FILENAMES: "/nonexistent.json", XDG_RUNTIME_DIR: "/tmp/xdg",
+    GRAY_GUI_HOME: "/tmp/guihome", GRAY_GUI_STATE: "/tmp/state.json", GRAY_GUI_GRAY_BIN: `${root}/target/debug/gray`,
+    GRAY_BASE_URL: "http://127.0.0.1:8123/v1", GRAY_API_KEY: "k", GRAY_MODEL: "mock"}, stdio: ["ignore", "ignore", fs.openSync(`${OUT}/app.log`, "w")]});
+  await sleep(9000);
+  const win = sh("xdotool search --onlyvisible --class gray-gui").split("\n")[0];
+  sh(`xdotool windowsize ${win} 860 860 windowmove ${win} 5 10 windowactivate ${win}`); await sleep(1500);
+  const film = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "x11grab", "-framerate", "12", "-video_size", "1760x900", "-i", ":77", "-pix_fmt", "yuv420p", `${OUT}/film.mp4`], {env, stdio: ["pipe", "ignore", "inherit"]});
+  await sleep(800);
+  sh(`xdotool type --delay 40 "Where is my order from the lamp shop?"`); sh("xdotool key Return");
+  const asks = await asking(); await sleep(2500); shot("app-asks");
+  await click(asks, "button", "Allow in this chat"); await sleep(1800); shot("app-browser-asks"); await allowed(asks);
+  const turn = await until("your turn", async () => (await targets()).find((t) => t.url.includes("/ask.html") && t.targetId !== asks.targetId)); await sleep(2500); shot("app-your-turn");
+  let t = await tabAt("shop.test/signin");
+  await click(t, "input[name=email]"); for (const c of "ana@shop.test") { await type(t, c); await sleep(60); }
+  await click(t, "input[name=p]"); for (const c of "lamplight") { await type(t, c); await sleep(60); } await sleep(700); shot("app-person-types");
+  await click(t, "button"); t = await tabAt("shop.test/code"); await sleep(1500); await click(t, "input"); for (const c of "481516") { await type(t, c); await sleep(90); } await click(t, "button");
+  const end = await until("the answer", async () => { const s = JSON.parse(fs.readFileSync("/tmp/state.json")); return s.rows?.some((r) => r.text?.includes("order 12")) && s; }, 30000);
+  ok("the real app answers after the person signed in", !!end); await sleep(2500); shot("app-answer");
+  film.stdin.write("q"); await sleep(2500);
+  const kept = sh(`grep -rlE 'lamplight|481516' '${home}' || true`).trim();
+  ok("neither password nor code is anywhere in Gray's folder", !kept, kept);
+  if (!end) console.log(fs.readFileSync("/tmp/state.json", "utf8").slice(0, 3000));
+  gui.kill(); process.exit(bad ? 1 : 0);
 }
 
 const a = new Chat("lamps");
