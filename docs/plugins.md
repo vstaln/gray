@@ -478,6 +478,9 @@ the wheel arrive only after the page is clicked, or at once on a sidebar page, a
 Escape gives the keyboard back. Shortcuts with Ctrl, Alt or Cmd stay with the app.
 When `still` is true the person has turned animation off.
 
+Add `"open": "<session id>"` to an answer to open that chat. It works only in the
+answer to a line whose events hold a mouse or key press.
+
 When the page is left, its stdin closes and it has half a second to exit. It is
 started again when its program changes on disk. If it exits, prints something else
 or takes over 5 seconds to answer, the page shows its last line of stderr and a
