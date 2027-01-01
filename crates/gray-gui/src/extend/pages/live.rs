@@ -579,12 +579,18 @@ impl Live {
     }
 
     /// Puts up the drawing that came with a change of the page's place, in that place.
-    pub(super) fn settle(&mut self, chat: Option<SharedString>, cx: &mut Context<Self>) {
-        if let Some(shapes) = self.next.take() {
-            (self.chat, self.turn) = (chat, self.turn + 1);
-            self.show(shapes, cx);
-            cx.notify();
-        }
+    /// Gives back the drawing of the whole page where a chat takes its place.
+    pub(super) fn settle(
+        &mut self,
+        chat: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Option<Left> {
+        let shapes = self.next.take()?;
+        let left = (self.chat.is_none() && chat.is_some()).then(|| self.leave());
+        (self.chat, self.turn) = (chat, self.turn + 1);
+        self.show(shapes, cx);
+        cx.notify();
+        left
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -759,7 +765,7 @@ impl Gray {
                 *argv == live.argv && page.session == live.page.session && page.cwd == live.page.cwd
             };
             let stays = wanted.get(id).is_some_and(same);
-            if !stays && live.fills && known.contains_key(id) {
+            if !stays && live.fills && live.chat.is_none() && known.contains_key(id) {
                 left.insert(id.clone(), kept.update(cx, |live, _| live.leave()));
             }
             stays
@@ -771,7 +777,7 @@ impl Gray {
                 live.update(cx, |live, cx| {
                     live.refresh(cx);
                     live.fills = fills;
-                    if live.chat != chat {
+                    if live.chat != chat && !live.waits() {
                         live.chat = chat;
                         cx.notify();
                     }
