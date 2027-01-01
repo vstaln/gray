@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bots cast in concrete: a roster and a customizer, by hand or by asking."""
-import colorsys, functools, json, math, os, random, re, shutil, signal, subprocess, sys
-import tempfile, threading, time
+import base64, colorsys, functools, json, math, os, random, re, shutil, signal, struct
+import subprocess, sys, tempfile, threading, time, zlib
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,7 +20,7 @@ CHOICES = {
     "mark": ["eye", "slot", "door", "gem", "windows", "bar", "dot", "none"],
     "top": ["none", "crane", "fins", "horn", "cube", "mast", "slab", "dish"],
     "foot": ["block", "legs", "blade", "stairs", "cone", "flat"],
-    "room": ["plaster", "tint", "bold", "dusk", "tiles", "night"],
+    "room": ["yard", "plaster", "tint", "bold", "dusk", "tiles", "night"],
 }
 NAMES = ["Pip", "Juno", "Moss", "Biscuit", "Nova", "Tofu", "Scout", "Pixel", "Olive", "Ziggy",
          "Waffle", "Comet", "Bean", "Echo", "Maple", "Gizmo", "Plum", "Rusty", "Dot", "Kiwi"]
@@ -93,7 +93,7 @@ def solids(said):
     return out
 
 
-PLAIN = {"form": "disc", "mark": "eye", "top": "none", "foot": "block", "room": "plaster",
+PLAIN = {"form": "disc", "mark": "eye", "top": "none", "foot": "block", "room": "yard",
          "color": COLORS["brick"]}
 
 
@@ -148,7 +148,7 @@ def suited(job, others=(), seed=None):
     used = {other["color"] for other in others}
     look["color"] = pick.choice([c for c in COLORS.values() if c not in used] or list(COLORS.values()))
     look.pop("accent", None)
-    return clean(look)
+    return clean(look | {"room": "yard"})
 
 
 # The bots on disk --------------------------------------------------------------------
@@ -427,6 +427,7 @@ def normal(face):
     return tuple(a / size for a in n) if size > 1e-6 else None
 
 
+POUR, TIE = 19, 22  # How high concrete is poured at a time, and how far apart the mould is held.
 NEAR = 0.01
 
 
@@ -450,6 +451,18 @@ def split(face, n, d):
             front.append(r)
             back.append(r)
     return front if len(front) > 2 else None, back if len(back) > 2 else None
+
+
+def clear_of(points, n, at, far):
+    """Whether a point on a face is at least this far from its edges."""
+    for a, b in zip(points, points[1:] + points[:1]):
+        along = [q - p for p, q in zip(a, b)]
+        over = [q - p for p, q in zip(a, at)]
+        across = (along[1] * over[2] - along[2] * over[1], along[2] * over[0] - along[0] * over[2],
+                  along[0] * over[1] - along[1] * over[0])
+        if dot(across, n) < far * math.sqrt(dot(along, along)):
+            return False
+    return True
 
 
 def carve(face, body):
@@ -594,33 +607,35 @@ def model(said):
     pick = random.Random(4)
 
     def dressed(face):
-        """With the marks of the boards it was cast in, and the holes that air left."""
+        """With the seams between two pours and the holes that held the mould."""
         points, n, paint, clear = face
-        boards, pits = [], []
+        pours, ties = [], []
         if paint == "body" and abs(n[2]) < 0.9:
             low, high = min(p[2] for p in points), max(p[2] for p in points)
-            for k in range(math.floor(low / 7.5), math.floor(high / 7.5) + 1):
-                strip = split(points, (0, 0, 1), k * 7.5)[0]
-                strip = strip and split(strip, (0, 0, 1), k * 7.5 + 7.5)[1]
-                if strip:
-                    edge = [p for p in strip if abs(p[2] - k * 7.5) < 0.02]
-                    shade = ((k * 7919 + int(n[0] * 9) * 31) % 97) / 97 - 0.5
-                    boards.append((strip, shade, edge[:2] if len(edge) > 1 else None))
-        if paint == "body":
-            wide = sum(math.dist(a, b) for a, b in zip(points, points[1:] + points[:1])) ** 2 / 16
-            for _ in range(min(int(wide * 0.007 + pick.random()), 24)):
-                part_ = [pick.random() ** 2 for _ in points]
-                whole = sum(part_) or 1
-                pits.append((tuple(sum(p[i] * w for p, w in zip(points, part_)) / whole for i in range(3)),
-                             pick.uniform(0.15, 0.65)))
-        return points, n, paint, clear, boards, pits
+            for k in range(max(math.ceil(low / POUR), 1), math.floor(high / POUR) + 1):
+                above = split(points, (0, 0, 1), k * POUR)[0] or []
+                edge = [p for p in above if abs(p[2] - k * POUR) < 0.02]
+                if len(edge) > 1:
+                    pours.append(edge[:2])
+            flat = math.hypot(n[0], n[1])
+            side = (-n[1] / flat, n[0] / flat, 0)
+            left, right = min(dot(side, p) for p in points), max(dot(side, p) for p in points)
+            d = dot(n, points[0])
+            for a in range(math.ceil(left / TIE), math.floor(right / TIE) + 1):
+                for k in range(math.floor(low / POUR), math.floor(high / POUR) + 1):
+                    z = (k + 0.5) * POUR
+                    back = (d - n[2] * z) / flat
+                    at = (side[0] * a * TIE + n[0] / flat * back, side[1] * a * TIE + n[1] / flat * back, z)
+                    if clear_of(points, n, at, 2.5):
+                        ties.append(at)
+        return points, n, paint, clear, pours, ties
 
     def finish(tree):
         # After the sorting, which cuts faces in two.
         return tree and (*tree[:2], [dressed(f) for f in tree[2]], finish(tree[3]), finish(tree[4]))
 
     points = [p for body in parts for p in body["points"]]
-    return {"tree": finish(sorted_tree(faces, pick)), "bodies": [body["points"] for body in parts],
+    return {"tree": finish(sorted_tree(faces, pick)), "casts": [(f[0], f[1]) for f in faces],
             "tall": max(max(p[2] for p in points), 1),
             "wide": max(max(math.hypot(p[0], p[1]) for p in points), 1)}
 
@@ -702,14 +717,129 @@ def fill(tint, poly):
     return f'["fill","{tint}",[{",".join(f"{a:.1f},{b:.1f}" for a, b in poly)}]]'
 
 
-KEY = (-0.45, -0.63, 0.63)  # Where the light in the room comes from.
+# The surface of concrete ------------------------------------------------------------------
+# A picture over the large bot that only darkens and lightens what is under it. Each byte is a
+# pixel: 128 leaves it alone, less is darker and more is lighter.
+
+
+@functools.lru_cache(4)
+def grain(kind):
+    """256 rows of 256 bytes that repeat without a seam: blotches, sand, flecks and, on walls, stains."""
+    pick = random.Random({"wall": 7, "top": 8, "floor": 9}[kind])
+
+    def cloud(wide, tall, strong):
+        across, down = 256 // wide, 256 // tall
+        spots = [[pick.uniform(-strong, strong) for _ in range(across)] for _ in range(down)]
+        ease = [(3 - 2 * i / wide) * (i / wide) ** 2 for i in range(wide)]
+        rows = [[a + (b - a) * e for a, b in zip(line, line[1:] + line[:1]) for e in ease] for line in spots]
+        for y in range(256):
+            a, b, e = rows[y // tall], rows[(y // tall + 1) % down], y % tall / tall
+            yield [p + (q - p) * e for p, q in zip(a, b)]
+
+    calm = 0.7 if kind == "floor" else 1
+    layers = [cloud(64, 64, 9 * calm), cloud(16, 16, 8 * calm), cloud(4, 4, 7 * calm)]
+    if kind == "wall":
+        layers.append(cloud(8, 128, 5))
+    sand, rows = pick.randbytes(1 << 16), []
+    for y, those in enumerate(zip(*layers)):
+        rows.append([sum(v) + (sand[y << 8 | x] - 128) / 24 for x, v in enumerate(zip(*those))])
+    for _ in range(330 if kind == "floor" else 420):  # Flecks where air or a stone sat.
+        x, y, long, deep = pick.randrange(256), pick.randrange(256), pick.randint(1, 4), pick.uniform(14, 40)
+        for i in range(long):
+            at = rows[(y + i * pick.choice((0, 0, 1))) & 255]
+            at[(x + i) & 255] -= deep
+            if long > 2 and i:
+                rows[(y + 1) & 255][(x + i) & 255] -= deep * 0.6
+    return [bytes(min(max(round(128 + v), 1), 254) for v in row) for row in rows]
+
+
+@functools.lru_cache(4096)
+def steps(size):
+    """Where in a row of grain each pixel falls, for pixels this many 1/64 of a grain apart."""
+    return bytes((i * size >> 6) & 255 for i in range(16384 // size + 900))
+
+
+@functools.lru_cache(256)
+def darker(by):
+    return bytes(min(max(i - by, 0), 255) for i in range(256))
+
+
+@functools.lru_cache(8)
+def backdrop(wide, tall, rough):
+    """What is behind the bot. Only a yard is rough, other rooms are painted."""
+    rows, sand = [], grain("floor")
+    for y in range(tall):
+        row = (sand[y & 255] * (wide // 256 + 1))[:wide] if rough else bytes([128]) * wide
+        rows.append(row.translate(darker(int(max(0.5 - y / tall, 0) * 18))))
+    return rows
+
+
+def png(rows, wide):
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    colors = bytes(0 if i < 128 else 255 for i in range(256) for _ in range(3))
+    clear = bytes(min(abs(i - 128) * 2, 255) for i in range(256))
+    body = zlib.compress(b"".join(b"\0" + row for row in rows), 1)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", wide, len(rows), 8, 3, 0, 0, 0))
+            + chunk(b"PLTE", colors) + chunk(b"tRNS", clear) + chunk(b"IDAT", body) + chunk(b"IEND", b""))
+
+
+def grown_by(points, by):
+    """A hair bigger, so that what is behind does not show between two pieces."""
+    made, area = [], 0
+    for (ax, ay), (bx, by_) in zip(points, points[1:] + points[:1]):
+        area += ax * by_ - bx * ay
+    side = by if area > 0 else -by
+    for i, (px, py) in enumerate(points):
+        ax, ay = points[i - 1]
+        bx, by_ = points[(i + 1) % len(points)]
+        one, two = math.hypot(px - ax, py - ay) or 1, math.hypot(bx - px, by_ - py) or 1
+        # The way out of the two edges that meet here.
+        ux, uy = (py - ay) / one, (ax - px) / one
+        vx, vy = (by_ - py) / two, (px - bx) / two
+        k = side / max(1 + ux * vx + uy * vy, 0.35)
+        made.append((px + (ux + vx) * k, py + (uy + vy) * k))
+    return made
+
+
+KEY = (-0.6, -0.5, 0.624)  # Where the light in the room comes from.
+# The light that the marketplace uses: the sun, the sky, and how much of the floor's color is left.
+DAY, NIGHT = ((2.55, 2.42, 2.2), (0.38, 0.45, 0.56), 1), ((2.3, 2, 1.7), (0.16, 0.21, 0.34), 0.16)
+YARDS = {"#d2492a": "#f4c22e", "#2f55c8": "#e6c9a8", "#3a3d42": "#ee8a62", "#2e8466": "#f4b3c4",
+         "#9a4f98": "#8fd3c6", "#e0a11e": "#b9cbd8", "#2a93a8": "#f2ddb0", "#e0719a": "#9fc7b4"}
 TILT, FAR = math.radians(10), 420
+
+
+def linear(hex_):
+    return [(c / 255) ** 2.2 for c in rgb(hex_)]
+
+
+def tone(light_):
+    made = []
+    for v in light_:
+        v *= 0.62
+        made.append(round(min(v * (1 + v * 0.12) / (1 + v * 0.35), 1) ** (1 / 2.2) * 255))
+    return "#%02x%02x%02x" % tuple(made)
+
+
+@functools.lru_cache(400)
+def yard(base):
+    """The ground that goes with a color of concrete."""
+    h, l, s = colorsys.rgb_to_hls(*(c / 255 for c in rgb(base)))
+    if s < 0.2:
+        return "#ee8a62" if l < 0.4 else "#b9cbd8"
+    return YARDS[min(YARDS, key=lambda c: abs((hls(c) - h + 0.5) % 1 - 0.5) + (c == "#3a3d42"))]
 
 
 @functools.lru_cache(400)
 def room(kind, base, accent, dark, x, y, w, h, round_):
     """The wall and the floor: shapes, where the floor starts, and the color of a shadow on it."""
     page = "#1b1a22" if dark else "#f4f1ea"
+    if kind == "yard":
+        (sun, sky, left), ground = NIGHT if dark else DAY, linear(yard(base))
+        open_ = tone([g * left * (k * KEY[2] + a) for g, k, a in zip(ground, sun, sky)])
+        shade = tone([g * left * a * 0.8 for g, a in zip(ground, sky)])
+        return [f'["rect",{x:.1f},{y:.1f},{w:.1f},{h:.1f},"{open_}",{round_}]'], rounded(x, y, w, h, round_), shade
     wall, ground = {
         "plaster": ("#33302d", "#413d39") if dark else ("#cfc5b5", "#e0d8ca"),
         "tint": (mix(base, page, 0.72), mix(base, page, 0.6 if dark else 0.82)),
@@ -759,48 +889,120 @@ def standing(said, dark, x, y, w, h, round_, turn, fine, share=1.0):
     def pro(p):
         return see(ca * p[0] - sa * p[1], sa * p[0] + ca * p[1], p[2])
 
-    for body in shape["bodies"]:
-        ground = []
-        for p in body:
-            a, b, c = ca * p[0] - sa * p[1], sa * p[0] + ca * p[1], max(p[2], 0)
-            ground.append(see(a - KEY[0] / KEY[2] * c, b - KEY[1] / KEY[2] * c, 0))
-        ground = within(hull(ground), frame)
-        if ground:
-            out.append(fill(shade, ground))
     a, b, c = 0, -FAR * ct, half + FAR * st
     eye = (ca * a + sa * b, -sa * a + ca * b, c)
     key = (ca * KEY[0] + sa * KEY[1], -sa * KEY[0] + ca * KEY[1], KEY[2])
-    tints = {"body": mix(base, "#8d8a84", 0.14), "accent": accent, "dark": "#26262b", "light": "#f0eadd"}
-    linear = {}
+    for points, n in shape["casts"]:
+        if dot(n, key) > 0.02:
+            ground = [pro((p[0] - key[0] / key[2] * p[2], p[1] - key[1] / key[2] * p[2], 0)) for p in points]
+            ground = within(grown_by(ground, 0.6), frame)
+            if ground:
+                out.append(fill(shade, ground))
+    sun, sky, left = NIGHT if dark else DAY
+    bounce = [c * left for c in linear(yard(base) if look["room"] == "yard" else "#d8ccb8")]
+    tints = {"body": base, "accent": accent, "dark": "#26262b", "light": "#f0eadd"}
+    colors = {}
 
-    def lit(paint, n, open_, more=1.0):
-        if paint not in linear:
-            linear[paint] = [(c / 255) ** 2.2 for c in rgb(tints.get(paint, paint))]
-        sun = max(dot(n, key), 0) * (0.35 + 0.65 * open_) * 1.1
-        sky = (0.36 + 0.13 * (1 + n[2])) * open_
+    def lit(paint, n, open_, more=1.0, sunny=True):
+        if paint not in colors:
+            colors[paint] = linear(tints.get(paint, paint))
+            if dark and paint != "accent":
+                lift = 1 + 0.05 / max(dot(colors[paint], (0.21, 0.72, 0.07)), 0.02)
+                colors[paint] = [c * lift for c in colors[paint]]
+        facing = max(dot(n, key), 0) if sunny else 0
+        above, below = (0.55 + 0.45 * n[2]) * open_, 0.45 * (1 - n[2]) * open_
         if paint == "accent":
-            sun, sky = sun * 0.9 + 0.25, sky + 0.1
-        each = zip(linear[paint], (1, 0.94, 0.83), (0.86, 0.95, 1.12))
-        made = [c * (sun * s + sky * k) * more for c, s, k in each]
-        over = max(*made, 1)  # Too bright gets paler in every color at once, so the hue stays.
-        return "#" + "".join(f"{round(255 * (c / over) ** (1 / 2.2)):02x}" for c in made)
+            facing, above = facing * 0.8 + 0.2, above + 0.12
+        each = zip(colors[paint], sun, sky, bounce)
+        return tone([c * more * (k * facing + a * above + b * below) for c, k, a, b in each])
 
-    side = -1  # Faces seen from the front run one way round on the page.
+    # Everything that faces the light, as the light sees it: what it covers, and how near it is.
+    ux = normal([(0, 0, 0), key, (0, 0, 1)])
+    uy = (key[1] * ux[2] - key[2] * ux[1], key[2] * ux[0] - key[0] * ux[2], key[0] * ux[1] - key[1] * ux[0])
+    casts = []
+    for points, n in shape["casts"]:
+        if (k := dot(n, key)) > 0.02:
+            seen = [(dot(p, ux), dot(p, uy)) for p in points]
+            us, vs = [p[0] for p in seen], [p[1] for p in seen]
+            casts.append((min(us), max(us), min(vs), max(vs), seen, n, dot(n, points[0]), k))
+
+    def shadows(points, n):
+        """The parts of a face that something else keeps the light from."""
+        k, d = dot(n, key), dot(n, points[0])
+        if k <= 0.02:
+            return
+        mine = [(dot(p, ux), dot(p, uy)) for p in points]
+        us, vs = [p[0] for p in mine], [p[1] for p in mine]
+        left, right, low_, high = min(us), max(us), min(vs), max(vs)
+        nu, nv = dot(n, ux), dot(n, uy)
+        for a0, a1, b0, b1, seen, m, e, f in casts:
+            if a1 <= left or a0 >= right or b1 <= low_ or b0 >= high:
+                continue
+            both = within(seen, mine)
+            if len(both) < 3:
+                continue
+            u, v = sum(p[0] for p in both) / len(both), sum(p[1] for p in both) / len(both)
+            # Along the light, how high the other face and this one are there.
+            if (e - dot(m, ux) * u - dot(m, uy) * v) / f < (d - nu * u - nv * v) / k + 0.2:
+                continue
+            yield [tuple(ux[i] * u + uy[i] * v + key[i] * (d - nu * u - nv * v) / k for i in range(3)) for u, v in both]
 
     def grown(points, by):
-        """A hair bigger, so that the wall does not show between two pieces."""
-        points = [pro(p) for p in points]
-        made = []
-        for i, (px, py) in enumerate(points):
-            ax, ay = points[i - 1]
-            bx, by_ = points[(i + 1) % len(points)]
-            one, two = math.hypot(px - ax, py - ay) or 1, math.hypot(bx - px, by_ - py) or 1
-            # The way out of the two edges that meet here.
-            ux, uy = (py - ay) / one, (ax - px) / one
-            vx, vy = (by_ - py) / two, (px - bx) / two
-            k = by / max(1 + ux * vx + uy * vy, 0.35)
-            made.append((px + (ux + vx) * k * side, py + (uy + vy) * k * side))
-        return made
+        return grown_by([pro(p) for p in points], by)
+
+    if fine:
+        skin = [bytearray(row) for row in backdrop(round(w), round(h), look["room"] == "yard")]
+
+    def cover(points, poly, n, rough):
+        """Puts the grain of one face into the picture, so that it turns with the face."""
+        turned = (ca * n[0] - sa * n[1], sa * n[0] + ca * n[1], n[2])
+        flat = math.hypot(n[0], n[1])
+        sand = grain("wall" if flat > 0.3 else "top")
+        if flat > 0.3:
+            across = (-turned[1] / flat, turned[0] / flat, 0)
+            down = (0, 0, 1 / flat)
+        else:
+            across, down = (ca, sa, 0), (-sa, ca, 0)
+        # The ray through a pixel is t times a direction, less a fixed point.
+        off = (0, FAR * ct, -FAR * st - half)
+        far = dot(n, points[0]) + dot(turned, off)
+        du, dv = dot(across, off), dot(down, off)
+        top_, end = max(math.ceil(min(p[1] for p in poly) - y), 0), min(math.ceil(max(p[1] for p in poly) - y), len(skin))
+        for row in range(top_, end):
+            py, cross = y + row, []
+            for (ax, ay), (bx, by) in zip(poly, poly[1:] + poly[:1]):
+                if (ay <= py) != (by <= py):
+                    cross.append(ax + (bx - ax) * (py - ay) / (by - ay))
+            if len(cross) < 2:
+                continue
+            a, b = max(math.ceil(min(cross) - x), 0), min(math.ceil(max(cross) - x), len(skin[0]))
+            if a >= b:
+                continue
+            if not rough:
+                skin[row][a:b] = bytes([128]) * (b - a)
+                continue
+            sy = (low - half * size - py) / size
+            ry, rz = sy * st + FAR * ct, sy * ct - FAR * st
+            ends = []
+            for px in (x + a, x + b):
+                ray = ((px - cx) / size, ry, rz)
+                t = far / dot(turned, ray)
+                ends.append((t * dot(across, ray) - du, t * dot(down, ray) - dv, t * rz - off[2]))
+            (u, v, z), (u2, v2, _) = ends
+            many, u, u2 = b - a, u * 3, u2 * 3
+            size_ = max(round(abs(u2 - u) / many * 64), 8)
+            start = int((min(u, u2) % 256) * 64 / size_)
+            way = steps(size_)[start:start + many]
+            if u2 < u:
+                way = way[::-1]
+            first, last = math.floor(v * 3), math.floor(v2 * 3)
+            if first == last:
+                line = way.translate(sand[first & 255])
+            else:
+                cuts, step = abs(last - first) + 1, 1 if last > first else -1
+                line = b"".join(way[i * many // cuts:(i + 1) * many // cuts].translate(sand[(first + i * step) & 255])
+                                for i in range(cuts))
+            skin[row][a:b] = line.translate(darker(int(16 * math.exp(-max(z, 0) / 7)))) if z < 20 else line
 
     def walk(tree):
         if not tree:
@@ -808,26 +1010,30 @@ def standing(said, dark, x, y, w, h, round_, turn, fine, share=1.0):
         n, d, on, front, back = tree
         near = dot(n, eye) > d
         walk(back if near else front)
-        for points, n, paint, open_, boards, pits in on:
+        for points, n, paint, open_, pours, ties in on:
             if dot(n, eye) <= dot(n, points[0]):
                 continue
-            out.append(fill(lit(paint, n, open_), grown(points, 0.5)))
+            poly = grown(points, 0.5)
+            out.append(fill(lit(paint, n, open_), poly))
+            shade = lit(paint, n, open_, sunny=False)
+            for dim in shadows(points, n):
+                out.append(fill(shade, grown(dim, 0.4)))
             if not fine:
                 continue
-            for strip, tone, _ in boards:
-                out.append(fill(lit(paint, n, open_, 1 + tone * 0.3), grown(strip, 0.3)))
-            seam = lit(paint, n, open_, 0.45) if boards or pits else ""
-            for _, _, edge in boards:
-                if edge:
-                    out.append(f'["line","{seam}",1.1,[{",".join(f"{v:.1f}" for p in edge for v in pro(p))}]]')
+            cover(points, poly, n, paint == "body")
+            for edge in pours:
+                out.append(f'["line","#00000038",1,[{",".join(f"{v:.1f}" for p in edge for v in pro(p))}]]')
             away = [a - b for a, b in zip(eye, points[0])]
             facing = dot(n, away) / math.sqrt(dot(away, away))
-            for p, r in pits if facing > 0.2 else ():
+            for p in ties if facing > 0.5 else ():
                 px, py = pro(p)
-                out.append(f'["circle",{px:.1f},{py:.1f},{max(r * size * 1.1 * facing, 0.5):.1f},"{seam}"]')
+                out.append(f'["circle",{px:.1f},{py:.1f},{0.8 * size * facing:.1f},"#00000070"]')
         walk(front if near else back)
 
     walk(shape["tree"])
+    if fine:
+        picture = base64.b64encode(png(skin, len(skin[0]))).decode()
+        out.append(f'["image",{x:.1f},{y:.1f},{len(skin[0])},{len(skin)},"data:image/png;base64,{picture}",{round_}]')
     return ",".join(out)
 
 
@@ -838,7 +1044,7 @@ GUIDE = f"""Bots are small brutalist monuments: heavy blocks of pigmented concre
 - mark, the bright part set into the front: {", ".join(CHOICES["mark"])}
 - top: {", ".join(CHOICES["top"])}
 - foot: {", ".join(CHOICES["foot"])}
-- room, the wall and floor behind it: {", ".join(CHOICES["room"])}
+- room, what is behind it, where yard is rough ground in a color that goes with the concrete: {", ".join(CHOICES["room"])}
 - color (the concrete) and accent (the bright part): #rrggbb, or {", ".join(COLORS)}
 When none of these is close to what was asked, build it: form "own" with parts, a list of 3 to {MOST_PARTS} solids. They replace form, mark, top and foot. Each part is an object:
 - shape: block, wedge (high on the left, down to nothing on the right), disc (round, facing you), drum (round, standing up) or ball
@@ -1447,7 +1653,7 @@ def tool(called, label, about, needs=(), **fields):
 
 
 MANIFEST = {
-    "name": "mybots", "display_name": "My bots", "version": "0.2.0",
+    "name": "mybots", "display_name": "My bots", "version": "0.3.0",
     "description": "Bots cast in concrete, each with a job, that you can change by hand or by asking",
     "protocol": "1.0", "commands": [], "hooks": [], "capabilities": [],
     "tools": [
