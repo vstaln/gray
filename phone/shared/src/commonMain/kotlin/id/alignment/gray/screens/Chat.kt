@@ -32,6 +32,10 @@ class ChatScreen(val wire: Wire, session: String?, cwd: String?, private val tit
     val seat = Seat(wire, draft, session?.let { Chat(wire, App.scope, it, cwd) }, cwd)
     val chat get() = seat.chat
 
+    init {
+        seat.mind()
+    }
+
     override fun gone() = seat.leave()
 
     @Composable

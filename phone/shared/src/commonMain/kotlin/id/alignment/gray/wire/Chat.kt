@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlin.time.Clock
@@ -113,7 +114,7 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
 
     private val client = Uuid.random().toString()
     private val owed = LinkedHashMap<Long, Owed>()
-    private val steers = HashMap<String, Long>()
+    private val steers = mutableStateMapOf<String, Long>()
     private val backs = HashMap<String, Back>()
     private val relays = HashMap<String, Relayed>()
     private var made = 0L
@@ -137,6 +138,9 @@ class Chat(val wire: Wire, private val scope: CoroutineScope, session: String?, 
     private var flusher: Job? = null
     private var poller: Job? = null
     private val unwatch = wire.watch { on -> if (on) open() else fall() }
+
+    /** What waits on this phone alone: the computer has not been given it yet. */
+    val unsent get() = queued.filter { (it.state == NEXT || it.state == LATER) && it.key !in steers }
 
     private enum class Back { Edit, Drop, Later }
     private class Relayed(var id: String?, var gone: Long = 0)
