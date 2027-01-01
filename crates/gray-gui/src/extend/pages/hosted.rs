@@ -46,7 +46,11 @@ impl Gray {
                 }
                 Row::Group(..) => false,
                 Row::Item(t, i) => match &conv.turns[t].items[i].kind {
-                    Kind::User { .. } | Kind::Text(_) | Kind::Card(_) | Kind::Fresh => true,
+                    Kind::User { .. }
+                    | Kind::Relay { .. }
+                    | Kind::Text(_)
+                    | Kind::Card(_)
+                    | Kind::Fresh => true,
                     Kind::Notice { level, .. } => *level != Level::Info,
                     _ => false,
                 },
