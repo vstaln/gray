@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import id.alignment.gray.screens.ChatScreen
 import id.alignment.gray.screens.ChatsScreen
 import id.alignment.gray.screens.PairScreen
+import id.alignment.gray.screens.home.Shelf
 import id.alignment.gray.screens.home.Tabs
 import id.alignment.gray.screens.join
 import id.alignment.gray.ui.LocalNav
@@ -35,12 +36,22 @@ object App {
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val computers by lazy { Computers(scope) }
+    private val alerts by lazy { Alerts(computers, scope) }
     val nav by lazy { Nav(ChatsScreen()) }
 
     fun open(link: String) {
         val ticket = Ticket.read(link) ?: return
         begin
         nav.push(PairScreen(ticket))
+    }
+
+    fun show(computer: String, chat: String) {
+        val wire = computers.all.find { it.computer.id == computer } ?: return
+        begin
+        if (computers.current !== wire) computers.choose(wire)
+        nav.reset(ChatsScreen())
+        val known = Shelf.of(wire).chats?.find { it.id == chat }
+        Tabs.of(wire).open(nav, chat, known?.cwd, known?.title ?: "Untitled")
     }
 
     val begin by lazy { Tabs.of(computers.current).fresh(nav) }
@@ -63,9 +74,12 @@ object App {
         if (here.visible) here.hurry()
     }
 
-    fun seen(on: Boolean) = computers.all.forEach {
-        it.visible = on
-        if (on && (it.link != Link.Off || it === computers.current)) it.hurry()
+    fun seen(on: Boolean) {
+        computers.all.forEach {
+            it.visible = on
+            if (on && (it.link != Link.Off || it === computers.current)) it.hurry()
+        }
+        alerts.seen(on)
     }
 }
 

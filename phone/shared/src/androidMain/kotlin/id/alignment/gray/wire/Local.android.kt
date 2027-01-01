@@ -175,7 +175,7 @@ actual object Local {
         }
     }
 
-    private fun allow() {
+    fun allow() {
         val on = activity ?: return
         val may = Manifest.permission.POST_NOTIFICATIONS
         if (Build.VERSION.SDK_INT < 33 || store["asked"] != null || on.checkSelfPermission(may) == PackageManager.PERMISSION_GRANTED) return
