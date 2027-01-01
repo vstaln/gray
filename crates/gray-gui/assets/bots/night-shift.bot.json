@@ -1,0 +1,20 @@
+{
+  "gray_bot": 1,
+  "name": "Night shift",
+  "about": "Runs your tests while you sleep and leaves the fix to look at",
+  "job": "Ask which project to test and the command that does it. Each time, run the tests. If one fails, find the cause and fix it on a new branch, in a separate worktree so the person's own files stay as they are. Never push or merge. Say which test failed, why, and the name of the branch.",
+  "look": {
+    "form": "drum",
+    "mark": "windows",
+    "top": "mast",
+    "foot": "stairs",
+    "color": "#9a4f98",
+    "accent": "#ffd84a",
+    "room": "yard"
+  },
+  "when": "daily 3am",
+  "needs": [
+    "gateway"
+  ],
+  "by": "Gray"
+}

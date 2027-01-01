@@ -71,6 +71,8 @@ mod sessions;
 mod settings;
 mod updates;
 
+pub use settings::Goods;
+
 pub(crate) use app_actions::Act;
 pub(crate) use keys::bind_keys;
 
@@ -587,7 +589,7 @@ pub struct Gray {
     left: Option<Instant>,
     pub shelf: bool,
     pub aisle: &'static str,
-    pub skills: bool,
+    pub goods: Goods,
     pub key_finder: Entity<InputState>,
     pub settings_focus: FocusHandle,
     pub recording: Option<String>,
@@ -1098,6 +1100,7 @@ impl Gray {
                 parts: HashMap::new(),
                 offers: Vec::new(),
                 skills: Vec::new(),
+                bots: Vec::new(),
                 confirm: None,
                 details: None,
                 scroll: ScrollHandle::new(),
@@ -1106,7 +1109,7 @@ impl Gray {
             settings: None,
             shelf: false,
             aisle: "",
-            skills: false,
+            goods: Goods::Plugins,
             key_finder,
             settings_focus: cx.focus_handle(),
             recording: None,

@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **Ready-made bots in the desktop app.** Settings > Plugins > Bots has six to add, such as Scout, which tells you when a page changes, and Foreman, which says which pull requests wait for you. Each page shows the bot's whole job before you add it. A bot works only when asked until you turn its schedule on. They need the Bots plugin.
 - **A small Skills tab in the desktop app.** Settings > Plugins > Skills holds nine free skills picked by hand, such as spreadsheets, PDF files and finding the cause of a bug. Each page says who made it, its license, what it needs and where to read it. Install takes one exact version from its maker, and Remove takes it off again. Essentials has to be on.
 - **A link can open a plugin in the desktop app.** `gray://plugin/memory` shows the page of Memory, with who made it and what it can do. Nothing is installed until you press Install.
 - **Every plugin has a page in the desktop app.** Click one in Settings > Plugins > Browse to see what is inside it, who made it, what it needs and where its code is, before you install it.

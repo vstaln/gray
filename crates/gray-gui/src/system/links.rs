@@ -3,7 +3,7 @@ use std::path::Path;
 use async_channel::Receiver;
 use gpui_kit::*;
 
-use crate::app::{Act, Gray, Tab};
+use crate::app::{Act, Goods, Gray, Tab};
 use crate::extend::plugins;
 
 pub const SCHEME: &str = "gray://";
@@ -34,7 +34,7 @@ impl Gray {
             return false;
         };
         self.shelf = true;
-        self.skills = false;
+        self.goods = Goods::Plugins;
         self.act(Act::Tab(Tab::Plugins), window, cx);
         self.plugin_page.details = Some(plugins::details(name));
         cx.notify();

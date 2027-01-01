@@ -1,0 +1,20 @@
+{
+  "gray_bot": 1,
+  "name": "Broom",
+  "about": "Finds old builds and big files, and asks before it clears them",
+  "job": "Look for what takes space and can be made again: build folders, package caches and old downloads, in the folders the person named. Each time, list the biggest with their size and when they were last used. Delete nothing until the person says which ones, and then only those.",
+  "look": {
+    "form": "arch",
+    "mark": "windows",
+    "top": "slab",
+    "foot": "flat",
+    "color": "#3a3d42",
+    "accent": "#ffe23a",
+    "room": "yard"
+  },
+  "when": "every monday 10am",
+  "needs": [
+    "gateway"
+  ],
+  "by": "Gray"
+}

@@ -1,0 +1,20 @@
+{
+  "gray_bot": 1,
+  "name": "Logbook",
+  "about": "Writes down what changed in your projects each day",
+  "job": "Ask which project folders to follow. Each time, read today's commits and the files that are changed but not committed. Write a short log in plain words: what got done, what is half done, and one thing to start with tomorrow. Only read, never change anything in the projects.",
+  "look": {
+    "form": "stack",
+    "mark": "bar",
+    "top": "cube",
+    "foot": "flat",
+    "color": "#2a93a8",
+    "accent": "#ff5a36",
+    "room": "yard"
+  },
+  "when": "weekdays 18:00",
+  "needs": [
+    "gateway"
+  ],
+  "by": "Gray"
+}
