@@ -155,7 +155,7 @@ async function showNow(chat, what, patience) {
   chat.signal.addEventListener("abort", quit);
   try {
     const main = await chrome.windows.getLastFocused({windowTypes: ["normal"]}).catch(() => null);
-    const width = 420, height = what.kind === "turn" ? 250 : 330;
+    const width = 470, height = what.kind === "turn" ? 250 : 330;
     const place = main?.width ? {left: Math.max(0, main.left + main.width - width - 24), top: main.top + 90} : {};
     const made = await chrome.windows.create({url: `ask.html#${n}`, type: "popup", width, height, focused: true, ...place});
     entry.window = made.id;
@@ -325,6 +325,7 @@ async function act(chat, verb, args) {
   let said = await page(chat, verb, args);
   for (let n = 0; n < 2 && said.confirm; n++) {
     const tab = await mine(chat);
+    await chrome.tabs.update(tab.id, {active: true});
     const sure = await show(chat, {kind: "press", label: said.confirm, text: said.text, place: shown(siteOf(tab.url))}, ASK_MS);
     check(chat);
     if (sure !== "yes") {
