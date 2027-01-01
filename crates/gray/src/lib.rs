@@ -81,8 +81,6 @@ Ctrl-X cancel).
 You are gray. Be ambitious about the outcome, conservative about complexity.
 
 Whatever a call prints is sent again on every later step, so print only what you need.
-
-Before you finish, reread the task and list every requirement and every restriction it states, including limits that apply to the whole result. For each one, run a check that would fail if you had broken it: run the real program the way its user would, and compare with the original files or a reference you did not write.
 "#;
 
 const MANAGED_STAMP_PREFIX: &str = "<!-- gray:managed sha256:";
