@@ -68,6 +68,7 @@ pub(super) struct Live {
     at: Rc<Cell<Bounds<Pixels>>>,
     chat: Option<SharedString>,
     held: bool,
+    fills: bool,
     pub(super) focus: FocusHandle,
     _heard: Task<()>,
 }
@@ -405,6 +406,7 @@ impl Live {
             at: Rc::default(),
             chat: None,
             held: false,
+            fills: false,
             focus: cx.focus_handle(),
             _heard: Task::ready(()),
         };
@@ -509,12 +511,9 @@ impl Render for Live {
             true => cx.theme().ring,
             false => ink.line,
         };
-        let frame = div()
-            .size_full()
-            .overflow_hidden()
-            .border_1()
-            .border_color(edge)
-            .rounded(ink.round);
+        let frame = div().size_full().overflow_hidden().when(!self.fills, |s| {
+            s.border_1().border_color(edge).rounded(ink.round)
+        });
         if let Some(why) = &self.failed {
             return frame
                 .p(ink.gap(16.))
@@ -629,9 +628,10 @@ impl Gray {
         let mut changed = before != self.pages.live.len();
         for (id, (page, argv)) in wanted {
             if let Some(live) = self.pages.live.get(&id) {
-                let chat = self.hosted_chat(&id);
+                let (chat, fills) = (self.hosted_chat(&id), self.live_fills(&id));
                 live.update(cx, |live, cx| {
                     live.refresh(cx);
+                    live.fills = fills;
                     if live.chat != chat {
                         live.chat = chat;
                         cx.notify();
@@ -641,7 +641,8 @@ impl Gray {
             }
             let whole = page.place.is_empty();
             let live = cx.new(|cx| Live::new(page, argv, cx));
-            let from = id.clone();
+            let (from, fills) = (id.clone(), self.live_fills(&id));
+            live.update(cx, |live, _| live.fills = fills);
             cx.subscribe_in(&live, window, move |this, _, opens: &Opens, window, cx| {
                 let chat = opens.chat.clone();
                 match opens.beside {
@@ -676,9 +677,13 @@ impl Gray {
         Some(div().w_full().h(tall).my(ink.gap(8.)).child(live))
     }
 
+    fn live_fills(&self, id: &str) -> bool {
+        let said = self.pages.said.get(id).and_then(|said| said.as_ref().ok());
+        said.is_some_and(|said| said["live"]["fill"] == true)
+    }
+
     pub(super) fn page_filled(&self, id: &str) -> Option<Entity<Live>> {
-        let said = self.pages.said.get(id)?.as_ref().ok()?;
-        let fills = said["live"]["fill"] == true;
-        fills.then(|| self.pages.live.get(id).cloned()).flatten()
+        let live = self.pages.live.get(id).filter(|_| self.live_fills(id));
+        live.cloned()
     }
 }
