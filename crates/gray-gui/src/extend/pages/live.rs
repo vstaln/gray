@@ -512,6 +512,12 @@ impl Live {
         live
     }
 
+    /// Takes the drawing down, to be put up again when the page is back.
+    fn leave(&mut self) -> Left {
+        let wide = self.at.get().size.width;
+        Left(std::mem::take(&mut self.shapes), self.old.unwrap_or(wide))
+    }
+
     /// Puts the new frame up and frees the pictures that it no longer has.
     fn show(&mut self, shapes: Vec<Shape>, cx: &mut App) {
         self.old = None;
@@ -753,10 +759,8 @@ impl Gray {
                 *argv == live.argv && page.session == live.page.session && page.cwd == live.page.cwd
             };
             let stays = wanted.get(id).is_some_and(same);
-            if !stays && live.fills && live.old.is_none() && known.contains_key(id) {
-                let shapes = kept.update(cx, |live, _| std::mem::take(&mut live.shapes));
-                let wide = kept.read(cx).at.get().size.width;
-                left.insert(id.clone(), Left(shapes, wide));
+            if !stays && live.fills && known.contains_key(id) {
+                left.insert(id.clone(), kept.update(cx, |live, _| live.leave()));
             }
             stays
         });
@@ -813,7 +817,7 @@ impl Gray {
         Some(div().w_full().h(tall).my(ink.gap(8.)).child(live))
     }
 
-    pub(super) fn live_fills(&self, id: &str) -> bool {
+    pub fn live_fills(&self, id: &str) -> bool {
         let said = self.pages.said.get(id).and_then(|said| said.as_ref().ok());
         said.is_some_and(|said| said["live"]["fill"] == true)
     }
