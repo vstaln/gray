@@ -4,9 +4,9 @@ import androidx.compose.runtime.snapshotFlow
 import id.alignment.gray.screens.home.Shelf
 import id.alignment.gray.wire.Computers
 import id.alignment.gray.wire.Wire
-import id.alignment.gray.wire.here
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 expect object Bell {
@@ -15,6 +15,10 @@ expect object Bell {
     fun hush(computer: String, chat: String)
     fun clear()
 }
+
+// How long a lost connection is waited for before the phone may sleep: enough for a change of network, not for a
+// computer that has gone to sleep itself.
+private const val PATIENCE = 3 * 60_000L
 
 data class Spot(val wire: Wire, val chat: String)
 
@@ -26,6 +30,13 @@ class Alerts(private val computers: Computers, private val scope: CoroutineScope
     init {
         scope.launch {
             snapshotFlow { spots { it.asking } to spots { it.working } }.collect { (asks, works) -> hear(asks, works) }
+        }
+        scope.launch {
+            snapshotFlow { held().let { all -> all.isNotEmpty() && all.none { it.ready } } }.collectLatest { lost ->
+                if (!lost) return@collectLatest watch()
+                delay(PATIENCE)
+                Bell.watch(false)
+            }
         }
     }
 
@@ -48,7 +59,13 @@ class Alerts(private val computers: Computers, private val scope: CoroutineScope
         }
     }
 
-    private fun watch() = Bell.watch((asking + busy).any { !it.wire.here })
+    // A computer that drops off keeps its last word, so its chats still count as working here.
+    private fun held() = computers.wires.filter { (it.working + it.asking).isNotEmpty() }
+
+    private fun watch() {
+        val held = held()
+        if (held.isEmpty()) Bell.watch(false) else if (held.any { it.ready }) Bell.watch(true)
+    }
 
     private fun ring(spot: Spot, text: String, asks: Boolean) {
         val (wire, id) = spot
