@@ -704,7 +704,7 @@ def tile(kind, base, accent, dark, x, y, w, h, round_):
     return ",".join(out)
 
 
-def standing(look, dark, x, y, w, h, round_, share=1.04, **how):
+def standing(look, dark, x, y, w, h, round_, share=1.04, lift=0, **how):
     """A card with the bot and its shadow."""
     size = min(w, h) * share
     left, top = x + (w - size) / 2, y + h * 0.53 - size * 0.58
@@ -712,8 +712,8 @@ def standing(look, dark, x, y, w, h, round_, share=1.04, **how):
                 dark, round(x, 1), round(y, 1), round(w, 1), round(h, 1), round_)
     under = mix(look["color"], "#14121c", 0.6)
     pen = Pen(round(left, 1), round(top, 1), round(size, 1))
-    pen.fill(under + "3d", oval(50, 93, 30, 3.6, 28))
-    return ",".join([back, *pen.out, bot_at(look, left, top, size, **how)])
+    pen.fill(under + "3d", oval(50, 93, 30 * (1 - lift), 3.6, 28))
+    return ",".join([back, *pen.out, bot_at(look, left, top - size * lift, size, **how)])
 
 
 # Asking the AI -------------------------------------------------------------------------
@@ -1235,14 +1235,212 @@ class Page:
         return y + 36
 
 
-def live():
-    page = Page()
+def live(page):
     try:
         for line in sys.stdin:
             print(page.frame(json.loads(line)), flush=True)
     finally:
         if page.asking:
             page.asking.stop()
+
+
+# Beside a chat ---------------------------------------------------------------------------
+# What the bot does is worked out first, as an Act. Only perform() knows how a bot is drawn.
+
+STEPS = {  # What the agent is doing, by the tool it runs: (act, words).
+    **dict.fromkeys(("read", "view", "ls", "glob", "grep", "find", "search", "file_search"),
+                    ("look", "Reading")),
+    **dict.fromkeys(("write", "edit", "patch", "apply_patch", "edit_patch"), ("make", "Writing")),
+    **dict.fromkeys(("bash", "shell", "kit"), ("make", "Running a command")),
+    **dict.fromkeys(("web_search", "web_fetch"), ("look", "On the web")),
+}
+SAYS = {"think": "Thinking", "ask": "Waits for your answer", "oops": "That step failed",
+        "done": "Done", "pet": "Likes that", "rest": "Ready", "sleep": "Asleep"}
+NAP, CHEER, FLINCH = 600, 6, 5  # Seconds
+
+
+def tail(path, most=256 * 1024):
+    with open(path, "rb") as file:
+        file.seek(max(path.stat().st_size - most, 0))
+        return file.read(most).decode("utf-8", "replace").splitlines()
+
+
+def running(pid):
+    if os.name == "nt":
+        return True  # There, asking would end it.
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def doing(chat, now):
+    """What the agent of a chat is doing, as (act, words). Read from the chat's own file, as the
+    app does for a chat that is open elsewhere, so a turn is never slowed down or changed."""
+    last = None
+    for line in reversed(tail(chat)):
+        try:
+            entry = json.loads(line)
+            said = entry.get("message") or {}
+            if said.get("role") in ("user", "assistant") and not said.get("injected"):
+                last = entry
+                break
+        except (ValueError, AttributeError):
+            continue  # The first line can be cut, and the last one half written.
+    if not last:
+        return "rest", ""
+    at = last.get("timestamp") or 0
+    ago = now - at / 1000
+    parts = [p for p in last["message"].get("content") or [] if isinstance(p, dict)]
+    calls = [str(p.get("name")) for p in parts if p.get("type") == "tool_use"]
+    if last["message"]["role"] == "assistant" and not calls:
+        act = "done" if ago < CHEER else "sleep" if ago > NAP else "rest"
+        return act, ""
+    # Not finished, unless the chat was closed or stopped halfway.
+    try:
+        holder = chat.with_suffix(".open-holder" if os.name == "nt" else ".open")
+        holder = json.loads(holder.read_text())
+        busy = at >= holder.get("started_ms", 0) and running(int(holder["pid"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        busy = False
+    if not busy or chat.with_suffix(".ended").exists():
+        return ("sleep" if ago > NAP else "rest"), ""
+    if any(name.startswith("ask") for name in calls):
+        return "ask", ""
+    if calls:
+        return STEPS.get(calls[-1], ("make", "Working"))
+    if ago < FLINCH and any(p.get("is_error") for p in parts):
+        return "oops", ""
+    return "think", ""
+
+
+class Act:
+    """How a bot holds itself at one moment. Nothing here depends on how bots are drawn.
+
+    gaze: where it looks, -1 to 1 to the right and down. shut: its eyes are closed.
+    lift: how far it is off the floor, in parts of its height. lean: to the right, in radians.
+    squash: how much wider and lower it is than at rest."""
+
+    def __init__(self, name, since, now, mouse, still=False):
+        self.name, self.gaze, self.shut = name, mouse, name == "sleep"
+        self.lift = self.lean = self.squash = 0.0
+        if still:
+            return
+        wave = lambda speed, size: size * math.sin(now * speed)
+        self.squash = wave(1 if self.shut else 2, 0.014)
+        self.shut = self.shut or now % 4.3 < 0.13
+        if name == "think":
+            self.gaze, self.lean = (wave(0.9, 0.7), -0.8), wave(0.9, 0.05)
+        elif name == "look":
+            self.gaze = (2 * (now * 0.7 % 1) - 1, 0.5)  # Along a line, and back to the next.
+        elif name == "make":
+            self.gaze, self.squash, self.lean = (0, 0.9), abs(wave(7, 0.045)), wave(3.5, 0.025)
+        elif name == "ask":
+            self.gaze, self.lean = (0, 0), wave(1.6, 0.07)
+            self.hop(now % 2.4, 0.07)
+        elif name == "oops":
+            fade = math.exp(-since * 2.5)
+            self.lean, self.squash = 0.16 * fade * math.sin(since * 26), 0.1 * fade
+            self.gaze = (0, 0.6)
+        elif name == "done" and since < 1.5:
+            self.hop(since % 0.5, 0.16)
+        elif name == "pet":
+            self.hop(since, 0.12)
+            self.lean, self.shut = wave(9, 0.05), True
+
+    def hop(self, since, high, long=0.42):
+        """Up and down again, a little flat when it lands."""
+        if since < long:
+            self.lift = high * math.sin(math.pi * since / long)
+            self.squash = -0.06 * math.sin(math.pi * since / long)
+        elif since < long + 0.16:
+            self.squash = 0.07 * math.sin(math.pi * (since - long) / 0.16)
+
+
+def perform(look, act, dark, x, y, w, h):
+    """Draws a bot while it does something. New characters go in here, and nowhere else."""
+    pose = (1 + act.squash, 1 - act.squash, act.lean)
+    return standing(look, dark, x, y, w, h, 14, lift=act.lift, gaze=act.gaze, shut=act.shut,
+                    pose=pose)
+
+
+class Beside(Page):
+    """One of the bots, next to a chat, doing what the chat does."""
+
+    def __init__(self):
+        super().__init__()
+        session = os.environ.get("GRAY_SESSION_ID") or ""
+        known = re.fullmatch(r"[A-Za-z0-9_-]+", session)
+        self.chat = HOME / "sessions" / f"{session}.jsonl" if known else None
+        self.act, self.words, self.began, self.petted, self.checked = "rest", "", 0, -9, -9
+        self.choice = BOTS / "beside.json"
+
+    def do(self, act):
+        if act[0] == "pet":
+            self.petted = self.now
+        elif act[0] == "next" and self.bots:
+            at = next((i for i, b in enumerate(self.bots) if b["id"] == self.on), -1)
+            self.on = self.bots[(at + act[1]) % len(self.bots)]["id"]
+            try:
+                write(self.choice, {"bot": self.on})
+            except OSError:
+                pass  # Then it is another one next time.
+        elif act[0] == "new":
+            super().do(act)
+
+    def read(self, force=False):
+        try:
+            self.on = json.loads(self.choice.read_text())["bot"]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        super().read(force)
+        if not self.bot() and self.bots:
+            self.on = self.bots[0]["id"]
+
+    def frame(self, ask):
+        self.now, self.still, self.dark = ask["time"], ask.get("still", False), ask["dark"]
+        wide, tall = ask["width"], ask["height"]
+        self.heard(ask.get("events", []))
+        if self.now - self.checked >= 0.5:
+            self.checked = self.now
+            self.read()
+            try:
+                act, words = doing(self.chat, time.time()) if self.chat else ("rest", "")
+            except OSError:
+                act, words = "rest", ""  # A new chat has no file yet.
+            if act != self.act:
+                self.act, self.began = act, self.now
+            self.words = words
+        self.out, self.hits = [], []
+        bot = self.bot()
+        if not bot:
+            self.write(wide / 2, tall / 2 - 44, 14, "No bots yet", "mute", "center")
+            self.button(wide / 2 - 60, tall / 2 - 10, 120, "Make one", ("new",), strong=True)
+            return f'{{"fps":2,"draw":[{",".join(self.out)}]}}'
+        petted = self.now - self.petted < 1.2
+        name, since = ("pet", self.now - self.petted) if petted else (self.act, self.now - self.began)
+        words = self.words if self.words and not petted else SAYS[name]
+        room = max(tall - 52, 40)
+        act = Act(name, since, self.now, self.gaze(wide / 2, room * 0.55), self.still)
+        self.out.append(perform(bot["look"], act, self.dark, 0, 0, wide, room))
+        self.hit(0, 0, wide, room, ("pet",))
+        if name == "sleep" and not self.still:
+            for i in range(3):
+                up = (self.now * 0.35 + i / 3) % 1
+                self.write(wide / 2 + room * 0.38 + up * 22, room * 0.32 - up * 44, 11 + up * 9, "z",
+                           f"text:{0.6 * math.sin(math.pi * up):.2f}")
+        self.write(wide / 2, room + 8, 14, short(bot["name"], wide - 90, 14), "text", "center")
+        self.write(wide / 2, room + 29, 12, words, "warn" if name in ("ask", "oops") else "mute", "center")
+        if len(self.bots) > 1:
+            for at, mark, step in ((0, "‹", -1), (wide - 34, "›", 1)):
+                over = self.hit(at, room + 8, 34, 34, ("next", step))
+                self.write(at + 17, room + 12, 20, mark, "text" if over else "mute", "center")
+        lively = name in ("think", "look", "make", "ask", "oops", "done", "pet")
+        fps = 1 if self.still else 30 if lively or ask.get("events") else 8
+        return f'{{"fps":{fps},"draw":[{",".join(self.out)}]}}'
 
 
 # What a chat can do ----------------------------------------------------------------------
@@ -1283,7 +1481,9 @@ MANIFEST = {
              bot=TEXT | {"description": "Its name or id"}, name=TEXT, job=TEXT, **LOOK),
     ],
     "pages": [{"id": "bots", "title": "My bots", "icon": "bot", "argv": ["page"],
-               "description": "Your bots, and how they look"}],
+               "description": "Your bots, and how they look"},
+              {"id": "beside", "title": "Bot", "icon": "bot", "place": "pane", "argv": ["beside"],
+               "description": "One of your bots, doing what the chat does"}],
 }
 
 
@@ -1350,6 +1550,10 @@ if __name__ == "__main__":
     elif words == ["page"]:
         print(json.dumps({"version": 1, "live": {"argv": ["live"], "fill": True}}))
     elif words == ["live"]:
-        live()
+        live(Page())
+    elif words == ["beside"]:
+        print(json.dumps({"version": 1, "live": {"argv": ["live", "beside"], "height": 300}}))
+    elif words == ["live", "beside"]:
+        live(Beside())
     else:
         serve()

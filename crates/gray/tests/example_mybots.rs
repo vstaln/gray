@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
 
@@ -20,8 +20,17 @@ struct Talk(Child, ChildStdin, BufReader<ChildStdout>, f64);
 
 impl Talk {
     fn start(home: &Path, words: &[&str]) -> Self {
+        Self::run(home, words, None)
+    }
+
+    fn beside(home: &Path, chat: &str) -> Self {
+        Self::run(home, &["live", "beside"], Some(chat))
+    }
+
+    fn run(home: &Path, words: &[&str], chat: Option<&str>) -> Self {
         let mut child = Command::new(PLUGIN)
             .args(words)
+            .env("GRAY_SESSION_ID", chat.unwrap_or_default())
             .env("GRAY_HOME", home)
             .env("GRAY_BIN", home.join("gray"))
             .stdin(Stdio::piped())
@@ -228,6 +237,67 @@ fn asking_the_ai_changes_the_look_and_a_bad_answer_does_not() {
 }
 
 #[test]
+fn a_bot_beside_a_chat_does_what_the_chat_does() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    Talk::start(home, &[]).call("bot_make", json!({"name": "Scout", "body": "ball"}));
+    fs::create_dir_all(home.join("sessions")).unwrap();
+    let file = home.join("sessions/chat-1.jsonl");
+    let now = || {
+        let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        since.unwrap().as_millis() as u64
+    };
+    let holder = |pid: u32| {
+        let held = json!({"pid": pid, "started_ms": now() - 3_600_000});
+        fs::write(home.join("sessions/chat-1.open"), held.to_string()).unwrap();
+    };
+    let mut lines = String::new();
+    let mut add = |role: &str, part: Value, ago: u64| {
+        let message = json!({"role": role, "content": [part]});
+        let entry = json!({"timestamp": now() - ago, "message": message});
+        lines += &format!("{entry}\n");
+        // A line that is still being written is not read.
+        fs::write(&file, format!("{lines}{{\"times")).unwrap();
+    };
+    let tool = |name: &str| json!({"type": "tool_use", "id": "1", "name": name, "args": {}});
+    let result = json!({"type": "tool_result", "id": "1", "content": "no", "is_error": true});
+    let words = json!({"type": "text", "text": "hi"});
+
+    let mut beside = Talk::beside(home, "chat-1");
+    let mut shows = |want: &str| {
+        let drawn = beside.frame(json!([]));
+        assert!(text(&drawn, "Scout").is_some());
+        assert!(text(&drawn, want).is_some(), "no {want:?}");
+    };
+    shows("Ready");
+    holder(std::process::id());
+    add("user", words.clone(), 0);
+    shows("Thinking");
+    add("assistant", tool("read"), 0);
+    shows("Reading");
+    add("user", result, 0);
+    shows("That step failed");
+    add("assistant", tool("ask_user"), 0);
+    shows("Waits for your answer");
+    add("assistant", tool("bash"), 0);
+    shows("Running a command");
+    // Gray was closed halfway.
+    holder(i32::MAX as u32);
+    shows("Ready");
+    holder(std::process::id());
+    add("assistant", words.clone(), 0);
+    shows("Done");
+    add("assistant", words, 700_000);
+    shows("Asleep");
+
+    beside.3 -= 0.9;
+    beside.frame(json!([{"mouse": "down", "x": 500, "y": 300, "button": "left"}]));
+    beside.3 -= 0.9;
+    let drawn = beside.frame(json!([]));
+    assert!(text(&drawn, "Likes that").is_some());
+}
+
+#[test]
 fn the_bots_plugin_installs_as_a_page() {
     let home = tempfile::tempdir().unwrap();
     let gray = |args: &[&str]| {
@@ -240,6 +310,7 @@ fn the_bots_plugin_installs_as_a_page() {
     gray(&["plugin", "install", "--yes", PLUGIN]);
     let manifest: Value = serde_json::from_str(&gray(&["mybots", "manifest"])).unwrap();
     assert_eq!(manifest["pages"][0]["title"], "My bots");
+    assert_eq!(manifest["pages"][1]["place"], "pane");
     assert_eq!(manifest["capabilities"], json!([]));
     let page: Value = serde_json::from_str(&gray(&["mybots", "page"])).unwrap();
     assert_eq!(page["live"]["fill"], true);

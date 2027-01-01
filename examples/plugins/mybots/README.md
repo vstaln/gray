@@ -34,6 +34,19 @@ Hermes and OpenClaw.
 What the AI draws is a list of simple shapes. The plugin checks each one and
 never runs anything the answer contains.
 
+## Beside a chat
+
+Open the side panel of a chat and choose **Bot**. One of your bots stands there and
+does what the chat does: it thinks, reads along a line, works, winces when a step
+fails, leans in when the agent asks you something, jumps when it is done and falls
+asleep after ten quiet minutes. It looks at the mouse, and likes a click. The arrows
+choose another bot.
+
+It reads the chat's own file, like the app does for a chat that is open in another
+window. It costs no tokens and can't slow a turn down. It shows what kind of step is
+running, not what is in the chat. A command that waits for your approval still
+shows as running.
+
 ## Where it is kept
 
 One folder for each bot, in `~/.gray/mybots/<id>/bot.json`:
