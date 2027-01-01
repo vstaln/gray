@@ -489,6 +489,9 @@ shown there. Each line on stdin then has that session in `"chat"`, and `null`
 when the page has the window to itself. `"open": ""` with `beside` gives the
 window back to the page, and so does its row in the sidebar.
 
+`"page": ["details", "42"]` in such an answer opens a page below this one, as a
+`page` in a row or a button does, with a way back.
+
 When the page is left, its stdin closes and it has half a second to exit. It is
 started again when its program changes on disk. If it exits, prints something else
 or takes over 5 seconds to answer, the page shows its last line of stderr and a
