@@ -97,6 +97,11 @@ impl Turn {
         self.text_sealed = true;
     }
 
+    pub fn take_back(&mut self) {
+        let unfinished = |i: &mut Item| matches!(i.kind, Kind::Text(_) | Kind::Thinking(_));
+        while self.items.pop_if(unfinished).is_some() {}
+    }
+
     pub fn say(&mut self, delta: &str) {
         let at = if self.text_sealed {
             self.items.len()

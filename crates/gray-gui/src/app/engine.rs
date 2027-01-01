@@ -348,6 +348,9 @@ impl Gray {
                     return;
                 }
                 let retry = row["kind"] == "provider_retry";
+                if retry && text.starts_with("Retrying (attempt ") && !text.contains('/') {
+                    conv.turn().take_back();
+                }
                 let text = match row["details"].as_str() {
                     Some(why) if retry && !why.trim().is_empty() => {
                         let why = retry_reason(why);
