@@ -70,7 +70,7 @@ Why this matters in practice:
 - **Native speed when extending:** Plugins like Desktop, Recall, Subagents, and Voice run as local binaries instead of stuffing hundreds of MCP schemas into every request.
 - **Model freedom:** Run the same lightweight harness across Claude, OpenAI/Codex, Gemini/Antigravity, Devin, OpenRouter, or local models via Ollama without rewriting your workflow.
 
-[Plugins](docs/plugins.md) · [Themes and keybindings](docs/customization.md) · [Security](SECURITY.md)
+[Plugins](docs/plugins.md) · [Themes and keybindings](docs/customization.md) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 **Safety:** Gray runs model-generated shell commands with your user privileges and no built-in sandbox. Use a container or VM for untrusted work.
 
