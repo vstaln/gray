@@ -411,56 +411,11 @@ impl Gray {
         match act {
             Act::Home if self.prefs.shows("inbox") => self.go_home(window, cx),
             Act::Home => {}
-            Act::Show(key) => match self.known(key).map(|c| c.session.clone()) {
-                Some(Some(id)) => return self.act(Act::Open(id), window, cx),
-                Some(None) => match self.side_of(key) {
-                    Some(side) => {
-                        self.home = false;
-                        self.settings = None;
-                        self.at = side;
-                        self.refocus(window, cx);
-                    }
-                    None => self.show(0, key, window, cx),
-                },
-                None => {
-                    if let Some(leaf) = self.leaf_of(key).cloned() {
-                        return self.show_leaf(leaf, window, cx);
-                    }
-                }
-            },
-            Act::Pane(id) => {
-                if id == "browser" && !plugins::owned(Owner::Browser) {
-                    return;
-                }
-                let mut open =
-                    !self.home && self.settings.is_none() && self.pane_view.pane == Some(id);
-                if id == "jobs" {
-                    open &= self.pane_view.jobs_side == self.at;
-                    self.pane_view.jobs_side = self.at;
-                }
-                self.home = false;
-                self.settings = None;
-                self.pane_view.pane = (!open).then_some(id);
-                self.unfollow(open);
-                self.files_view.review.pr.stale = true;
-                self.files_view.review.reading = None;
-                self.refresh_changes(cx);
-                self.refocus(window, cx);
-                if id == "browser" && !open {
-                    self.open_browser(window, cx);
-                }
-            }
-            Act::Visit(url) => {
-                if !plugins::owned(Owner::Browser) {
-                    return cx.open_url(&url);
-                }
-                self.home = false;
-                self.settings = None;
-                self.pane_view.pane = Some("browser");
-                self.refocus(window, cx);
-                let browser = self.open_browser(window, cx);
-                browser.update(cx, |browser, cx| browser.visit(url, window, cx));
-            }
+            Act::Show(key) => return self.show_tab(key, window, cx),
+            Act::Pane("browser") if !plugins::owned(Owner::Browser) => return,
+            Act::Pane(id) => self.toggle_pane(id, window, cx),
+            Act::Visit(url) if !plugins::owned(Owner::Browser) => return cx.open_url(&url),
+            Act::Visit(url) => self.visit_url(url, window, cx),
             Act::Page(id) => self.show_page(id, window, cx),
             Act::PagePane(id) => {
                 self.pages.pane = Some(id);
@@ -495,17 +450,7 @@ impl Gray {
             }
             Act::Keep(path) => self.keep_picture(path, cx),
             Act::Play(path) => self.play(path, window, cx),
-            Act::File(path) => {
-                let path = remote::placed(&self.conv().cwd, path);
-                if stage::plays(&path) {
-                    return self.play(path, window, cx);
-                }
-                self.home = false;
-                self.settings = None;
-                self.pane_view.pane = Some("file");
-                self.view_file(path, cx);
-                self.refocus(window, cx);
-            }
+            Act::File(path) => return self.open_file(path, window, cx),
             Act::Line(path, line) => {
                 self.act(Act::File(path), window, cx);
                 self.files_view.goto = Some(line);
@@ -525,31 +470,9 @@ impl Gray {
                 self.unfollow(true);
                 self.refocus(window, cx);
             }
-            Act::Beside(_) | Act::Below(_) | Act::BesideNew => {
-                let (from, way) = split.unwrap_or(match act {
-                    Act::Below(_) => (self.at, Way::Down),
-                    _ => (self.at, Way::Right),
-                });
-                self.home = false;
-                self.settings = None;
-                let id = match act {
-                    Act::Beside(id) | Act::Below(id) => Some(id),
-                    _ => None,
-                };
-                if let Some(side) = id.as_ref().and_then(|id| self.session_side(id)) {
-                    self.at = side;
-                    self.refocus(window, cx);
-                } else if let Some(side) = self.widen(from, way, window, cx) {
-                    let cwd = self.conv_at(from).cwd.clone();
-                    match id {
-                        Some(id) => self.show_session(side, &id, window, cx),
-                        None => self.open_blank(side, cwd, window, cx),
-                    }
-                    if self.talks[side].key == 0 {
-                        self.vacate(side);
-                    }
-                }
-            }
+            Act::Beside(id) => self.open_split(Some(id), Way::Right, split, window, cx),
+            Act::Below(id) => self.open_split(Some(id), Way::Down, split, window, cx),
+            Act::BesideNew => self.open_split(None, Way::Right, split, window, cx),
             Act::Split(way) => {
                 self.split = Some((self.at, way));
                 if self.pane_view.pane.take().is_some() {
@@ -566,58 +489,10 @@ impl Gray {
                 self.inspect_subagent(&run, window, cx)
             }
             Act::Subagent(run) => self.open_subagent(&run, window, cx),
-            Act::Main => {
-                if let Some(id) = self
-                    .main
-                    .clone()
-                    .filter(|id| self.of_session(id).is_some() || kept(id))
-                {
-                    return self.act(Act::Open(id), window, cx);
-                }
-                if let Some(key) = self.making.filter(|key| self.known(*key).is_some()) {
-                    return self.act(Act::Show(key), window, cx);
-                }
-                self.apart = true;
-                let cwd = reading_dir(&home());
-                self.show_new(0, cwd, window, cx);
-                self.making = Some(self.talks[0].key);
-            }
-            Act::New => {
-                self.apart = true;
-                let cwd = reading_dir(&worktree::project_of(&self.conv_at(0).cwd));
-                let cwd = self.new_folder(cwd);
-                self.show_new(0, cwd, window, cx);
-                self.find_folder(window, cx);
-            }
-            Act::Open(id) => {
-                self.trail.truncate(self.place + 1);
-                for next in self
-                    .conv_at(0)
-                    .session
-                    .clone()
-                    .into_iter()
-                    .chain([id.clone()])
-                {
-                    if self.trail.last() != Some(&next) {
-                        self.trail.push(next);
-                    }
-                }
-                self.place = self.trail.len() - 1;
-                self.show_session(0, &id, window, cx)
-            }
-            Act::Go(by) => {
-                if let Some(to) = self.onward(by) {
-                    if let Some(here) = self.conv_at(0).session.clone()
-                        && self.trail.get(self.place) != Some(&here)
-                    {
-                        self.trail.truncate(self.place + 1);
-                        self.trail.push(here);
-                    }
-                    self.place = to;
-                    let id = self.trail[to].clone();
-                    self.show_session(0, &id, window, cx)
-                }
-            }
+            Act::Main => return self.open_main(window, cx),
+            Act::New => self.start_chat(window, cx),
+            Act::Open(id) => self.open_chat(id, window, cx),
+            Act::Go(by) => self.follow_trail(by, window, cx),
             Act::Isolate => {
                 let key = self.talks[0].key;
                 if let Some(conv) = self.by_key(key) {
@@ -625,65 +500,8 @@ impl Gray {
                 }
                 cx.notify();
             }
-            Act::Branch(name, create) => {
-                if self.branch.as_ref() == Some(&name) {
-                    return;
-                }
-                let cwd = self.conv_at(0).cwd.clone();
-                if self.convs.iter().any(|c| c.running && c.cwd == cwd) {
-                    window.push_notification(
-                        Notification::new()
-                            .message("A chat is working in this folder. Switch when it is done.")
-                            .with_type(NotificationType::Warning),
-                        cx,
-                    );
-                    return;
-                }
-                let task = cx
-                    .background_executor()
-                    .spawn(async move { git::switch(&cwd, &name, create) });
-                cx.spawn_in(window, async move |this, cx| {
-                    let done = task.await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        if let Err(e) = done {
-                            window.push_notification(
-                                Notification::new()
-                                    .message(e)
-                                    .with_type(NotificationType::Error),
-                                cx,
-                            );
-                        }
-                        this.refresh_changes(cx);
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
-            Act::Folder(cwd) => {
-                self.moved_to(&cwd);
-                if !self.conv().blank() {
-                    self.open_blank(self.at, cwd, window, cx);
-                    return self.sync(cx);
-                }
-                let side = self.at;
-                let conv = self.conv_mut();
-                let old = conv.slot();
-                conv.release();
-                conv.session = None;
-                if remote::machine(&conv.cwd) != remote::machine(&cwd) {
-                    conv.model.clear();
-                    conv.provider.clear();
-                    conv.effort.clear();
-                    conv.account = Value::Null;
-                }
-                conv.cwd = cwd;
-                conv.trouble = None;
-                self.redraft(old, String::new(), cx);
-                self.remember(side, cx);
-                self.refresh_changes(cx);
-                self.save_window(cx);
-                self.reread(key, cx);
-            }
+            Act::Branch(name, create) => return self.switch_branch(name, create, window, cx),
+            Act::Folder(cwd) => return self.switch_folder(key, cwd, window, cx),
             Act::Browse => self.browse(true, window, cx),
             Act::BrowseExtra => self.browse_extra(false, window, cx),
             Act::BrowseMove => self.browse_extra(true, window, cx),
@@ -729,23 +547,9 @@ impl Gray {
                 window,
                 cx,
             ),
-            Act::Fast(on) => {
-                let row = json!({"type": "set_model", "fast": on});
-                if self.send(key, "set_model", row, window, cx)
-                    && let Some(conv) = self.by_key(key)
-                {
-                    conv.fast = on;
-                }
-            }
+            Act::Fast(on) => self.set_fast(key, on, window, cx),
             Act::Pick(kind) => return self.open_picker(kind, window, cx),
-            Act::Sidebar => {
-                if window.viewport_size().width < px(NARROW) {
-                    self.pane_view.drawer = !self.pane_view.drawer;
-                } else {
-                    self.sidebar_view.sidebar = !self.sidebar_view.sidebar;
-                    self.save_window(cx);
-                }
-            }
+            Act::Sidebar => self.toggle_sidebar(window, cx),
             Act::Zen => {
                 self.zen = !self.zen;
                 cx.notify();
@@ -754,133 +558,17 @@ impl Gray {
                 self.apart = true;
                 return self.act(Act::Open(id), window, cx);
             }
-            Act::CloseTab(key) => {
-                let Some(at) = self.tabs.iter().position(|k| *k == key) else {
-                    return;
-                };
-                let front = self.front();
-                self.tabs.remove(at);
-                self.unpark(key);
-                let near = self.tabs.get(at).or(self.tabs.last()).copied();
-                if let Some(leaf) = self.leaf_of(key).cloned() {
-                    self.drop_leaf(&leaf);
-                    if let Some(near) = near.filter(|_| front == key) {
-                        self.act(Act::Show(near), window, cx);
-                    }
-                    return self.save_window(cx);
-                }
-                let session = self.by_key(key).and_then(|conv| {
-                    conv.drawer = None;
-                    conv.session.clone()
-                });
-                if let Some(id) = session {
-                    self.closed.retain(|c| *c != id);
-                    self.closed.push(id);
-                }
-                if let Some(side) = self.side_of(key).filter(|_| self.grid.many()) {
-                    self.close_side(side, window, cx);
-                    if front == key {
-                        return self.save_window(cx);
-                    }
-                } else if self.talks[0].key == key {
-                    let (left, right) = self.tabs.split_at(at);
-                    let next = (right.iter().chain(left.iter().rev()).copied())
-                        .find(|k| self.known(*k).is_some());
-                    self.at = 0;
-                    match next {
-                        Some(next) => self.act(Act::Show(next), window, cx),
-                        None => {
-                            self.apart = true;
-                            let cwd = self.conv_at(0).cwd.clone();
-                            self.show_new(0, cwd, window, cx);
-                        }
-                    }
-                }
-                let then = if front == key { near } else { Some(front) };
-                if let Some(then) = then.filter(|k| self.leaf_of(*k).is_some()) {
-                    self.act(Act::Show(then), window, cx);
-                }
-                self.save_window(cx);
-            }
-            Act::CloseOtherTabs(keep) => {
-                if !self.tabs.contains(&keep) {
-                    return;
-                }
-                let others: Vec<usize> = self.tabs.iter().copied().filter(|k| *k != keep).collect();
-                for other in others {
-                    let session = self.by_key(other).and_then(|conv| {
-                        conv.drawer = None;
-                        conv.session.clone()
-                    });
-                    if let Some(id) = session {
-                        self.closed.retain(|c| *c != id);
-                        self.closed.push(id);
-                    }
-                }
-                self.tabs.retain(|k| *k == keep);
-                self.parked.clear();
-                self.leaves.retain(|l| l.0 == keep);
-                if self.front() != keep || self.talks[0].key != keep {
-                    if let Some(side) = self.side_of(keep) {
-                        self.close_side(side, window, cx);
-                    }
-                    self.at = 0;
-                    self.act(Act::Show(keep), window, cx);
-                }
-                self.save_window(cx);
-            }
+            Act::CloseTab(key) => return self.close_tab(key, window, cx),
+            Act::CloseOtherTabs(keep) => return self.close_other_tabs(keep, window, cx),
             Act::Jump(turn) => {
                 if let Some(item_ix) = self.turn_start(turn) {
                     self.scroll_row(item_ix);
                 }
             }
-            Act::Rename(id) => {
-                let title = self.sessions.iter().find(|s| s.id == id);
-                let title = title.map(|s| s.title.clone()).unwrap_or_default();
-                let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
-                let heard = cx.subscribe_in(
-                    &input,
-                    window,
-                    |this, _, ev: &InputEvent, window, cx| match ev {
-                        InputEvent::PressEnter { .. } => this.act(Act::Renamed, window, cx),
-                        InputEvent::Blur => this.act(Act::Renamed, window, cx),
-                        _ => {}
-                    },
-                );
-                self.sidebar_view.renaming = Some((id, input.clone(), heard));
-                cx.spawn_in(window, async move |_, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(60))
-                        .await;
-                    let _ = cx.update(|window, cx| {
-                        input.update(cx, |input, cx| {
-                            input.focus(window, cx);
-                            let end = input.value().len();
-                            input.set_selected_range(0..end, cx);
-                        })
-                    });
-                })
-                .detach();
-            }
-            Act::Renamed => {
-                if let Some((id, input, _)) = self.sidebar_view.renaming.take() {
-                    let said = input.read(cx).value().to_string();
-                    if !self.rename_far(&id, &said, window, cx) {
-                        self.rename(&id, &said, window, cx);
-                    }
-                    self.refocus(window, cx);
-                }
-            }
+            Act::Rename(id) => self.begin_rename(id, window, cx),
+            Act::Renamed => self.finish_rename(window, cx),
             Act::Aside(job, id) => return self.aside(id, job, window, cx),
-            Act::Archive(id) => {
-                let back = self.archived.remove(&id);
-                if !back {
-                    self.snoozed.remove(&id);
-                    self.archived.insert(id);
-                }
-                flash::show(if back { "Restored" } else { "Archived" }, cx);
-                self.save_window(cx);
-            }
+            Act::Archive(id) => self.toggle_archive(id, cx),
             Act::RemoveWorktree(id) => self.remove_worktree(&id, window, cx),
             Act::Archived => {
                 self.sidebar_view.show_archived = !self.sidebar_view.show_archived;
@@ -898,15 +586,7 @@ impl Gray {
                 self.pane_view.drawer = window.viewport_size().width < px(NARROW);
                 self.sidebar_view.sidebar = true;
             }
-            Act::Pin(id) => {
-                match self.sidebar_view.pinned.iter().position(|p| *p == id) {
-                    Some(at) => {
-                        self.sidebar_view.pinned.remove(at);
-                    }
-                    None => self.sidebar_view.pinned.push(id),
-                }
-                self.save_window(cx);
-            }
+            Act::Pin(id) => self.toggle_pin(id, cx),
             Act::Settings => {
                 let act = match self.settings {
                     None | Some(Tab::Plugins) => Act::Tab(self.settled),
@@ -915,73 +595,19 @@ impl Gray {
                 return self.act(act, window, cx);
             }
             Act::Shut => return self.shut(window, cx),
-            Act::Plugin(name) => {
-                let plugin = self.plugin_page.plugins.iter().find(|p| p.name == name);
-                let title = plugin.map_or(name.clone(), |p| p.title.clone());
-                self.plugin_page
-                    .finder
-                    .update(cx, |i, cx| i.set_value(title, window, cx));
-                self.shelf = false;
-                self.plugin_page.optioned = BTreeSet::from([name]);
-                self.act(Act::Tab(Tab::Plugins), window, cx);
-            }
+            Act::Plugin(name) => self.show_plugin(name, window, cx),
             Act::Account(what) => self.account(what, window, cx),
             Act::Fallback(what) => self.change_fallbacks(what, cx),
-            Act::Tab(tab) => {
-                if tab == Tab::Spend && !plugins::owned(Owner::Spend) {
-                    return;
-                }
-                self.settings = Some(tab);
-                if matches!(tab, Tab::Accounts | Tab::Plugins) {
-                    self.load_accounts(cx);
-                }
-                if tab == Tab::Accounts {
-                    self.load_fallbacks(cx);
-                }
-                if tab == Tab::Spend {
-                    self.load_spend(cx);
-                }
-                self.refocus(window, cx);
-            }
-            Act::Set(at, value) => {
-                self.save(&at, value, window, cx);
-                if at == ["art"] || at == ["art_every"] {
-                    crate::look::pictures::turned();
-                }
-                if at == ["isolate"] {
-                    let on = self.prefs.flag(&["isolate"], false);
-                    for conv in self.convs.iter_mut().filter(|c| c.blank()) {
-                        conv.isolate = on && worktree::of(&conv.cwd).is_none();
-                    }
-                }
-            }
+            Act::Tab(Tab::Spend) if !plugins::owned(Owner::Spend) => return,
+            Act::Tab(tab) => self.open_settings_tab(tab, window, cx),
+            Act::Set(at, value) => self.change_setting(at, value, window, cx),
             Act::Wear(id, dark) => self.wear(&id, dark, window, cx),
             Act::Theme(what) => self.themed(what, window, cx),
-            Act::Basic(key, on) => {
-                if let Err(e) = basics::save(key, on) {
-                    complain(e, window, cx);
-                } else if key == "intro" {
-                    self.intro.play_intro = on && plugins::owned(Owner::Intro);
-                    if !self.intro.play_intro {
-                        self.intro.intro_done = true;
-                    }
-                }
-            }
+            Act::Basic(key, on) => self.set_basic(key, on, window, cx),
             Act::Look(name) => {
                 self.save(&["look"], name.map(|n| json!(n)), window, cx);
             }
-            Act::SaveLook => {
-                let name = self.look_name.read(cx).value().trim().to_string();
-                match self.prefs.clone().save_look(&name) {
-                    Ok(()) => {
-                        self.look_name
-                            .update(cx, |i, cx| i.set_value("", window, cx));
-                        self.reload(window, cx);
-                        flash::show("Saved", cx);
-                    }
-                    Err(e) => complain(e, window, cx),
-                }
-            }
+            Act::SaveLook => self.save_named_look(window, cx),
             Act::Clear => match self.prefs.clone().clear() {
                 Ok(()) => self.reload(window, cx),
                 Err(e) => complain(e, window, cx),
@@ -992,13 +618,7 @@ impl Gray {
                 self.refocus(window, cx);
             }
             Act::Unset(id) => self.save(&["keys", &id], None, window, cx),
-            Act::Options(name) => {
-                if !self.plugin_page.optioned.remove(&name) {
-                    self.load_parts(&name, window, cx);
-                    self.plugin_page.optioned.insert(name);
-                }
-                cx.notify();
-            }
+            Act::Options(name) => self.toggle_plugin_options(name, window, cx),
             Act::Change(verb, name) => self.change_plugin(verb, name, window, cx),
             Act::Shelf(on) => {
                 self.shelf = on;
@@ -1020,24 +640,7 @@ impl Gray {
             Act::Stop if self.stoppable_elsewhere(self.at) => {
                 self.stop_elsewhere(self.at, window, cx)
             }
-            Act::Stop => {
-                let conv = self.conv_mut();
-                if conv.ready {
-                    let sent = (0..conv.queued.len()).collect::<Vec<_>>();
-                    conv.recall(&sent, Back::Edit);
-                    conv.halting = conv.running;
-                    conv.jumping = false;
-                    let (sent, unsent) = std::mem::take(&mut conv.queued)
-                        .into_iter()
-                        .partition(|p| p.sent);
-                    conv.queued = sent;
-                    conv.post("interrupt", json!({"type": "interrupt"}));
-                    self.put_back(key, unsent, window, cx);
-                } else if conv.engine.is_some() {
-                    self.lost(key, String::new(), window, cx);
-                    self.conv_mut().trouble = None;
-                }
-            }
+            Act::Stop => self.stop_chat(key, window, cx),
             Act::StopSubagents(_) => {}
             Act::Background => {
                 self.conv_mut()
@@ -1068,6 +671,483 @@ impl Gray {
             Act::Undo(t, i) => self.undo_to(self.at, (t, i), window, cx),
         }
         self.sync(cx);
+    }
+
+    fn show_tab(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) {
+        match self.known(key).map(|c| c.session.clone()) {
+            Some(Some(id)) => return self.act(Act::Open(id), window, cx),
+            Some(None) => match self.side_of(key) {
+                Some(side) => {
+                    self.home = false;
+                    self.settings = None;
+                    self.at = side;
+                    self.refocus(window, cx);
+                }
+                None => self.show(0, key, window, cx),
+            },
+            None => {
+                if let Some(leaf) = self.leaf_of(key).cloned() {
+                    return self.show_leaf(leaf, window, cx);
+                }
+            }
+        }
+        self.sync(cx);
+    }
+
+    fn toggle_pane(&mut self, id: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut open = !self.home && self.settings.is_none() && self.pane_view.pane == Some(id);
+        if id == "jobs" {
+            open &= self.pane_view.jobs_side == self.at;
+            self.pane_view.jobs_side = self.at;
+        }
+        self.home = false;
+        self.settings = None;
+        self.pane_view.pane = (!open).then_some(id);
+        self.unfollow(open);
+        self.files_view.review.pr.stale = true;
+        self.files_view.review.reading = None;
+        self.refresh_changes(cx);
+        self.refocus(window, cx);
+        if id == "browser" && !open {
+            self.open_browser(window, cx);
+        }
+    }
+
+    fn visit_url(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.home = false;
+        self.settings = None;
+        self.pane_view.pane = Some("browser");
+        self.refocus(window, cx);
+        let browser = self.open_browser(window, cx);
+        browser.update(cx, |browser, cx| browser.visit(url, window, cx));
+    }
+
+    fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let path = remote::placed(&self.conv().cwd, path);
+        if stage::plays(&path) {
+            return self.play(path, window, cx);
+        }
+        self.home = false;
+        self.settings = None;
+        self.pane_view.pane = Some("file");
+        self.view_file(path, cx);
+        self.refocus(window, cx);
+        self.sync(cx);
+    }
+
+    fn open_split(
+        &mut self,
+        id: Option<String>,
+        way: Way,
+        split: Option<(usize, Way)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (from, way) = split.unwrap_or((self.at, way));
+        self.home = false;
+        self.settings = None;
+        if let Some(side) = id.as_ref().and_then(|id| self.session_side(id)) {
+            self.at = side;
+            self.refocus(window, cx);
+        } else if let Some(side) = self.widen(from, way, window, cx) {
+            let cwd = self.conv_at(from).cwd.clone();
+            match id {
+                Some(id) => self.show_session(side, &id, window, cx),
+                None => self.open_blank(side, cwd, window, cx),
+            }
+            if self.talks[side].key == 0 {
+                self.vacate(side);
+            }
+        }
+    }
+
+    fn open_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self
+            .main
+            .clone()
+            .filter(|id| self.of_session(id).is_some() || kept(id))
+        {
+            return self.act(Act::Open(id), window, cx);
+        }
+        if let Some(key) = self.making.filter(|key| self.known(*key).is_some()) {
+            return self.act(Act::Show(key), window, cx);
+        }
+        self.apart = true;
+        let cwd = reading_dir(&home());
+        self.show_new(0, cwd, window, cx);
+        self.making = Some(self.talks[0].key);
+        self.sync(cx);
+    }
+
+    fn start_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apart = true;
+        let cwd = reading_dir(&worktree::project_of(&self.conv_at(0).cwd));
+        let cwd = self.new_folder(cwd);
+        self.show_new(0, cwd, window, cx);
+        self.find_folder(window, cx);
+    }
+
+    fn open_chat(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.trail.truncate(self.place + 1);
+        for next in self
+            .conv_at(0)
+            .session
+            .clone()
+            .into_iter()
+            .chain([id.clone()])
+        {
+            if self.trail.last() != Some(&next) {
+                self.trail.push(next);
+            }
+        }
+        self.place = self.trail.len() - 1;
+        self.show_session(0, &id, window, cx)
+    }
+
+    fn follow_trail(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(to) = self.onward(by) {
+            if let Some(here) = self.conv_at(0).session.clone()
+                && self.trail.get(self.place) != Some(&here)
+            {
+                self.trail.truncate(self.place + 1);
+                self.trail.push(here);
+            }
+            self.place = to;
+            let id = self.trail[to].clone();
+            self.show_session(0, &id, window, cx)
+        }
+    }
+
+    fn switch_branch(
+        &mut self,
+        name: String,
+        create: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.branch.as_ref() == Some(&name) {
+            return;
+        }
+        let cwd = self.conv_at(0).cwd.clone();
+        if self.convs.iter().any(|c| c.running && c.cwd == cwd) {
+            window.push_notification(
+                Notification::new()
+                    .message("A chat is working in this folder. Switch when it is done.")
+                    .with_type(NotificationType::Warning),
+                cx,
+            );
+            return;
+        }
+        let task = cx
+            .background_executor()
+            .spawn(async move { git::switch(&cwd, &name, create) });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(e) = done {
+                    window.push_notification(
+                        Notification::new()
+                            .message(e)
+                            .with_type(NotificationType::Error),
+                        cx,
+                    );
+                }
+                this.refresh_changes(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        self.sync(cx);
+    }
+
+    fn switch_folder(
+        &mut self,
+        key: usize,
+        cwd: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.moved_to(&cwd);
+        if !self.conv().blank() {
+            self.open_blank(self.at, cwd, window, cx);
+            return self.sync(cx);
+        }
+        let side = self.at;
+        let conv = self.conv_mut();
+        let old = conv.slot();
+        conv.release();
+        conv.session = None;
+        if remote::machine(&conv.cwd) != remote::machine(&cwd) {
+            conv.model.clear();
+            conv.provider.clear();
+            conv.effort.clear();
+            conv.account = Value::Null;
+        }
+        conv.cwd = cwd;
+        conv.trouble = None;
+        self.redraft(old, String::new(), cx);
+        self.remember(side, cx);
+        self.refresh_changes(cx);
+        self.save_window(cx);
+        self.reread(key, cx);
+        self.sync(cx);
+    }
+
+    fn set_fast(&mut self, key: usize, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let row = json!({"type": "set_model", "fast": on});
+        if self.send(key, "set_model", row, window, cx)
+            && let Some(conv) = self.by_key(key)
+        {
+            conv.fast = on;
+        }
+    }
+
+    fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.viewport_size().width < px(NARROW) {
+            self.pane_view.drawer = !self.pane_view.drawer;
+        } else {
+            self.sidebar_view.sidebar = !self.sidebar_view.sidebar;
+            self.save_window(cx);
+        }
+    }
+
+    fn close_tab(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.tabs.iter().position(|k| *k == key) else {
+            return;
+        };
+        let front = self.front();
+        self.tabs.remove(at);
+        self.unpark(key);
+        let near = self.tabs.get(at).or(self.tabs.last()).copied();
+        if let Some(leaf) = self.leaf_of(key).cloned() {
+            self.drop_leaf(&leaf);
+            if let Some(near) = near.filter(|_| front == key) {
+                self.act(Act::Show(near), window, cx);
+            }
+            return self.save_window(cx);
+        }
+        let session = self.by_key(key).and_then(|conv| {
+            conv.drawer = None;
+            conv.session.clone()
+        });
+        if let Some(id) = session {
+            self.closed.retain(|c| *c != id);
+            self.closed.push(id);
+        }
+        if let Some(side) = self.side_of(key).filter(|_| self.grid.many()) {
+            self.close_side(side, window, cx);
+            if front == key {
+                return self.save_window(cx);
+            }
+        } else if self.talks[0].key == key {
+            let (left, right) = self.tabs.split_at(at);
+            let next =
+                (right.iter().chain(left.iter().rev()).copied()).find(|k| self.known(*k).is_some());
+            self.at = 0;
+            match next {
+                Some(next) => self.act(Act::Show(next), window, cx),
+                None => {
+                    self.apart = true;
+                    let cwd = self.conv_at(0).cwd.clone();
+                    self.show_new(0, cwd, window, cx);
+                }
+            }
+        }
+        let then = if front == key { near } else { Some(front) };
+        if let Some(then) = then.filter(|k| self.leaf_of(*k).is_some()) {
+            self.act(Act::Show(then), window, cx);
+        }
+        self.save_window(cx);
+        self.sync(cx);
+    }
+
+    fn close_other_tabs(&mut self, keep: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.tabs.contains(&keep) {
+            return;
+        }
+        let others: Vec<usize> = self.tabs.iter().copied().filter(|k| *k != keep).collect();
+        for other in others {
+            let session = self.by_key(other).and_then(|conv| {
+                conv.drawer = None;
+                conv.session.clone()
+            });
+            if let Some(id) = session {
+                self.closed.retain(|c| *c != id);
+                self.closed.push(id);
+            }
+        }
+        self.tabs.retain(|k| *k == keep);
+        self.parked.clear();
+        self.leaves.retain(|l| l.0 == keep);
+        if self.front() != keep || self.talks[0].key != keep {
+            if let Some(side) = self.side_of(keep) {
+                self.close_side(side, window, cx);
+            }
+            self.at = 0;
+            self.act(Act::Show(keep), window, cx);
+        }
+        self.save_window(cx);
+        self.sync(cx);
+    }
+
+    fn begin_rename(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let title = self.sessions.iter().find(|s| s.id == id);
+        let title = title.map(|s| s.title.clone()).unwrap_or_default();
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
+        let heard = cx.subscribe_in(
+            &input,
+            window,
+            |this, _, ev: &InputEvent, window, cx| match ev {
+                InputEvent::PressEnter { .. } => this.act(Act::Renamed, window, cx),
+                InputEvent::Blur => this.act(Act::Renamed, window, cx),
+                _ => {}
+            },
+        );
+        self.sidebar_view.renaming = Some((id, input.clone(), heard));
+        cx.spawn_in(window, async move |_, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(60))
+                .await;
+            let _ = cx.update(|window, cx| {
+                input.update(cx, |input, cx| {
+                    input.focus(window, cx);
+                    let end = input.value().len();
+                    input.set_selected_range(0..end, cx);
+                })
+            });
+        })
+        .detach();
+    }
+
+    fn finish_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((id, input, _)) = self.sidebar_view.renaming.take() {
+            let said = input.read(cx).value().to_string();
+            if !self.rename_far(&id, &said, window, cx) {
+                self.rename(&id, &said, window, cx);
+            }
+            self.refocus(window, cx);
+        }
+    }
+
+    fn toggle_archive(&mut self, id: String, cx: &mut Context<Self>) {
+        let back = self.archived.remove(&id);
+        if !back {
+            self.snoozed.remove(&id);
+            self.archived.insert(id);
+        }
+        flash::show(if back { "Restored" } else { "Archived" }, cx);
+        self.save_window(cx);
+    }
+
+    fn toggle_pin(&mut self, id: String, cx: &mut Context<Self>) {
+        match self.sidebar_view.pinned.iter().position(|p| *p == id) {
+            Some(at) => {
+                self.sidebar_view.pinned.remove(at);
+            }
+            None => self.sidebar_view.pinned.push(id),
+        }
+        self.save_window(cx);
+    }
+
+    fn show_plugin(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let plugin = self.plugin_page.plugins.iter().find(|p| p.name == name);
+        let title = plugin.map_or(name.clone(), |p| p.title.clone());
+        self.plugin_page
+            .finder
+            .update(cx, |i, cx| i.set_value(title, window, cx));
+        self.shelf = false;
+        self.plugin_page.optioned = BTreeSet::from([name]);
+        self.act(Act::Tab(Tab::Plugins), window, cx);
+    }
+
+    fn open_settings_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        self.settings = Some(tab);
+        if matches!(tab, Tab::Accounts | Tab::Plugins) {
+            self.load_accounts(cx);
+        }
+        if tab == Tab::Accounts {
+            self.load_fallbacks(cx);
+        }
+        if tab == Tab::Spend {
+            self.load_spend(cx);
+        }
+        self.refocus(window, cx);
+    }
+
+    fn change_setting(
+        &mut self,
+        at: Vec<&'static str>,
+        value: Option<Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.save(&at, value, window, cx);
+        if at == ["art"] || at == ["art_every"] {
+            crate::look::pictures::turned();
+        }
+        if at == ["isolate"] {
+            let on = self.prefs.flag(&["isolate"], false);
+            for conv in self.convs.iter_mut().filter(|c| c.blank()) {
+                conv.isolate = on && worktree::of(&conv.cwd).is_none();
+            }
+        }
+    }
+
+    fn set_basic(
+        &mut self,
+        key: &'static str,
+        on: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(e) = basics::save(key, on) {
+            complain(e, window, cx);
+        } else if key == "intro" {
+            self.intro.play_intro = on && plugins::owned(Owner::Intro);
+            if !self.intro.play_intro {
+                self.intro.intro_done = true;
+            }
+        }
+    }
+
+    fn save_named_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.look_name.read(cx).value().trim().to_string();
+        match self.prefs.clone().save_look(&name) {
+            Ok(()) => {
+                self.look_name
+                    .update(cx, |i, cx| i.set_value("", window, cx));
+                self.reload(window, cx);
+                flash::show("Saved", cx);
+            }
+            Err(e) => complain(e, window, cx),
+        }
+    }
+
+    fn toggle_plugin_options(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.plugin_page.optioned.remove(&name) {
+            self.load_parts(&name, window, cx);
+            self.plugin_page.optioned.insert(name);
+        }
+        cx.notify();
+    }
+
+    fn stop_chat(&mut self, key: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let conv = self.conv_mut();
+        if conv.ready {
+            let sent = (0..conv.queued.len()).collect::<Vec<_>>();
+            conv.recall(&sent, Back::Edit);
+            conv.halting = conv.running;
+            conv.jumping = false;
+            let (sent, unsent) = std::mem::take(&mut conv.queued)
+                .into_iter()
+                .partition(|p| p.sent);
+            conv.queued = sent;
+            conv.post("interrupt", json!({"type": "interrupt"}));
+            self.put_back(key, unsent, window, cx);
+        } else if conv.engine.is_some() {
+            self.lost(key, String::new(), window, cx);
+            self.conv_mut().trouble = None;
+        }
     }
 
     pub fn unfolded(&self, side: usize, t: usize, i: usize) -> bool {
