@@ -7,7 +7,7 @@ pub const REDACTION_SECRET: &str = "secret";
 
 const PATH_PLACEHOLDER: &str = "<path>";
 
-const SLASH_COMMANDS: &[&str] = &["/models"];
+const SLASH_COMMANDS: &[&str] = &["/compact", "/models", "/new"];
 
 pub const REDACTED: &str = "<redacted>";
 
