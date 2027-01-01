@@ -1097,6 +1097,8 @@ impl Gray {
                 parts: HashMap::new(),
                 offers: Vec::new(),
                 confirm: None,
+                details: None,
+                scroll: ScrollHandle::new(),
                 finder,
             },
             settings: None,

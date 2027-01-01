@@ -18,7 +18,7 @@ use crate::config::prefs::{
     TEXT_SIZE, WIDTHS, ZOOM, group, label, looks, number,
 };
 use crate::extend::pages;
-use crate::extend::plugins::{self, Field, Offer, Owner};
+use crate::extend::plugins::{self, Details, Field, Offer, Owner};
 use crate::extend::views::{self, Place};
 use crate::look::gallery::miniature;
 use crate::look::theme::{Ink, Mode, Skin, hex, ink, titled};
@@ -1079,7 +1079,7 @@ impl Gray {
                     .flex_grow(1.)
                     .flex_basis(px(480.))
                     .h(px(310.))
-                    .child(cast::picture(&offer.name, cast::LEAD, cx)),
+                    .child(self.opens(&offer.name, cast::LEAD, cx)),
             )
             .child(
                 v_flex()
@@ -1097,8 +1097,25 @@ impl Gray {
             )
     }
 
+    fn opens(&self, name: &str, size: [u32; 2], cx: &mut Context<Self>) -> Stateful<Div> {
+        let ring = cx.theme().ring;
+        let act = Act::Details(Some(name.to_string()));
+        div()
+            .id(SharedString::from(format!("details-{name}")))
+            .size_full()
+            .focus_visible(|s| s.border_2().border_color(ring))
+            .tab_index(0)
+            .cursor_pointer()
+            .child(cast::picture(name, size, cx))
+            .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
+    }
+
     fn offer_card(&self, offer: &Offer, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let act = Act::Details(Some(offer.name.clone()));
         let title = div()
+            .id(SharedString::from(format!("title-{}", offer.name)))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
             .flex_1()
             .min_w_0()
             .truncate()
@@ -1110,7 +1127,7 @@ impl Gray {
             .child(
                 div()
                     .h(px(220.))
-                    .child(cast::picture(&offer.name, cast::CARD, cx)),
+                    .child(self.opens(&offer.name, cast::CARD, cx)),
             )
             .child(
                 h_flex()
@@ -1161,6 +1178,135 @@ impl Gray {
                 .children(cards)
                 .children([slot(), slot()]),
         )
+    }
+
+    fn plugin_details(&self, of: &Details, ink: &Ink, cx: &mut Context<Self>) -> Div {
+        let Some(offer) = self.plugin_page.offers.iter().find(|o| o.name == of.name) else {
+            return nothing("No plugins found", ink);
+        };
+        let own = |p: &&plugins::Plugin| plugins::covers(&p.name, &of.name);
+        let end = match self.plugin_page.plugins.iter().find(own) {
+            Some(own) if !self.plugin_page.busy.contains(&of.name) => {
+                let act = Act::Plugin(own.name.clone());
+                Button::new("manage-plugin")
+                    .label("Manage")
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)),
+                    )
+                    .into_any_element()
+            }
+            _ => self.offer_end(offer, ink, cx),
+        };
+        let heading = v_flex()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .text_size(ink.size(30.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(offer.title.clone()),
+            )
+            .child(offer.summary.clone());
+        let fact = |name: &'static str, said: AnyElement| {
+            v_flex()
+                .pb(ink.gap(14.))
+                .child(
+                    div()
+                        .text_size(ink.size(13.))
+                        .text_color(ink.mute)
+                        .child(name),
+                )
+                .child(said)
+        };
+        let text = |said: String| (!said.is_empty()).then(|| said.into_any_element());
+        let made = match (of.official, offer.trusted) {
+            (true, _) => Some("Gray"),
+            (_, false) => Some("Someone Gray has not checked"),
+            _ => None,
+        };
+        let source = of.source.clone().map(|url| {
+            let link = Button::new("plugin-source")
+                .link()
+                .label("Read it on GitHub")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.act(Act::Link(url.clone()), window, cx)
+                }));
+            h_flex().child(link).into_any_element()
+        });
+        let facts = [
+            ("Made by", made.map(|m| m.into_any_element())),
+            (
+                "Access",
+                text("Everything you can do on this computer".into()),
+            ),
+            ("Needs", text(of.needs.join(", "))),
+            ("Commands", text(of.commands.join(", "))),
+            ("Version", text(of.version.clone())),
+            ("Code", source),
+        ];
+        let facts = facts
+            .into_iter()
+            .filter_map(|(name, said)| Some(fact(name, said?)));
+        let parts = of.parts.iter().map(|(name, about)| {
+            v_flex()
+                .py(ink.gap(8.))
+                .border_b(ink.edge)
+                .border_color(ink.line)
+                .child(name.clone())
+                .child(
+                    div()
+                        .text_size(ink.size(13.))
+                        .text_color(ink.mute)
+                        .child(about.clone()),
+                )
+        });
+        v_flex()
+            .pt(ink.gap(16.))
+            .gap(ink.gap(20.))
+            .child(
+                h_flex().child(
+                    Button::new("all-plugins")
+                        .ghost()
+                        .icon(Icon::new(GIcon::ChevronLeft))
+                        .label("All plugins")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.act(Act::Details(None), window, cx)
+                        })),
+                ),
+            )
+            .child(
+                div()
+                    .h(px(400.))
+                    .child(cast::picture(&of.name, cast::PAGE, cx)),
+            )
+            .child(h_flex().gap(px(16.)).child(heading).child(end))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_x(px(48.))
+                    .when(!of.parts.is_empty(), |s| {
+                        s.child(
+                            v_flex()
+                                .flex_grow(2.)
+                                .flex_basis(px(420.))
+                                .min_w_0()
+                                .pb(ink.gap(24.))
+                                .children(parts),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_grow(1.)
+                            .flex_basis(px(220.))
+                            .map(|s| match of.parts.is_empty() {
+                                true => s.flex_wrap().gap_x(px(40.)),
+                                false => s.flex_col(),
+                            })
+                            .children(facts),
+                    ),
+            )
     }
 
     fn plugin_parts(&self, plugin: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
@@ -1232,6 +1378,9 @@ impl Gray {
             .value()
             .trim()
             .to_lowercase();
+        if let Some(details) = &self.plugin_page.details {
+            return self.plugin_details(details, ink, cx);
+        }
         let places = [("Installed", false), ("Browse", true)]
             .map(|(name, on)| (name.to_string(), self.shelf == on, Act::Shelf(on)));
         let mut out = v_flex().pt(ink.gap(16.)).child(
@@ -1518,6 +1667,12 @@ impl Gray {
             Tab::Plugins => self.plugins(&ink, cx),
         }
         .children(self.page_settings(tab, &ink, cx));
+        let page = self
+            .plugin_page
+            .details
+            .as_ref()
+            .filter(|_| tab == Tab::Plugins);
+        let page = page.map_or("", |d| d.name.as_str());
         let wide = if tab == Tab::Plugins && self.shelf {
             1060.
         } else {
@@ -1542,7 +1697,10 @@ impl Gray {
             )
             .child(
                 div()
-                    .id(SharedString::from(format!("settings-{tab:?}")))
+                    .id(SharedString::from(format!("settings-{tab:?}{page}")))
+                    .when(tab == Tab::Plugins && page.is_empty(), |s| {
+                        s.track_scroll(&self.plugin_page.scroll)
+                    })
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
