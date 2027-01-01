@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{SelectableText, TextViewMotion, TextViewStyle};
@@ -826,31 +827,35 @@ pub(crate) fn tool_icon(tool: &Tool) -> GIcon {
 }
 
 pub fn spinner(color: Hsla) -> impl IntoElement {
-    let at = ease_in_out(motion::phase(Duration::from_millis(800)));
-    div().child(motion::beating()).child(
-        Icon::new(GIcon::Working)
-            .with_size(px(14.))
-            .text_color(color)
-            .transform(Transformation::rotate(percentage(at))),
-    )
+    let icon = Icon::new(GIcon::Working)
+        .with_size(px(14.))
+        .text_color(color);
+    motion::alive(icon, |whole| {
+        let center = whole.center();
+        Arc::new(move |_, _, turned| {
+            let at = ease_in_out(motion::phase(Duration::from_millis(800)));
+            *turned = TransformationMatrix::unit()
+                .translate(center)
+                .rotate(percentage(at).into())
+                .translate(center.map(|along| along * -1.));
+        })
+    })
 }
 
 fn swept(said: String, ink: &Ink) -> AnyElement {
-    let long = said.chars().count().max(1) as f32;
-    let light = (motion::phase(Duration::from_millis(2400)) / 0.7).min(1.) * 1.6 - 0.3;
-    let runs = said.char_indices().enumerate().map(|(i, (from, letter))| {
-        let away = ((i as f32 + 0.5) / long - light).abs();
-        let lit = (1. - away / 0.28).max(0.);
-        let style = HighlightStyle {
-            color: Some(between(ink.mute, ink.text, lit)),
-            ..Default::default()
-        };
-        (from..from + letter.len_utf8(), style)
-    });
-    div()
-        .child(motion::beating())
-        .child(StyledText::new(said.clone()).with_highlights(runs))
-        .into_any_element()
+    let (mute, text) = (ink.mute, ink.text);
+    motion::alive(said, move |whole| {
+        Arc::new(move |letter, color, _| {
+            let light = (motion::phase(Duration::from_millis(2400)) / 0.7).min(1.) * 1.6 - 0.3;
+            let along = (letter.center().x - whole.origin.x) / whole.size.width;
+            let lit = (1. - (along - light).abs() / 0.28).max(0.);
+            let faded = color.a / mute.a;
+            *color = between(mute, text, lit);
+            color.a *= faded;
+        })
+    })
+    .text_color(mute)
+    .into_any_element()
 }
 
 fn fade(color: Hsla) -> Background {
