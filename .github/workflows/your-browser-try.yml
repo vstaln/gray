@@ -1,0 +1,32 @@
+name: your-browser-try
+on:
+  push:
+    branches: [your-browser-try]
+permissions:
+  contents: read
+concurrency:
+  group: your-browser-try
+  cancel-in-progress: true
+jobs:
+  try:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, chrome]
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb xdotool imagemagick openbox fonts-dejavu-core
+          ls /usr/bin | grep -i -E 'chrom|edge' ; google-chrome --version; chromium --version || true; node --version
+      - run: timeout 600 node try/drive.mjs
+        env:
+          BROWSER: ${{ matrix.browser }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-${{ matrix.browser }}
+          path: /tmp/out
+          if-no-files-found: ignore

@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Gray in your browser",
+  "description": "Lets Gray work on the sites you allow, in tabs of its own.",
+  "version": "0.1.0",
+  "minimum_chrome_version": "120",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAs1LRcIlDZluN+jeeQWAE+XZqC81sTDlorq9tWJvNrnKZQuZ9z+49xlOdp+nkqUkNruZE01ksApfd9WFiydUIRxf8g+z7T5lKW3w4JKA9HoOA0qyFvvMJyxtVgScWneS4zOaKkGzVchAHT6ikvsWWvct6pMETix19d1OZfmSSnTWy1Q4vbSSyT+wTluT+Ph5A1fCp+V1S9TOTDC1I4y2EsBQV2gcFskaEAXt+XwrY+ZQe5RzgegJ5b5aAPKgPCBUrefTUNBx7MsAcLK3wFbHGGuTd+WmfCSL+lYvxd+ru6yowLTBc6qei6ShMDehpYzo3OpdAn/5GAgJkOdpEoUY+ZQIDAQAB",
+  "permissions": ["alarms", "nativeMessaging", "scripting", "storage", "tabGroups", "tabs"],
+  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "background": {"service_worker": "background.js"},
+  "icons": {"128": "icon.png"},
+  "action": {"default_title": "Gray", "default_popup": "panel.html"},
+  "commands": {
+    "stop": {"suggested_key": {"default": "Alt+Shift+G"}, "description": "Stop Gray in this browser"}
+  }
+}
