@@ -937,6 +937,7 @@ impl JsonlSessionStore {
             "system.json",
             "account",
             "asks",
+            "standing",
         ] {
             let sidecar = self.root_dir.join(format!("{}.{ext}", id.as_str()));
             let _ = tokio::fs::remove_file(&sidecar).await;
@@ -950,7 +951,9 @@ impl JsonlSessionStore {
     pub async fn prune_before(&self, cutoff_ms: u64) -> Result<Vec<SessionId>> {
         let mut removed = Vec::new();
         for summary in self.list().await {
-            if summary.started_at.max(summary.last_message_at) < cutoff_ms {
+            if summary.started_at.max(summary.last_message_at) < cutoff_ms
+                && !is_standing(&self.root_dir, summary.id.as_str())
+            {
                 match self.delete(&summary.id).await {
                     Ok(()) => removed.push(summary.id),
 

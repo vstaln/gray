@@ -743,6 +743,46 @@ async fn run_sessions(cmd: gray::SessionsCmd) -> anyhow::Result<()> {
             }
             Ok(())
         }
+        gray::SessionsCmd::Keep {
+            session,
+            name,
+            by,
+            provider,
+            model,
+            effort,
+            paused,
+        } => {
+            use gray_sessions::session_store as store;
+            let root =
+                store::default_root().ok_or_else(|| anyhow::anyhow!("cannot resolve home"))?;
+            let id = store::SessionId::new(session);
+            let change = store::StandingChange {
+                by,
+                provider,
+                model,
+                effort,
+                paused,
+            };
+            let set = store::keep_standing(&root, &id, change)?;
+            if let Some(name) = name {
+                store::write_title(&root, &id, &name)?;
+            }
+            println!("{}", serde_json::Value::Object(set));
+            Ok(())
+        }
+        gray::SessionsCmd::Release { session } => {
+            use gray_sessions::session_store as store;
+            let root =
+                store::default_root().ok_or_else(|| anyhow::anyhow!("cannot resolve home"))?;
+            let id = store::SessionId::new(session);
+            anyhow::ensure!(
+                store::release_standing(&root, &id)?,
+                "{} is not a standing chat",
+                id.as_str()
+            );
+            println!("released {}", id.as_str());
+            Ok(())
+        }
         gray::SessionsCmd::Prune { older_than_days } => {
             let root = gray_sessions::session_store::default_root()
                 .ok_or_else(|| anyhow::anyhow!("cannot resolve home"))?;

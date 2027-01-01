@@ -192,6 +192,25 @@ The host replies `{"id": "q1", "result": {"answers": …}}` or
 `{"id": "q1", "error": …}`. Asking sidecars claim protocol `"1.1"` in
 `plugin/manifest`; pre-1.1 sidecars keep the 30s fail-fast.
 
+## Standing chats
+
+A plugin can keep a chat for good, the way the desktop app keeps General:
+
+```sh
+gray sessions keep <SESSION_ID> --name "Build scout" --by my-plugin --model small --effort low
+```
+
+`gray sessions prune` leaves it alone, and it is summarized when it goes idle
+instead of growing without end. `--name` is the chat's title everywhere.
+`--provider`, `--model`, `--effort` and `--paused true` are for whatever runs the
+chat with no window open, such as the gateway. An open chat keeps the model
+picked in it. Run the command again to change one thing: what you leave out
+stays, and an empty value goes back to Gray's own setting. It prints the result.
+
+The settings are in `$GRAY_HOME/sessions/<SESSION_ID>.standing`, a JSON object.
+Keys Gray does not know are kept. `gray sessions release <SESSION_ID>` makes it
+an ordinary chat again, history included.
+
 ## TTLs
 
 - Plugin inner TTL: an asking plugin should give up on its own wait at
