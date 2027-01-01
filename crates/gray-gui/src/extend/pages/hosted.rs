@@ -170,7 +170,10 @@ impl Gray {
     fn place_page(&mut self, page: &str, cx: &mut Context<Self>) {
         let chat = self.hosted_chat(page);
         if let Some(live) = self.pages.live.get(page) {
-            live.update(cx, |live, cx| live.settle(chat, cx));
+            let left = live.update(cx, |live, cx| live.settle(chat, cx));
+            self.pages
+                .left
+                .extend(left.map(|left| (page.to_string(), left)));
             cx.notify();
         }
     }
