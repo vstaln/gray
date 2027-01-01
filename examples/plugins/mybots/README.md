@@ -23,7 +23,7 @@ Hermes and OpenClaw.
 
 ## Changing a look
 
-- **By hand:** 12 forms, 8 marks, 8 tops, 6 feet, 6 rooms and any color. Each
+- **By hand:** 12 forms, 8 marks, 8 tops, 6 feet, 7 rooms and any color. Each
   choice is shown on your own bot. Shuffle picks for you and Undo goes back.
 - **By asking, on the page:** type "a lighthouse" and press Ask AI. It runs one
   request with the model and account Gray already uses, so it counts as normal
@@ -38,6 +38,11 @@ there are shapes left.
 
 Drag the large bot to turn it. It turns once when something changes and then
 stands still, so a page that is left open costs next to nothing.
+
+The large bot is rough concrete: sand, flecks, stains, seams between two pours and
+the holes that held the mould. The shadows it throws on itself and on the ground
+move as you turn it. In dark mode it is night. An app from before live pages could
+show pictures draws it smooth.
 
 What the AI builds is a list of solids: blocks, wedges, discs, drums and balls,
 which can also cut holes in each other. The plugin checks each one and never

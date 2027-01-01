@@ -303,7 +303,7 @@ keys = ("form", "mark", "top", "foot")
 every = list(itertools.product(*(bots.CHOICES[key] for key in keys)))
 broken = []
 for shape in every[int(sys.argv[2])::int(sys.argv[3])]:
-    look = dict(zip(keys, shape), room="plaster", color="\x23c2492e")
+    look = dict(zip(keys, shape), room="yard", color="\x23c2492e")
     try:
         json.loads("[" + bots.standing(json.dumps(look), False, 0, 0, 90, 90, 9, -28, True) + "]")
     except Exception as e:
