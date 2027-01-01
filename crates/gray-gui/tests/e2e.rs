@@ -67,7 +67,7 @@ impl Gui {
         gui
     }
 
-    fn wait(&self, what: &str, done: impl Fn(&Value) -> bool) -> Value {
+    fn wait(&self, what: &str, mut done: impl FnMut(&Value) -> bool) -> Value {
         let deadline = Instant::now() + Duration::from_secs(40);
         loop {
             let state: Value = fs::read(self.root.join("state.json"))
@@ -136,6 +136,62 @@ fn row(state: &Value, kind: &str, text: &str) -> bool {
         .into_iter()
         .flatten()
         .any(|r| r[kind].as_str().is_some_and(|t| t.contains(text)))
+}
+
+const STEPS: &str = r#"#!/usr/bin/env python3
+import json, sys, time
+sid = None
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": sid, **row}), flush=True)
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+if "--session" in sys.argv: sys.exit(0)
+def step(n, file, lasts):
+    call = {"id": f"t{n}", "name": "bash", "args": {"command": f"cat {file}"}}
+    for _ in range(round(lasts / 0.1)): out("tool_call", **call); time.sleep(0.1)
+    out("tool_result", output="", **call)
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=[])
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=[])
+    elif kind == "history": done(items=[])
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "prompt":
+        sid = "steps-session"
+        out("turn_start", prompt=r["text"])
+        time.sleep(0.5)
+        for n, file in enumerate(["one", "two", "three", "four", "five"]): step(n, file, 0.1)
+        step(9, "last", 2.5)
+        out("text", delta="done"); out("turn_end", ok=True); out("result", id=r["id"], ok=True)
+    elif kind == "shutdown": break
+"#;
+
+#[test]
+fn a_step_label_stays_up_for_a_second() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-steps");
+    fs::write(&stub, STEPS).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("steps", 2, &stub, r#"{"lasting_chats": false}"#, &[]);
+    gui.send("read them all");
+    let mut seen: Vec<(String, Instant)> = Vec::new();
+    gui.wait("the answer", |s| {
+        let rows = s["rows"].as_array().into_iter().flatten();
+        let head = rows
+            .filter_map(|r| r["head"].as_str())
+            .next()
+            .unwrap_or_default();
+        if head.starts_with("Reading") && seen.last().is_none_or(|(last, _)| last != head) {
+            seen.push((head.into(), Instant::now()));
+        }
+        row(s, "text", "done")
+    });
+    let names: Vec<&str> = seen.iter().map(|(head, _)| head.as_str()).collect();
+    assert!(
+        matches!(names[..], [_, "Reading last"]),
+        "one quick step shows, and the ones after it are skipped: {names:?}"
+    );
+    let held = seen[1].1 - seen[0].1;
+    assert!(held >= Duration::from_millis(850), "held for {held:?}");
 }
 
 struct MockLlm {

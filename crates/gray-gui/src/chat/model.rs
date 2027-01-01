@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -12,10 +13,12 @@ use crate::chat::shell::{self, Deeds, Verb};
 use crate::code::git::Marks;
 use crate::view::first_line;
 
+mod steady;
 mod tally;
 mod tool;
 mod turn;
 
+pub use steady::Steady;
 pub use tally::{Tally, files_of, rows};
 use tally::{pictures_of, unlisted};
 pub use tool::base;
@@ -226,6 +229,7 @@ pub struct Turn {
     pub limited: Option<Hit>,
     pub moved: Option<Moved>,
     pub heard: u64,
+    pub steady: RefCell<Steady>,
     text_sealed: bool,
 }
 
