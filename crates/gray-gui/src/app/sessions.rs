@@ -259,7 +259,7 @@ impl Gray {
                 reply.update(cx, |r, cx| r.focus(window, cx));
             }
             Some(ask) => ask.focus.clone().focus(window, cx),
-            None if self.home && !self.boxed => self.home_focus.focus(window, cx),
+            None if self.home && !self.boxed => self.focus_page(window, cx),
             None => self.focus_composer(self.at, window, cx),
         }
     }

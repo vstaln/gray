@@ -29,6 +29,7 @@ use crate::view::{markdown, spinner};
 
 mod draw;
 mod edit;
+mod live;
 mod popped;
 mod strips;
 
@@ -121,6 +122,7 @@ pub struct Pages {
     pending: Option<(String, String)>,
     want: Option<String>,
     popped: BTreeMap<String, Option<AnyWindowHandle>>,
+    live: BTreeMap<String, Entity<live::Live>>,
 }
 
 impl Pages {
@@ -742,6 +744,14 @@ impl Gray {
         let page = sub.or_else(|| find(id));
         let id = page.as_ref().map_or(id, |p| p.id.as_str()).to_string();
         let id = id.as_str();
+        if let Some(live) = self.page_filled(id).filter(|_| back.is_none()) {
+            return v_flex()
+                .size_full()
+                .track_focus(&self.home_focus)
+                .child(self.topbar(None, hidden, cx))
+                .child(div().flex_1().min_h_0().p(px(12.)).child(live))
+                .into_any_element();
+        }
         let mut column = v_flex().w_full().max_w(px(760.)).pb(ink.gap(48.));
         let said = self.pages.said.get(id);
         let known = said.and_then(|s| s.as_ref().ok());
@@ -816,6 +826,7 @@ impl Gray {
                 column = column
                     .children(editor.map(|e| e.pt(ink.gap(16.))))
                     .children(fields.into_iter().map(|f| f.mt(ink.gap(24.))))
+                    .children(self.page_live(id, &ink))
                     .child(self.page_sections(id, said, &ink, cx).pt(ink.gap(lead)));
             }
         }

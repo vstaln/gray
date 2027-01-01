@@ -21,6 +21,7 @@ impl Gray {
                     this.run_pending(window, cx);
                     this.keep_popped(cx);
                     this.ask_pages(window, cx);
+                    this.keep_live(window, cx);
                     this.ask_strips(cx);
                 });
                 if alive.is_err() {
