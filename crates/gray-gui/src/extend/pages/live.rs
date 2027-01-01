@@ -1,4 +1,5 @@
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -11,11 +12,13 @@ use serde_json::json;
 
 use super::*;
 use crate::app::Dismiss;
+use crate::system::b64;
 
 const ANSWER: Duration = Duration::from_secs(5);
 const GOODBYE: Duration = Duration::from_millis(500);
 const LONGEST: u64 = 4 << 20;
 const FAR: f64 = 100_000.;
+const WIDEST: u32 = 4096;
 
 enum Tint {
     Named(String),
@@ -28,6 +31,17 @@ enum Shape {
     Line(Vec<Point<Pixels>>, Tint, Pixels),
     Fill(Vec<Point<Pixels>>, Tint),
     Text(Point<Pixels>, Pixels, Tint, SharedString, f32, bool),
+    Image(Bounds<Pixels>, Arc<RenderImage>, Pixels),
+}
+
+/// The pictures of the last frame, so that one that stays is read once.
+#[derive(Default)]
+struct Pictures(HashMap<String, Picture>);
+
+struct Picture {
+    stamp: Option<SystemTime>,
+    image: Option<Arc<RenderImage>>,
+    used: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -103,7 +117,61 @@ fn points(said: &Value) -> Vec<Point<Pixels>> {
         .collect()
 }
 
-fn shape(said: &Value) -> Option<Shape> {
+impl Pictures {
+    fn get(&mut self, source: &str) -> Option<Arc<RenderImage>> {
+        let inline = source.starts_with("data:");
+        let stamp = match inline {
+            true => None,
+            false => std::fs::metadata(source).and_then(|m| m.modified()).ok(),
+        };
+        if let Some(had) = self.0.get_mut(source).filter(|p| p.stamp == stamp) {
+            had.used = true;
+            return had.image.clone();
+        }
+        let bytes = match inline {
+            true => source
+                .split_once(";base64,")
+                .and_then(|(_, d)| b64::decode(d)),
+            false => std::fs::read(source).ok(),
+        };
+        let image = bytes.and_then(|bytes| picture(&bytes));
+        let kept = Picture {
+            stamp,
+            image: image.clone(),
+            used: true,
+        };
+        self.0.insert(source.into(), kept);
+        image
+    }
+
+    fn forget_unused(&mut self) {
+        self.0.retain(|_, p| std::mem::take(&mut p.used));
+    }
+}
+
+fn picture(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    let mut read = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(WIDEST);
+    limits.max_image_height = Some(WIDEST);
+    read.limits(limits);
+    let mut picture = read.decode().ok()?.into_rgba8();
+    for pixel in picture.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(picture)])))
+}
+
+fn images(shapes: &[Shape]) -> impl Iterator<Item = &Arc<RenderImage>> {
+    shapes.iter().filter_map(|shape| match shape {
+        Shape::Image(_, image, _) => Some(image),
+        _ => None,
+    })
+}
+
+fn shape(said: &Value, pictures: &mut Pictures) -> Option<Shape> {
     let n = |i: usize| gpui_kit::px(num(&said[i]));
     let round = |r: Pixels| {
         let r = r.max(gpui_kit::px(0.));
@@ -118,6 +186,10 @@ fn shape(said: &Value) -> Option<Shape> {
         "ring" => Shape::Ring(round(n(3)), tint(&said[4]), n(5)),
         "line" => Shape::Line(points(&said[3]), tint(&said[1]), n(2)),
         "fill" => Shape::Fill(points(&said[2]), tint(&said[1])),
+        "image" => {
+            let area = Bounds::new(point(n(1), n(2)), size(n(3), n(4)));
+            Shape::Image(area, pictures.get(said[5].as_str()?)?, n(6))
+        }
         "text" => {
             let shift = match said[6].as_str() {
                 Some("center") => 0.5,
@@ -197,6 +269,10 @@ impl Shape {
                 if let Ok(path) = path.build() {
                     window.paint_path(path, tint.color(ink, cx));
                 }
+            }
+            Self::Image(area, image, round) => {
+                let (area, round) = (moved(area), Corners::all(*round));
+                let _ = window.paint_image(area, area, round, image.clone(), 0, false);
             }
             Self::Text(at, tall, tint, text, shift, mono) if !text.is_empty() => {
                 let family = match mono {
@@ -300,6 +376,7 @@ fn play(
     let answers = lines(stdout);
     let started = Instant::now();
     let mut events = Vec::new();
+    let mut pictures = Pictures::default();
     let mut look: Option<Look> = None;
     let mut last: Option<Look> = None;
     let mut drawn = false;
@@ -369,9 +446,12 @@ fn play(
         due = (fps > 0.).then(|| now + Duration::from_secs_f64(1. / fps.max(0.01)));
         let shapes = answer["draw"].as_array().into_iter().flatten();
         let answer = Answer {
-            shapes: shapes.filter_map(shape).collect(),
+            shapes: shapes
+                .filter_map(|said| shape(said, &mut pictures))
+                .collect(),
             chat: opens(&answer, &ask["events"]),
         };
+        pictures.forget_unused();
         if show.send_blocking(Ok(answer)).is_err() {
             drop(stdin);
             end(child, &said);
@@ -396,8 +476,19 @@ impl Live {
             focus: cx.focus_handle(),
             _heard: Task::ready(()),
         };
+        cx.on_release(|live, cx| live.show(Vec::new(), cx)).detach();
         live.start(cx);
         live
+    }
+
+    /// Puts the new frame up and frees the pictures that it no longer has.
+    fn show(&mut self, shapes: Vec<Shape>, cx: &mut App) {
+        let old = std::mem::replace(&mut self.shapes, Rc::new(shapes));
+        for image in images(&old) {
+            if !images(&self.shapes).any(|new| Arc::ptr_eq(new, image)) {
+                cx.drop_image(image.clone(), None);
+            }
+        }
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
@@ -426,7 +517,7 @@ impl Live {
                 let kept = this.update(cx, |this, cx| {
                     match said {
                         Ok(answer) => {
-                            this.shapes = Rc::new(answer.shapes);
+                            this.show(answer.shapes, cx);
                             if let Some(chat) = answer.chat {
                                 cx.emit(Opens(chat));
                             }
