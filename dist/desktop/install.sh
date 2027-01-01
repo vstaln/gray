@@ -11,7 +11,7 @@ icon=$data/icons/hicolor/512x512/apps/gray-gui.png
 case ${1:-} in
     "") ;;
     --remove)
-        rm -f "$lib/gray-gui" "$lib/gray" "$lib/release" "$lib/install.sh" "$entry" "$icon"
+        rm -f "$lib/gray-gui" "$lib/gray" "$lib/release" "$lib/install.sh" "$entry" "$icon" "$data/applications/gray-gui-link.desktop"
         [ "$(readlink "$bin/gray-gui" 2>/dev/null)" != "$lib/gray-gui" ] || rm -f "$bin/gray-gui"
         rmdir "$lib" 2>/dev/null || true
         echo "Removed the Gray desktop app. $bin/gray and your chats in ~/.gray were kept."

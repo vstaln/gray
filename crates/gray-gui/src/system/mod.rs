@@ -5,6 +5,7 @@ pub mod chime;
 pub mod door;
 pub mod engine;
 pub mod link;
+pub mod links;
 pub mod machines;
 pub mod mend;
 pub mod parcel;

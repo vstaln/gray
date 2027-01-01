@@ -1210,7 +1210,8 @@ impl Gray {
 
     fn plugin_details(&self, of: &Details, ink: &Ink, cx: &mut Context<Self>) -> Div {
         let Some(offer) = self.plugin_page.offers.iter().find(|o| o.name == of.name) else {
-            return nothing("No plugins found", ink);
+            let back = Act::Details(None);
+            return self.no_plugins("No plugin has that name", "All plugins", back, cx);
         };
         let own = |p: &&plugins::Plugin| plugins::covers(&p.name, &of.name);
         let end = match self.plugin_page.plugins.iter().find(own) {

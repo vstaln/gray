@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **A link can open a plugin in the desktop app.** `gray://plugin/memory` shows the page of Memory, with who made it and what it can do. Nothing is installed until you press Install.
 - **Every plugin has a page in the desktop app.** Click one in Settings > Plugins > Browse to see what is inside it, who made it, what it needs and where its code is, before you install it.
 - **Plugins have pictures in the desktop app.** Settings > Plugins > Browse shows every plugin as a concrete building in its category's colors, by day in light mode and by night in dark mode. Gray draws the pictures from the plugins' icons, so a new plugin has one from the start. Pick a category to see only its plugins.
 - **Chats that need you stand at the top** of the desktop app's sidebar: first the ones that ask you something, then the ones at work, then the ones that have just finished. The rest follow by date as before, and with nothing going on the list looks the same. The menu beside Chats can still group by date, by folder or not at all.

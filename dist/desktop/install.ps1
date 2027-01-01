@@ -22,6 +22,8 @@ if ($Remove) {
         if (Test-Path -LiteralPath $target) { Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue }
     }
     if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue }
+    $scheme = 'HKCU:\Software\Classes\gray'
+    if (Test-Path -LiteralPath $scheme) { Remove-Item -LiteralPath $scheme -Recurse -Force -ErrorAction SilentlyContinue }
     Write-Host "Removed the Gray desktop app. $dest\gray.exe and your chats in $env:USERPROFILE\.gray were kept."
     return
 }

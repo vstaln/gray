@@ -7,6 +7,21 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
+pub fn knock(said: &str) -> bool {
+    let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") else {
+        return false;
+    };
+    let ask = || -> std::io::Result<String> {
+        let mut stream = UnixStream::connect(Path::new(&dir).join("gray-gui.sock"))?;
+        stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+        stream.write_all(format!("{said}\n").as_bytes())?;
+        let mut answer = String::new();
+        BufReader::new(stream).read_line(&mut answer)?;
+        Ok(answer)
+    };
+    ask().is_ok_and(|answer| !answer.is_empty())
+}
+
 const QUIET: u32 = 12;
 
 struct Knock {
@@ -72,6 +87,7 @@ impl Gray {
                 window.activate_window();
                 true
             }
+            ("visit", link) => self.visit(link, window, cx),
             _ => false,
         }
     }
