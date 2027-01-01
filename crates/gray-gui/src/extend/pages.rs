@@ -123,6 +123,7 @@ pub struct Pages {
     want: Option<String>,
     popped: BTreeMap<String, Option<AnyWindowHandle>>,
     live: BTreeMap<String, Entity<live::Live>>,
+    left: BTreeMap<String, live::Left>,
 }
 
 impl Pages {
@@ -554,6 +555,7 @@ impl Gray {
         if self.searching() {
             self.reopen_search(window, cx);
         }
+        self.keep_live(window, cx);
         cx.notify();
     }
 

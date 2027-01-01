@@ -74,6 +74,7 @@ pub(super) struct Live {
     stamp: Vec<Option<SystemTime>>,
     tell: Option<Sender<Told>>,
     shapes: Rc<Vec<Shape>>,
+    old: Option<Pixels>,
     failed: Option<String>,
     at: Rc<Cell<Bounds<Pixels>>>,
     held: bool,
@@ -462,15 +463,20 @@ fn play(
     let _ = show.send_blocking(Err(why));
 }
 
+/// The last drawing of a filled page that was left, and how wide it was.
+pub(super) struct Left(Rc<Vec<Shape>>, Pixels);
+
 impl Live {
-    fn new(page: Page, argv: Vec<String>, cx: &mut Context<Self>) -> Self {
+    fn new(page: Page, argv: Vec<String>, left: Option<Left>, cx: &mut Context<Self>) -> Self {
+        let (shapes, old) = left.map_or_else(Default::default, |left| (left.0, Some(left.1)));
         let mut live = Self {
             page,
             argv,
             files: Vec::new(),
             stamp: Vec::new(),
             tell: None,
-            shapes: Rc::default(),
+            shapes,
+            old,
             failed: None,
             at: Rc::default(),
             held: false,
@@ -485,6 +491,7 @@ impl Live {
 
     /// Puts the new frame up and frees the pictures that it no longer has.
     fn show(&mut self, shapes: Vec<Shape>, cx: &mut App) {
+        self.old = None;
         let old = std::mem::replace(&mut self.shapes, Rc::new(shapes));
         for image in images(&old) {
             if !images(&self.shapes).any(|new| Arc::ptr_eq(new, image)) {
@@ -609,6 +616,7 @@ impl Render for Live {
                 .into_any_element();
         }
         let (shapes, at, tell) = (self.shapes.clone(), self.at.clone(), self.tell.clone());
+        let old = self.old;
         let look = Look {
             wide: 0.,
             tall: 0.,
@@ -621,7 +629,8 @@ impl Render for Live {
             move |area, _, window, cx| {
                 let mask = ContentMask { bounds: area };
                 window.with_content_mask(Some(mask), |window| {
-                    for shape in shapes.iter() {
+                    let fits = old.is_none_or(|wide| wide == area.size.width);
+                    for shape in shapes.iter().filter(|_| fits) {
                         shape.paint(area.origin, &ink, window, cx);
                     }
                 });
@@ -696,12 +705,19 @@ impl Gray {
             .filter_map(|p| Some((p.id.clone(), (p.clone(), self.live_argv(&p)?))))
             .collect();
         let before = self.pages.live.len();
-        self.pages.live.retain(|id, live| {
-            let live = live.read(cx);
+        let (known, left) = (&self.pages.said, &mut self.pages.left);
+        self.pages.live.retain(|id, kept| {
+            let live = kept.read(cx);
             let same = |(page, argv): &(Page, Vec<String>)| {
                 *argv == live.argv && page.session == live.page.session && page.cwd == live.page.cwd
             };
-            wanted.get(id).is_some_and(same)
+            let stays = wanted.get(id).is_some_and(same);
+            if !stays && live.fills && live.old.is_none() && known.contains_key(id) {
+                let shapes = kept.update(cx, |live, _| std::mem::take(&mut live.shapes));
+                let wide = kept.read(cx).at.get().size.width;
+                left.insert(id.clone(), Left(shapes, wide));
+            }
+            stays
         });
         let mut changed = before != self.pages.live.len();
         for (id, (page, argv)) in wanted {
@@ -712,7 +728,8 @@ impl Gray {
                 continue;
             }
             let whole = page.place.is_empty();
-            let live = cx.new(|cx| Live::new(page, argv, cx));
+            let left = self.pages.left.remove(&id);
+            let live = cx.new(|cx| Live::new(page, argv, left, cx));
             let fills = self.live_fills(&id);
             live.update(cx, |live, _| live.fills = fills);
             cx.subscribe_in(&live, window, |this, _, Opens(chat), window, cx| {
