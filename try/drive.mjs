@@ -231,8 +231,8 @@ await scene("panel", async () => {
   r = await d.run("look"); ok("removing a site takes effect at once", r.is_error && /may not read/.test(r.content), r.content); d.close();
 });
 await scene("nobody there", async () => {
-  fs.writeFileSync("/tmp/fake-gray", `#!/usr/bin/env python3\nimport subprocess,sys\nsubprocess.run([${JSON.stringify(plugin)}],input='{"id":1,"method":"tool/call","params":{"name":"browser_open","args":{"url":"http://shop.test/"},"session":{}}}\\n{"method":"wait"}\\n',text=True)\n`, {mode: 0o755});
-  const out = sh(`/tmp/fake-gray -p hello; true`); console.log(out);
+  fs.writeFileSync("/tmp/fake-gray", `#!/usr/bin/env python3\nimport subprocess,time\np=subprocess.Popen([${JSON.stringify(plugin)}],stdin=subprocess.PIPE,text=True)\np.stdin.write('{"id":1,"method":"tool/call","params":{"name":"browser_open","args":{"url":"http://shop.test/"},"session":{}}}\\n');p.stdin.flush();time.sleep(2);p.stdin.close();p.wait()\n`, {mode: 0o755});
+  const out = sh(`/tmp/fake-gray -p hello; true`); ok("a run with nobody there is refused", /Nobody is at this one/.test(out), out);
 });
 await scene("closed browser", async () => {
   process.kill(-browser.pid, "SIGTERM"); await sleep(2500);
