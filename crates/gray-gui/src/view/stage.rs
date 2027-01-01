@@ -179,6 +179,7 @@ impl Gray {
             return self.welcome(side, cx).into_any_element();
         }
         let list_state = talk.list.clone();
+        list_state.set_glide(ink.moves && self.conv_at(side).running);
         self.close_gap(side);
         let talk = &self.talks[side];
         let area = talk.list.viewport_bounds();

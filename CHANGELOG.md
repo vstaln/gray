@@ -9,6 +9,9 @@
 ### Changed
 - `/reload` also reloads plugins.
 
+### Fixed
+- **Replies glide up in the desktop app:** a long reply slides to its next line instead of jumping there, up to three lines at a time. It stays still when the system asks for less motion.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added

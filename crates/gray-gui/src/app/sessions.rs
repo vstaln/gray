@@ -1311,6 +1311,7 @@ impl Gray {
             "unconfigured": self.sign_in.unconfigured,
             "rows": shown,
             "following": self.talks[0].list.is_following_tail(),
+            "behind": self.talks[0].behind().map(f32::from),
             "ask": conv.ask.as_ref().map(|a| a.question()),
             "draft": self.typed_in(0, cx),
             "terminals": self.convs.iter().filter(|c| c.drawer.is_some()).count(),
