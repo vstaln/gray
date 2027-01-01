@@ -58,6 +58,7 @@ pub struct Plugin {
     pub options: Vec<Choices>,
     pub asks: Vec<String>,
     pub newer: bool,
+    pub vouched: bool,
     pub parted: bool,
 }
 
@@ -74,6 +75,7 @@ pub struct Offer {
     pub summary: String,
     pub category: String,
     pub trusted: bool,
+    pub maker: Option<String>,
     pub words: String,
 }
 
@@ -94,7 +96,8 @@ impl Offer {
 pub struct Details {
     pub name: String,
     pub version: String,
-    pub official: bool,
+    pub maker: Option<String>,
+    pub checked: Option<String>,
     pub source: Option<String>,
     pub needs: Vec<String>,
     pub commands: Vec<String>,
@@ -109,7 +112,8 @@ pub fn details(name: &str) -> Details {
     Details {
         name: name.to_string(),
         version: text_of(&entry, "version"),
-        official: entry["official"] == true,
+        maker: maker(&entry),
+        checked: checked(&entry),
         source: source.map(|(repo, _)| repo.to_string()),
         needs: texts(&entry["requires_plugins"])
             .iter()
@@ -120,6 +124,27 @@ pub fn details(name: &str) -> Details {
             .map(|p| (readable(&text_of(p, "name")), text_of(p, "description")))
             .collect(),
     }
+}
+
+fn vouched(entry: &Value) -> bool {
+    entry["official"] == true || entry["verified"] == true
+}
+
+fn maker(entry: &Value) -> Option<String> {
+    let outside = entry.is_object() && entry["official"] != true;
+    outside.then(|| match text_of(entry, "author") {
+        name if name.is_empty() => "someone outside Gray".into(),
+        name => name,
+    })
+}
+
+fn checked(entry: &Value) -> Option<String> {
+    maker(entry)?;
+    Some(match entry["checked_version"].as_str() {
+        _ if vouched(entry) => "This version".into(),
+        Some(older) => format!("Only version {older}, not this one"),
+        None => "Not checked".into(),
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -312,9 +337,9 @@ pub fn offers() -> Vec<Offer> {
             for part in parts {
                 words.extend([text_of(part, "name"), text_of(part, "description")]);
             }
-            let vouched = |by: &str| index[&name][by] == true;
             Offer {
-                trusted: index.is_null() || vouched("official") || vouched("verified"),
+                trusted: index.is_null() || vouched(&index[&name]),
+                maker: maker(&index[&name]),
                 title: titled(&name),
                 summary: summary.unwrap_or_default().to_string(),
                 category: known["category"].as_str().unwrap_or(KIND).to_string(),
@@ -439,6 +464,7 @@ pub fn list() -> Vec<Plugin> {
                     .filter_map(|w| w.as_str().map(Into::into))
                     .collect(),
                 newer: version(&index[name]["version"]) > version(&entry["version"]),
+                vouched: vouched(&index[name]),
                 name: name.clone(),
                 title: manifest["display_name"]
                     .as_str()

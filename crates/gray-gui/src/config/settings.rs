@@ -1003,6 +1003,14 @@ impl Gray {
                 "Install",
                 "Cancel",
             ),
+            "update" => (
+                format!("Update {title}?"),
+                vec![
+                    "Gray has not checked the new version, and it can do anything you can do on this machine.",
+                ],
+                "Update",
+                "Cancel",
+            ),
             _ => (
                 format!("Allow {title} to:"),
                 plugin?.asks.iter().map(|a| plugins::power(a)).collect(),
@@ -1141,7 +1149,13 @@ impl Gray {
                 div()
                     .text_size(ink.size(13.))
                     .text_color(ink.mute)
-                    .child(offer.summary.clone()),
+                    .child(offer.summary.clone())
+                    .children(offer.maker.as_ref().map(|maker| {
+                        let checked = if offer.trusted { "" } else { "not " };
+                        div()
+                            .text_color(ink.text)
+                            .child(format!("By {maker}, {checked}checked by Gray"))
+                    })),
             )
     }
 
@@ -1248,11 +1262,7 @@ impl Gray {
                 .child(said)
         };
         let text = |said: String| (!said.is_empty()).then(|| said.into_any_element());
-        let made = match (of.official, offer.trusted) {
-            (true, _) => Some("Gray"),
-            (_, false) => Some("Someone Gray has not checked"),
-            _ => None,
-        };
+        let made = of.maker.clone().unwrap_or_else(|| "Gray".into());
         let source = of.source.clone().map(|url| {
             let link = Button::new("plugin-source")
                 .link()
@@ -1263,7 +1273,11 @@ impl Gray {
             h_flex().child(link).into_any_element()
         });
         let facts = [
-            ("Made by", made.map(|m| m.into_any_element())),
+            ("Made by", text(made)),
+            (
+                "Checked by Gray",
+                text(of.checked.clone().unwrap_or_default()),
+            ),
             (
                 "Access",
                 text("Everything you can do on this computer".into()),
@@ -1452,7 +1466,11 @@ impl Gray {
                     )
             };
             let update = |cx: &mut Context<Self>| {
-                press("update", "Update", Act::Change("update", name.clone()), cx)
+                let act = match plugin.vouched {
+                    true => Act::Change("update", name.clone()),
+                    false => Act::Confirm(Some(("update", name.clone()))),
+                };
+                press("update", "Update", act, cx)
             };
             let join = match plugin.models && plugin.enabled {
                 true => self.sign_in(&plugin.name),

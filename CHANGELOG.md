@@ -15,6 +15,7 @@
 - **Chats take one line in the desktop app,** with the title and the time, so about a third more fit. A chat that works or waits for you keeps a second line that says what it is doing or asking. Point at a chat to archive it in one click. Settings > Layout > Sidebar brings back the line with the model and folder.
 
 ### Changed
+- **"Checked by Gray" now covers one exact version of a plugin.** A new release from someone outside Gray counts as unchecked until it has been read. Updating everything at once, and the automatic updates, leave such a release alone, and the desktop app asks before it updates to one. A plugin's page names who made it and which version was checked.
 - **Searching plugins in the desktop app looks inside them:** `telegram` finds Gateway. The best matches come first, and words can be in any order.
 - **Step labels in the desktop app stay up for at least a second,** so you can read what an agent does. Steps that are over sooner are skipped, and `Thinking` appears only when the thinking lasts.
 - `/reload` also reloads plugins.

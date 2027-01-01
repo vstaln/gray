@@ -1078,6 +1078,16 @@ async fn update_inner(target: &str, check: bool) -> anyhow::Result<Vec<UpdateRow
             ));
             continue;
         }
+        if target == "all" && !entry.trusted() {
+            out.push(UpdateRow::new(
+                name,
+                UpdateAction::Skipped(format!(
+                    "Gray has not checked {} yet. `gray plugin update {name}` installs it anyway",
+                    entry.version
+                )),
+            ));
+            continue;
+        }
         let own_dir = crate::plugins_dir().join(name);
         let argv = if installed
             .argv
