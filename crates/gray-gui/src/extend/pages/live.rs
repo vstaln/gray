@@ -48,7 +48,12 @@ enum Told {
 struct Answer {
     shapes: Vec<Shape>,
     opens: Option<Opens>,
+    page: Option<Turns>,
 }
+
+struct Turns(Vec<String>);
+
+impl EventEmitter<Turns> for Live {}
 
 struct Opens {
     chat: String,
@@ -79,16 +84,24 @@ fn stamp(files: &[PathBuf]) -> Vec<Option<SystemTime>> {
 }
 
 fn opens(answer: &Value, events: &Value) -> Option<Opens> {
-    let mut events = events.as_array()?.iter();
     let chat = answer["open"].as_str()?;
     let named = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-    let pressed = events.any(|e| e["mouse"] == "down" || e["down"] == true);
     let beside = answer["beside"].as_f64().map(|wide| wide as f32);
     let known = chat.chars().all(named) && (beside.is_some() || !chat.is_empty());
-    (pressed && known).then(|| Opens {
+    (pressed(events) && known).then(|| Opens {
         chat: chat.into(),
         beside,
     })
+}
+
+fn pressed(events: &Value) -> bool {
+    let mut events = events.as_array().into_iter().flatten();
+    events.any(|e| e["mouse"] == "down" || e["down"] == true)
+}
+
+fn turns(answer: &Value, events: &Value) -> Option<Turns> {
+    let argv = actions::texts(&answer["page"]);
+    (pressed(events) && !argv.is_empty()).then_some(Turns(argv))
 }
 
 fn num(said: &Value) -> f32 {
@@ -383,6 +396,7 @@ fn play(
         let answer = Answer {
             shapes: shapes.filter_map(shape).collect(),
             opens: opens(&answer, &ask["events"]),
+            page: turns(&answer, &ask["events"]),
         };
         if show.send_blocking(Ok(answer)).is_err() {
             drop(stdin);
@@ -443,6 +457,9 @@ impl Live {
                             this.shapes = Rc::new(answer.shapes);
                             if let Some(opens) = answer.opens {
                                 cx.emit(opens);
+                            }
+                            if let Some(page) = answer.page {
+                                cx.emit(page);
                             }
                         }
                         Err(why) => this.failed = Some(why),
@@ -648,6 +665,11 @@ impl Gray {
             }
             let whole = page.place.is_empty();
             let live = cx.new(|cx| Live::new(page, argv, cx));
+            let page = id.clone();
+            cx.subscribe_in(&live, window, move |this, _, Turns(argv), window, cx| {
+                this.act(Act::PageSub(page.clone(), argv.clone()), window, cx)
+            })
+            .detach();
             let (from, fills) = (id.clone(), self.live_fills(&id));
             live.update(cx, |live, _| live.fills = fills);
             cx.subscribe_in(&live, window, move |this, _, opens: &Opens, window, cx| {
