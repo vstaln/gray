@@ -52,6 +52,7 @@ struct Look {
     still: bool,
     focused: bool,
     chat: Option<SharedString>,
+    turn: usize,
 }
 
 enum Told {
@@ -83,9 +84,12 @@ pub(super) struct Live {
     stamp: Vec<Option<SystemTime>>,
     tell: Option<Sender<Told>>,
     shapes: Rc<Vec<Shape>>,
+    old: Option<Pixels>,
     failed: Option<String>,
     at: Rc<Cell<Bounds<Pixels>>>,
     chat: Option<SharedString>,
+    turn: usize,
+    next: Option<Vec<Shape>>,
     held: bool,
     fills: bool,
     pub(super) focus: FocusHandle,
@@ -404,6 +408,7 @@ fn play(
     let mut look: Option<Look> = None;
     let mut last: Option<Look> = None;
     let mut drawn = false;
+    let mut turn = 0;
     let mut due = Some(started);
     let why = loop {
         let now = Instant::now();
@@ -415,6 +420,7 @@ fn play(
             };
             match next {
                 Ok(Told::Event(event)) => gather(&mut events, event),
+                Ok(Told::Drawn(now)) if now.turn < turn => {}
                 Ok(Told::Drawn(now)) => (look, drawn) = (Some(now), true),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
@@ -428,6 +434,7 @@ fn play(
         for more in told.try_iter() {
             match more {
                 Told::Event(event) => gather(&mut events, event),
+                Told::Drawn(now) if now.turn < turn => {}
                 Told::Drawn(now) => look = Some(now),
             }
         }
@@ -478,6 +485,9 @@ fn play(
             page: turns(&answer, &ask["events"]),
         };
         pictures.forget_unused();
+        if answer.opens.as_ref().is_some_and(|o| o.beside.is_some()) {
+            (look, turn) = (None, turn + 1);
+        }
         if show.send_blocking(Ok(answer)).is_err() {
             drop(stdin);
             end(child, &said);
@@ -487,18 +497,25 @@ fn play(
     let _ = show.send_blocking(Err(why));
 }
 
+/// The last drawing of a filled page that was left, and how wide it was.
+pub(super) struct Left(Rc<Vec<Shape>>, Pixels);
+
 impl Live {
-    fn new(page: Page, argv: Vec<String>, cx: &mut Context<Self>) -> Self {
+    fn new(page: Page, argv: Vec<String>, left: Option<Left>, cx: &mut Context<Self>) -> Self {
+        let (shapes, old) = left.map_or_else(Default::default, |left| (left.0, Some(left.1)));
         let mut live = Self {
             page,
             argv,
             files: Vec::new(),
             stamp: Vec::new(),
             tell: None,
-            shapes: Rc::default(),
+            shapes,
+            old,
             failed: None,
             at: Rc::default(),
             chat: None,
+            turn: 0,
+            next: None,
             held: false,
             fills: false,
             focus: cx.focus_handle(),
@@ -511,6 +528,7 @@ impl Live {
 
     /// Puts the new frame up and frees the pictures that it no longer has.
     fn show(&mut self, shapes: Vec<Shape>, cx: &mut App) {
+        self.old = None;
         let old = std::mem::replace(&mut self.shapes, Rc::new(shapes));
         for image in images(&old) {
             if !images(&self.shapes).any(|new| Arc::ptr_eq(new, image)) {
@@ -523,7 +541,7 @@ impl Live {
         let (page, words) = (&self.page, &self.argv);
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
         let made = plugins::start(&page.plugin, &page.cwd, page.session.as_deref(), &words);
-        self.failed = None;
+        (self.failed, self.next, self.turn) = (None, None, 0);
         cx.notify();
         let command = match made {
             Ok(command) => command,
@@ -545,7 +563,10 @@ impl Live {
                 let kept = this.update(cx, |this, cx| {
                     match said {
                         Ok(answer) => {
-                            this.show(answer.shapes, cx);
+                            match answer.opens.as_ref().and_then(|o| o.beside) {
+                                Some(_) => this.next = Some(answer.shapes),
+                                None => this.show(answer.shapes, cx),
+                            }
                             if let Some(opens) = answer.opens {
                                 cx.emit(opens);
                             }
@@ -562,6 +583,19 @@ impl Live {
                 }
             }
         });
+    }
+
+    pub(super) fn waits(&self) -> bool {
+        self.next.is_some()
+    }
+
+    /// Puts up the drawing that came with a change of the page's place, in that place.
+    pub(super) fn settle(&mut self, chat: Option<SharedString>, cx: &mut Context<Self>) {
+        if let Some(shapes) = self.next.take() {
+            (self.chat, self.turn) = (chat, self.turn + 1);
+            self.show(shapes, cx);
+            cx.notify();
+        }
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
@@ -645,6 +679,7 @@ impl Render for Live {
                 .into_any_element();
         }
         let (shapes, at, tell) = (self.shapes.clone(), self.at.clone(), self.tell.clone());
+        let old = self.old;
         let look = Look {
             wide: 0.,
             tall: 0.,
@@ -652,13 +687,15 @@ impl Render for Live {
             still: !ink.moves,
             focused: focused && window.is_window_active(),
             chat: self.chat.clone(),
+            turn: self.turn,
         };
         let drawing = canvas(
             move |area, _, _| at.set(area),
             move |area, _, window, cx| {
                 let mask = ContentMask { bounds: area };
                 window.with_content_mask(Some(mask), |window| {
-                    for shape in shapes.iter() {
+                    let fits = old.is_none_or(|wide| wide == area.size.width);
+                    for shape in shapes.iter().filter(|_| fits) {
                         shape.paint(area.origin, &ink, window, cx);
                     }
                 });
@@ -733,12 +770,19 @@ impl Gray {
             .filter_map(|p| Some((p.id.clone(), (p.clone(), self.live_argv(&p)?))))
             .collect();
         let before = self.pages.live.len();
-        self.pages.live.retain(|id, live| {
-            let live = live.read(cx);
+        let (known, left) = (&self.pages.said, &mut self.pages.left);
+        self.pages.live.retain(|id, kept| {
+            let live = kept.read(cx);
             let same = |(page, argv): &(Page, Vec<String>)| {
                 *argv == live.argv && page.session == live.page.session && page.cwd == live.page.cwd
             };
-            wanted.get(id).is_some_and(same)
+            let stays = wanted.get(id).is_some_and(same);
+            if !stays && live.fills && live.old.is_none() && known.contains_key(id) {
+                let shapes = kept.update(cx, |live, _| std::mem::take(&mut live.shapes));
+                let wide = kept.read(cx).at.get().size.width;
+                left.insert(id.clone(), Left(shapes, wide));
+            }
+            stays
         });
         let mut changed = before != self.pages.live.len();
         for (id, (page, argv)) in wanted {
@@ -755,7 +799,8 @@ impl Gray {
                 continue;
             }
             let whole = page.place.is_empty();
-            let live = cx.new(|cx| Live::new(page, argv, cx));
+            let left = self.pages.left.remove(&id);
+            let live = cx.new(|cx| Live::new(page, argv, left, cx));
             let page = id.clone();
             cx.subscribe_in(&live, window, move |this, _, Turns(argv), window, cx| {
                 this.act(Act::PageSub(page.clone(), argv.clone()), window, cx)
