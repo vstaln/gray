@@ -50,7 +50,8 @@ It doesn't hide that it is a program, and it doesn't try to get past a check.
 ## Limits
 
 - It knows buttons and fields by their words, in English and some Indonesian. A
-  button called "Go" that pays or posts can slip through.
+  button called "Go", or one with only an icon, can slip through when it pays or
+  posts.
 - **A page can hold instructions for an AI.** What a page says is marked as the
   site's words, and text hidden from you is mostly left out. That lowers the risk.
   It does not remove it: a page on a site you allowed could still talk Gray into

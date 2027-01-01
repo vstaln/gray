@@ -3,7 +3,7 @@ on:
   push:
     branches: [your-browser-try]
 permissions:
-  contents: read
+  contents: write
 concurrency:
   group: your-browser-try
   cancel-in-progress: true
@@ -25,11 +25,12 @@ jobs:
         env:
           BROWSER: ${{ matrix.browser }}
       - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pictures-${{ matrix.browser }}
-          path: /tmp/out
-          if-no-files-found: ignore
+        run: |
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin your-browser-try && git checkout -q -f -B pictures FETCH_HEAD
+          rm -rf "pictures/${{ matrix.browser }}"; mkdir -p "pictures/${{ matrix.browser }}"; cp /tmp/out/*.png /tmp/out/*.mp4 "pictures/${{ matrix.browser }}/" || true
+          git add pictures; git commit -qm "Pictures from ${{ matrix.browser }} [skip ci]"
+          for i in 1 2 3 4; do git push -q origin HEAD:your-browser-try && break; sleep $((i * 3)); git pull -q --rebase origin your-browser-try; done
   app:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -55,8 +56,9 @@ jobs:
           BROWSER: chromium
           SCENE: app
       - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pictures-app
-          path: /tmp/out
-          if-no-files-found: ignore
+        run: |
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch -q origin your-browser-try && git checkout -q -f -B pictures FETCH_HEAD
+          rm -rf "pictures/app"; mkdir -p "pictures/app"; cp /tmp/out/*.png /tmp/out/*.mp4 "pictures/app/" || true
+          git add pictures; git commit -qm "Pictures from app [skip ci]"
+          for i in 1 2 3 4; do git push -q origin HEAD:your-browser-try && break; sleep $((i * 3)); git pull -q --rebase origin your-browser-try; done
