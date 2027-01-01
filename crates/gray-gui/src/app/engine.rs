@@ -853,6 +853,7 @@ impl Gray {
                 && let Some(id) = self.known(key).and_then(|c| c.session.clone())
                 && self.unread.remove(&id)
             {
+                self.sidebar_view.opened = Some(id);
                 self.keep(cx);
             }
         }

@@ -8,6 +8,17 @@ pub struct SidebarView {
     pub pinned: Vec<String>,
     pub renaming: Option<(String, Entity<InputState>, Subscription)>,
     pub menu: Option<String>,
+    /// The finished chat just opened. It stays under "Done" while it is open,
+    /// so that a click does not move the row it lands on.
+    pub opened: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Standing {
+    Asks,
+    Runs,
+    Done,
+    Rests,
 }
 
 impl Gray {
@@ -1111,6 +1122,22 @@ impl Gray {
             .collect()
     }
 
+    fn standing(&self, session: &str) -> Standing {
+        let conv = self.of_session(session);
+        let open = || self.conv_at(0).session.as_deref() == Some(session);
+        if conv.is_some_and(|c| c.ask.is_some()) {
+            Standing::Asks
+        } else if self.working(session) {
+            Standing::Runs
+        } else if self.unread.contains(session)
+            || self.sidebar_view.opened.as_deref() == Some(session) && open()
+        {
+            Standing::Done
+        } else {
+            Standing::Rests
+        }
+    }
+
     pub fn listed(&self) -> Vec<usize> {
         let mut rest: Vec<usize> = (0..self.sessions.len())
             .filter(|i| {
@@ -1126,6 +1153,8 @@ impl Gray {
             .collect();
         if self.sidebar_view.show_snoozed {
             rest.sort_by_key(|i| self.snoozed.get(&self.sessions[*i].id).map(|n| n.until));
+        } else if self.prefs.group() == "status" && !self.sidebar_view.show_archived {
+            rest.sort_by_cached_key(|i| self.standing(&self.sessions[*i].id));
         } else if self.prefs.group() == "project" {
             let first: HashMap<PathBuf, usize> = rest
                 .iter()
@@ -1154,7 +1183,16 @@ impl Gray {
             } else if let Some(nap) = self.snoozed.get(&self.sessions[i].id) {
                 snooze::until(nap.until)
             } else {
+                let standing = match group {
+                    "status" if !self.sidebar_view.show_archived => {
+                        self.standing(&self.sessions[i].id)
+                    }
+                    _ => Standing::Rests,
+                };
                 match group {
+                    _ if standing == Standing::Asks => "Needs you".into(),
+                    _ if standing == Standing::Runs => "Running".into(),
+                    _ if standing == Standing::Done => "Done".into(),
                     "project" => folder_name(&self.sessions[i].cwd),
                     "none" => "Chats".into(),
                     _ => day(self.sessions[i].at).to_string(),
@@ -1317,6 +1355,7 @@ impl Gray {
             "files": conv.files,
             "notes": conv.notes.iter().map(|n| n.quoted()).collect::<Vec<_>>(),
             "sessions": self.sessions.iter().map(|s| &s.title).collect::<Vec<_>>(),
+            "listed": self.listed().into_iter().map(|i| &self.sessions[i].title).collect::<Vec<_>>(),
             "models": self.providers().map(|p| p["models"].as_array().map_or(0, Vec::len)).sum::<usize>(),
             "commands": self.picking.commands.iter().map(|c| &c.0).collect::<Vec<_>>(),
             "undo": self.undo.as_ref().map(Undo::state),

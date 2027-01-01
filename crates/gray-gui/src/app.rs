@@ -996,6 +996,7 @@ impl Gray {
                 pinned: strings(&saved["pinned"]),
                 renaming: None,
                 menu: None,
+                opened: None,
             },
             snoozed: snooze::read(&saved["snoozed"]),
             detail: None,

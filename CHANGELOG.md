@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **Chats that need you stand at the top** of the desktop app's sidebar: first the ones that ask you something, then the ones at work, then the ones that have just finished. The rest follow by date as before, and with nothing going on the list looks the same. The menu beside Chats can still group by date, by folder or not at all.
 - **Plugins reload while a chat is running.** Write, edit, install, update, enable or disable a plugin and the same chat uses it from its next step, with its history and background commands intact. A new version has to start and answer before it replaces the old one. When it fails, the old one keeps running and the agent sees the error, so it can fix its own plugin. A plugin that checks commands only changes when you type `/reload`.
 - **`gray plugin docs` prints how to write a plugin,** so an agent can look it up offline.
 

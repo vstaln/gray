@@ -148,7 +148,7 @@ alone.
 | `sidebar.side` | `left`, `right` | `left` |
 | `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `new`, `search`, then every plugin page |
 | `sidebar.known` | plugin pages Gray has already offered in a changed sidebar; a page missing here is added to `sidebar.items` once | kept by Gray |
-| `sidebar.group` | `date`, `project`, `none` | `date` |
+| `sidebar.group` | `status`, `date`, `project`, `none`; `status` puts chats that ask you something, run or have just finished above the rest, which stay by date | `status` |
 | `sidebar.icons` | icons beside the sidebar items | `true` |
 | `sidebar.files` | show the files of the open folder below the sessions | `false` |
 | `pane.side` | `right`, `left` | `right` |
@@ -472,6 +472,10 @@ message box. The Gray logo opens it.
 When `sidebar.files` is on, the files at the end of the sidebar belong to the open folder. A click shows a file in
 the pane, where it can be added to the message. Hidden and ignored files are
 left out.
+
+Chats that wait for an answer, are working or have finished since you last
+looked stand at the top of the sidebar. The rest follow by date, and the menu
+beside Chats has other ways to group them.
 
 Hover a session in the sidebar to pin it to the top. The edges of the sidebar
 and the pane can be dragged, and their widths are remembered. The pane holds
