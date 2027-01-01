@@ -14,7 +14,7 @@
   },
   "when": "daily 9am",
   "needs": [
-    "search",
+    "essentials",
     "gateway"
   ],
   "by": "Gray"
