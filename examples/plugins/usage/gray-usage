@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Plan limits, this chat's context and the computer, in Gray's side panel."""
+import json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+MANIFEST = {
+    "name": "usage", "display_name": "Usage", "version": "0.1.0",
+    "description": "Plan limits, context and memory in the side panel",
+    "protocol": "1.0", "tools": [], "commands": [], "hooks": [], "capabilities": [],
+    "pages": [{"id": "usage", "title": "Usage", "icon": "chart",
+               "description": "Plan limits, context and memory",
+               "place": "pane", "argv": ["page"]}],
+}
+HOME = Path(os.environ.get("GRAY_HOME") or Path.home() / ".gray")
+NEARLY = 80
+
+
+def gauge(name, title, used, total, detail):
+    row = {"id": name, "title": title, "detail": detail, "meter": [used, total]}
+    return row | ({"tone": "warn"} if used / total * 100 >= NEARLY else {})
+
+
+def span(seconds):
+    minutes = max(int(seconds) // 60, 1)
+    if minutes < 60:
+        return f"{minutes} min"
+    if minutes < 48 * 60:
+        return f"{minutes // 60} h {minutes % 60} min".removesuffix(" 0 min")
+    return f"{minutes // 1440} days"
+
+
+def size(amount, step, units):
+    for unit in units:
+        if amount < step or unit == units[-1]:
+            return f"{amount:.3g}{unit}" if amount < 100 else f"{amount:.0f}{unit}"
+        amount /= step
+
+
+def tokens(amount):
+    return size(amount, 1000, ["", "k", "M"])
+
+
+def space(amount):
+    return size(amount, 1000, [" B", " kB", " MB", " GB", " TB"])
+
+
+def limits():
+    """What Gray last heard from each provider, one section per account."""
+    try:
+        windows = json.loads((HOME / "usage-cache.json").read_text())["windows"]
+    except (OSError, ValueError, KeyError):
+        return []
+    now, plans = time.time(), {}
+    for window in windows:
+        used, resets = window.get("last_seen_pct"), window.get("resets_at")
+        if used is None:
+            continue
+        if resets and resets <= now:
+            used, resets = 0, None
+        detail = f"{used:.0f}% used"
+        if resets:
+            detail += f", resets in {span(resets - now)}"
+        if now - window.get("seen_at", now) > 3600:
+            detail += f", read {span(now - window['seen_at'])} ago"
+        title = window.get("label") or window["window"]
+        plan = " ".join(filter(None, [window["provider"].replace("-", " ").title(),
+                                      window.get("account")]))
+        rows = plans.setdefault(plan, [])
+        rows.append(gauge(f"{plan}-{window['window']}", title, used, 100, detail))
+    return [{"id": plan, "title": plan, "rows": rows} for plan, rows in plans.items()]
+
+
+def context(session):
+    """How full the chat is. Asked again only when the chat has grown."""
+    chat, kept = HOME / "sessions" / f"{session}.jsonl", HOME / "cache/usage-plugin.json"
+    try:
+        grown = chat.stat().st_size
+    except OSError:
+        return []
+    try:
+        known = json.loads(kept.read_text())
+    except (OSError, ValueError):
+        known = {}
+    if known.get("chat") != [session, grown]:
+        ask = json.dumps({"type": "history", "id": 1, "session": session})
+        said = subprocess.run(["gray", "--stdio", "--bare"], input=ask + "\n", timeout=15,
+                              capture_output=True, text=True).stdout
+        rows = [json.loads(line) for line in said.splitlines()]
+        answer = next((r for r in rows if r["type"] == "result"), {})
+        known = {"chat": [session, grown], "used": answer.get("context_used"),
+                 "window": answer.get("context_window")}
+        kept.parent.mkdir(exist_ok=True)
+        new = kept.with_suffix(f".{os.getpid()}")
+        new.write_text(json.dumps(known))
+        os.replace(new, kept)
+    used, window = known["used"], known["window"]
+    if not used or not window:
+        return []
+    detail = f"{tokens(used)} of {tokens(window)} tokens"
+    return [gauge("context", "Context", used, window, detail)]
+
+
+def computer():
+    rows = []
+    try:
+        lines = (line.split() for line in open("/proc/meminfo"))
+        memory = {line[0]: int(line[1]) * 1024 for line in lines}
+        total = memory["MemTotal:"]
+        used = total - memory["MemAvailable:"]
+        rows.append(gauge("memory", "Memory", used, total, f"{space(used)} of {space(total)}"))
+    except (OSError, KeyError):
+        pass  # Only Linux says this in a file.
+    disk = shutil.disk_usage(Path.cwd())
+    left = f"{space(disk.free)} free of {space(disk.total)}"
+    rows.append(gauge("disk", "Disk", disk.total - disk.free, disk.total, left))
+    return rows
+
+
+def page():
+    session = os.environ.get("GRAY_SESSION_ID")
+    plans = limits() or [{"title": "Plan limits", "rows": [],
+                          "empty": "None yet. They show once a provider reports them."}]
+    return {"version": 1, "sections": [
+        *plans,
+        {"id": "chat", "title": "This chat", "rows": context(session) if session else []},
+        {"id": "computer", "title": "This computer", "fold": True, "rows": computer()},
+    ]}
+
+
+def serve():
+    for line in sys.stdin:
+        ask = json.loads(line)
+        if ask.get("method") == "plugin/shutdown":
+            break
+        if "id" in ask:
+            known = ask["method"] == "plugin/manifest"
+            answer = {"result": MANIFEST} if known else {
+                "error": {"code": -32601, "message": "unknown method"}}
+            print(json.dumps({"id": ask["id"], **answer}), flush=True)
+
+
+if sys.argv[1:] == ["manifest"]:
+    print(json.dumps(MANIFEST))
+elif sys.argv[1:] == ["page"]:
+    print(json.dumps(page()))
+else:
+    serve()

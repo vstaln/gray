@@ -423,6 +423,9 @@ Everyone can hide or move all of these under Settings, Layout, or by id,
 
 ### Example: your messages in the side panel
 
+Finished plugins to install or copy from are in
+[examples/plugins](https://github.com/vstaln/gray/tree/main/examples/plugins).
+
 This one file lists what you wrote in the chat and jumps to a message when you
 click it. Save it as `gray-mine`, run `chmod +x gray-mine`, then
 `gray plugin install ./gray-mine`.
