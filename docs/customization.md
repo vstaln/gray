@@ -148,9 +148,10 @@ alone.
 | `sidebar.side` | `left`, `right` | `left` |
 | `sidebar.items` | ordered list of `main` (one chat that always stays the same), `inbox`, `new`, `search`, `projects`, `plugins` or any slash command; what is left out is hidden | `main`, `new`, `search`, then every plugin page |
 | `sidebar.known` | plugin pages Gray has already offered in a changed sidebar; a page missing here is added to `sidebar.items` once | kept by Gray |
-| `sidebar.group` | `date`, `project`, `none` | `date` |
+| `sidebar.group` | `status`, `date`, `project`, `none`; `status` puts chats that ask you something, run or have just finished above the rest, which stay by date | `status` |
 | `sidebar.icons` | icons beside the sidebar items | `true` |
 | `sidebar.files` | show the files of the open folder below the sessions | `false` |
+| `sidebar.details` | give every chat a second line with its model, folder and time; without it a chat has one line, and a second one only while it works or waits for you | `false` |
 | `pane.side` | `right`, `left` | `right` |
 | `accounts.hidden` | what Settings > Accounts and the limits panel leave out: a provider (`claude`) or one account (`claude/work`); hidden accounts keep working | none |
 | `accounts.emails` | show account emails in Settings > Accounts | `true` |
@@ -437,6 +438,12 @@ the chosen one above anything already in the box. The shortcut is named
 `history`. That list is the one Gray in a terminal uses,
 `~/.gray/history.jsonl`.
 
+### The slash menu
+
+Typing `/` shows four commands from plugins and four of Gray's own. The ones you
+run most come first, and a description shows for the row you are on. Keep typing
+to search every command, or pick All commands for the whole list.
+
 ### Undo to a message
 
 Undo to here, beside Copy and Edit on a message you sent, takes that message and
@@ -456,6 +463,13 @@ and leaves the chat as it is. They run `/export` and `/fork`, so they need the
 essentials plugin, and they wait for a chat that is still working. As shortcuts
 they are named `copy-chat`, `export-chat` and `fork-chat`.
 
+### Pictures an agent looks at
+
+Pictures an agent looks at stand under its step while it does. Then they shrink
+to the end of the step's line, and of the line for the whole turn when that is
+folded. A click opens them large, and opening the step shows them in the size
+set by `pictures`.
+
 ### Messages while Gray works
 
 A message sent during a turn waits in the window and goes out when the turn
@@ -472,6 +486,10 @@ message box. The Gray logo opens it.
 When `sidebar.files` is on, the files at the end of the sidebar belong to the open folder. A click shows a file in
 the pane, where it can be added to the message. Hidden and ignored files are
 left out.
+
+Chats that wait for an answer, are working or have finished since you last
+looked stand at the top of the sidebar. The rest follow by date, and the menu
+beside Chats has other ways to group them.
 
 Hover a session in the sidebar to pin it to the top. The edges of the sidebar
 and the pane can be dragged, and their widths are remembered. The pane holds

@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -272,6 +272,14 @@ pub struct Talk {
     pub offered: Option<String>,
 }
 
+impl Talk {
+    /// How far the end of the chat lies below the bottom of its view.
+    fn behind(&self) -> Option<Pixels> {
+        let last = self.list.bounds_for_item(self.rows.len().checked_sub(1)?)?;
+        Some(last.bottom() - self.slack - self.list.viewport_bounds().bottom())
+    }
+}
+
 #[derive(Default)]
 pub struct Inbox {
     pub waiting: Vec<usize>,
@@ -458,6 +466,11 @@ impl Picker {
 
     fn row(&self) -> usize {
         self.selected() - self.first_row()
+    }
+
+    /// Whether an empty slash menu shows a few commands instead of all.
+    pub fn brief(&self) -> bool {
+        self.kind == Kinds::Slash && self.slash_cmd.is_none() && self.lane != picker::ALL
     }
 
     fn opening(&self) -> Vec<Choice> {
@@ -996,6 +1009,7 @@ impl Gray {
                 pinned: strings(&saved["pinned"]),
                 renaming: None,
                 menu: None,
+                opened: None,
             },
             snoozed: snooze::read(&saved["snoozed"]),
             detail: None,
@@ -1037,6 +1051,8 @@ impl Gray {
                 command_args: HashMap::new(),
                 command_stamps: prefs::command_stamps(),
                 dismissed: String::new(),
+                plugged: HashSet::new(),
+                used: strings(&saved["commands"]),
             },
             updates: updates::Updates {
                 programs: update::programs(),

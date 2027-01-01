@@ -1,6 +1,6 @@
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::time::Instant;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::http_client::Url;
 use serde::{Deserialize, Serialize};
@@ -8,14 +8,17 @@ use serde_json::Value;
 
 use crate::app::IMAGES;
 use crate::art::icons::GIcon;
+use crate::art::motion;
 use crate::chat::shell::{self, Deeds, Verb};
 use crate::code::git::Marks;
 use crate::view::first_line;
 
+mod steady;
 mod tally;
 mod tool;
 mod turn;
 
+pub use steady::Steady;
 pub use tally::{Tally, files_of, rows};
 use tally::{pictures_of, unlisted};
 pub use tool::base;
@@ -49,6 +52,8 @@ pub struct Tool {
     pub began: u64,
     pub tail: Vec<String>,
     pub images: Vec<Picture>,
+    /// When the pictures came in while the app watched.
+    pub seen: Option<Instant>,
     deeds: Option<Deeds>,
     pub draft: bool,
 }
@@ -226,6 +231,7 @@ pub struct Turn {
     pub limited: Option<Hit>,
     pub moved: Option<Moved>,
     pub heard: u64,
+    pub steady: RefCell<Steady>,
     text_sealed: bool,
 }
 

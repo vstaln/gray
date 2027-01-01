@@ -15,7 +15,12 @@ use crate::{
 };
 use collections::VecDeque;
 use refineable::Refineable as _;
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{
+    cell::RefCell,
+    ops::Range,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use sum_tree::{Bias, Dimensions, SumTree};
 
 type RenderItemFn = dyn FnMut(usize, &mut Window, &mut App) -> AnyElement + 'static;
@@ -73,6 +78,49 @@ struct StateInner {
     measuring_behavior: ListMeasuringBehavior,
     pending_scroll: Option<PendingScroll>,
     follow_state: FollowState,
+    glide: Glide,
+}
+
+/// How quickly a followed list catches up with its end, per second.
+const GLIDE_STIFFNESS: f32 = 16.;
+/// A list that was not drawn for this long goes straight to its end.
+const GLIDE_STALE: Duration = Duration::from_millis(250);
+const GLIDE_STEP: f32 = 0.1;
+
+/// Moves a list that follows its end there on a critically damped spring, so
+/// growing content slides up instead of jumping a line at a time.
+#[derive(Default)]
+struct Glide {
+    on: bool,
+    /// Where the list stood when it was last laid out, with its height.
+    stood: Option<(ListOffset, Pixels, Instant)>,
+    /// What rounding to whole pixels left out of the last position.
+    slip: f32,
+    /// How fast the distance to the end changes, in pixels per second.
+    speed: f32,
+}
+
+impl Glide {
+    /// A glide under way ends at the end, also once it is switched off.
+    fn moves(&self) -> bool {
+        self.on || self.speed != 0.
+    }
+
+    fn rest(&mut self) {
+        self.stood = None;
+        self.slip = 0.;
+        self.speed = 0.;
+    }
+
+    /// The distance left to the end after this frame, from `away` before it.
+    fn step(&mut self, away: f32, passed: Duration) -> f32 {
+        let passed = passed.as_secs_f32().min(GLIDE_STEP);
+        let away = away + self.slip;
+        let pull = self.speed + GLIDE_STIFFNESS * away;
+        let fade = (-GLIDE_STIFFNESS * passed).exp();
+        self.speed = (self.speed - GLIDE_STIFFNESS * pull * passed) * fade;
+        (away + pull * passed) * fade
+    }
 }
 
 /// Deferred scroll adjustment applied after the scroll-top item has been remeasured.
@@ -325,6 +373,7 @@ impl ListState {
             measuring_behavior: ListMeasuringBehavior::default(),
             pending_scroll: None,
             follow_state: FollowState::default(),
+            glide: Glide::default(),
         })));
         this.splice(0..0, item_count);
         this
@@ -514,6 +563,11 @@ impl ListState {
         focus_handles: impl IntoIterator<Item = Option<FocusHandle>>,
     ) {
         let state = &mut *self.0.borrow_mut();
+        if let Some((stood, ..)) = state.glide.stood
+            && old_range.start <= stood.item_ix
+        {
+            state.glide.rest();
+        }
 
         let mut old_items = state.items.cursor::<Count>(());
         let mut new_items = old_items.slice(&Count(old_range.start), Bias::Right);
@@ -603,6 +657,7 @@ impl ListState {
     pub fn scroll_to_end(&self) {
         let state = &mut *self.0.borrow_mut();
         let item_count = state.items.summary().count;
+        state.glide.rest();
         state.pending_scroll = None;
         state.logical_scroll_top = Some(ListOffset {
             item_ix: item_count,
@@ -616,6 +671,7 @@ impl ListState {
     /// following occurs.
     pub fn set_follow_mode(&self, mode: FollowMode) {
         let state = &mut *self.0.borrow_mut();
+        state.glide.rest();
 
         match mode {
             FollowMode::Normal => {
@@ -632,6 +688,12 @@ impl ListState {
                 }
             }
         }
+    }
+
+    /// Whether a list in `Tail` mode glides to its end as it grows, instead of
+    /// jumping there.
+    pub fn set_glide(&self, on: bool) {
+        self.0.borrow_mut().glide.on = on;
     }
 
     /// Pause tail-following, freezing the list at its current scroll
@@ -1127,10 +1189,29 @@ impl StateInner {
         // Prepare to start walking upward from the item at the scroll top.
         cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
 
+        let stood = match self.glide.stood.take() {
+            Some((stood, height, at))
+                if self.glide.moves()
+                    && self.follow_state.is_following()
+                    && height == available_height
+                    && at.elapsed() < GLIDE_STALE =>
+            {
+                Some((stood, at.elapsed()))
+            }
+            _ => {
+                self.glide.rest();
+                None
+            }
+        };
+        let reach = stood.map_or(usize::MAX, |(stood, _)| stood.item_ix);
+        let mut behind = px(0.);
+
         // If the rendered items do not fill the visible region, then adjust
         // the scroll top upward.
         if rendered_height - scroll_top.offset_in_item < available_height {
-            while rendered_height < available_height {
+            while rendered_height < available_height
+                || (cursor.start().0 > reach && rendered_height < available_height * 2.)
+            {
                 cursor.prev();
                 if let Some(item) = cursor.item() {
                     let item_index = cursor.start().0;
@@ -1155,10 +1236,40 @@ impl StateInner {
                 }
             }
 
+            let first = cursor.start().0;
+            if let Some((stood, passed)) = stood {
+                let above = measured_items
+                    .iter()
+                    .take(stood.item_ix.saturating_sub(first))
+                    .filter_map(|item| item.size())
+                    .fold(stood.offset_in_item, |sum, size| sum + size.height);
+                let away = rendered_height - above - available_height;
+                let drawn = first <= stood.item_ix;
+                if drawn && away > px(0.) && away <= available_height {
+                    let left = self.glide.step(away.0, passed);
+                    let scale = window.scale_factor();
+                    behind = px((left * scale).round() / scale).clamp(px(0.), away);
+                    self.glide.slip = left - behind.0;
+                }
+                if behind == px(0.) {
+                    self.glide.rest();
+                } else {
+                    window.request_animation_frame();
+                }
+            }
+
             scroll_top = ListOffset {
-                item_ix: cursor.start().0,
-                offset_in_item: rendered_height - available_height,
+                item_ix: first,
+                offset_in_item: rendered_height - available_height - behind,
             };
+            while let Some(size) = item_layouts.front().map(|item| item.size)
+                && scroll_top.offset_in_item >= size.height
+                && item_layouts.len() > 1
+            {
+                scroll_top.item_ix += 1;
+                scroll_top.offset_in_item -= size.height;
+                item_layouts.pop_front();
+            }
 
             match self.alignment {
                 ListAlignment::Top => {
@@ -1166,13 +1277,13 @@ impl StateInner {
                     self.logical_scroll_top = Some(scroll_top);
                 }
                 ListAlignment::Bottom => {
-                    scroll_top = ListOffset {
-                        item_ix: cursor.start().0,
-                        offset_in_item: rendered_height - available_height,
-                    };
                     self.logical_scroll_top = None;
                 }
             };
+        }
+
+        if self.glide.moves() && self.follow_state.is_following() {
+            self.glide.stood = Some((scroll_top, available_height, Instant::now()));
         }
 
         // Measure items in the leading overdraw

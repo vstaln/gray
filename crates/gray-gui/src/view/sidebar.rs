@@ -355,7 +355,8 @@ impl Gray {
                             let act = Act::Set(vec!["sidebar", "group"], Some(to.into()));
                             choice(&me, name, act).checked(group == to)
                         };
-                        menu.item(by("By date", "date"))
+                        menu.item(by("By status", "status"))
+                            .item(by("By date", "date"))
                             .item(by("By folder", "project"))
                             .item(by("One list", "none"))
                             .separator()
@@ -496,6 +497,20 @@ impl Gray {
         };
         let menu = self.session_menu(id, cx);
         let me = cx.weak_entity();
+        let (about, act) = match self.archived.contains(id) {
+            true => ("Unarchive", Act::Archive(id.clone())),
+            false => ("Archive", Act::Archive(id.clone())),
+        };
+        let archive = Button::new(SharedString::from(format!("archive-{id}")))
+            .ghost()
+            .size(px(22.))
+            .p_0()
+            .child(Icon::new(GIcon::Archive).size(px(14.)).text_color(ink.mute))
+            .tooltip(about)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.act(act.clone(), window, cx)
+            }));
         let dots = div()
             .absolute()
             .right(px(-8.))
@@ -503,11 +518,13 @@ impl Gray {
             .h_full()
             .flex()
             .items_center()
+            .pl(px(6.))
             .bg(over)
             .when(!menu_open, |s| {
                 s.invisible().group_hover("session", |s| s.visible())
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(archive)
             .child(
                 Button::new(SharedString::from(format!("more-{id}")))
                     .ghost()
@@ -542,6 +559,16 @@ impl Gray {
         } else {
             None
         };
+        let whole = self.prefs.flag(&["sidebar", "details"], false);
+        let asked = conv.and_then(|c| c.ask.as_ref()).map(|ask| {
+            let asked = ask
+                .questions
+                .get(ask.at)
+                .map(|q| first_line(&text_of(q, "question")));
+            asked
+                .filter(|said| !said.is_empty())
+                .unwrap_or_else(|| "Waiting for you".into())
+        });
         let when = if conv.is_some_and(|c| c.ask.is_some()) {
             Some("Waiting for you".to_string())
         } else if running_here || running_far {
@@ -555,11 +582,21 @@ impl Gray {
             .then(|| self.busy_subagents(id))
             .flatten();
         let live = busy.is_some() || live_act.is_some();
+        let mark = self.mark(id, &ink);
+        let aside = (!whole && naming.is_none() && mark.is_none()).then(|| {
+            div()
+                .flex_none()
+                .text_size(ink.size(12.))
+                .map(|s| match cut {
+                    true => s.text_color(ink.warn).child("Unfinished"),
+                    false => s.text_color(ink.mute).child(ago(session.at)),
+                })
+        });
         let shining = |said: String| {
             let line = div().min_w_0().truncate().child(swept(said, &ink));
             line.into_any_element()
         };
-        let when = match (busy, live_act.clone()) {
+        let mut when = match (busy, live_act.clone()) {
             (Some(said), _) => Some(shining(said)),
             (None, Some(said)) => Some(shining(said)),
             (None, None) => when.map(|when| {
@@ -571,6 +608,12 @@ impl Gray {
                     .child(when)
                     .into_any_element()
             }),
+        };
+        let brief = match (asked, live) {
+            _ if whole => None,
+            (Some(said), _) => Some(div().min_w_0().truncate().child(said).into_any_element()),
+            (None, true) => when.take(),
+            (None, false) => None,
         };
         let (model, from) = conv
             .filter(|c| !c.model.is_empty())
@@ -757,7 +800,8 @@ impl Gray {
                     .h(ink.size(22.))
                     .gap(px(6.))
                     .child(title)
-                    .children(self.mark(id, &ink).map(|mark| {
+                    .children(aside)
+                    .children(mark.map(|mark| {
                         h_flex()
                             .flex_none()
                             .justify_center()
@@ -767,23 +811,34 @@ impl Gray {
                     }))
                     .when(naming.is_none(), |s| s.child(dots)),
             )
-            .child(
-                h_flex()
+            .children(brief.map(|said| {
+                div()
                     .w_full()
-                    .justify_between()
-                    .gap(px(8.))
+                    .min_w_0()
+                    .overflow_hidden()
                     .text_size(ink.size(12.))
                     .text_color(ink.mute)
-                    .child(place)
-                    .children(when.map(|when| {
-                        div()
-                            .map(|s| match live {
-                                true => s.flex_1().min_w_0().overflow_hidden(),
-                                false => s.flex_none(),
-                            })
-                            .child(when)
-                    })),
-            )
+                    .child(said)
+            }))
+            .when(whole, |s| {
+                s.child(
+                    h_flex()
+                        .w_full()
+                        .justify_between()
+                        .gap(px(8.))
+                        .text_size(ink.size(12.))
+                        .text_color(ink.mute)
+                        .child(place)
+                        .children(when.map(|when| {
+                            div()
+                                .map(|s| match live {
+                                    true => s.flex_1().min_w_0().overflow_hidden(),
+                                    false => s.flex_none(),
+                                })
+                                .child(when)
+                        })),
+                )
+            })
             .context_menu(menu);
         div().w_full().px(px(8.)).pb(ink.gap(1.)).child(card)
     }

@@ -727,6 +727,16 @@ impl Gray {
                 ),
                 ink,
             ))
+            .child(row(
+                "Model and folder under each chat",
+                self.switch(
+                    "Model and folder under each chat",
+                    vec!["sidebar", "details"],
+                    self.prefs.flag(&["sidebar", "details"], false),
+                    cx,
+                ),
+                ink,
+            ))
             .child(self.entries(ink, cx))
             .child(self.more("more-layout", more, ink, cx))
     }

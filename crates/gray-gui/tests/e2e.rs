@@ -67,7 +67,7 @@ impl Gui {
         gui
     }
 
-    fn wait(&self, what: &str, done: impl Fn(&Value) -> bool) -> Value {
+    fn wait(&self, what: &str, mut done: impl FnMut(&Value) -> bool) -> Value {
         let deadline = Instant::now() + Duration::from_secs(40);
         loop {
             let state: Value = fs::read(self.root.join("state.json"))
@@ -130,12 +130,111 @@ impl Drop for Gui {
     }
 }
 
+const TALKER: &str = r#"#!/usr/bin/env python3
+import json, sys, time
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": sid, **row}), flush=True)
+sid = None
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+if "--session" in sys.argv: sys.exit(0)
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=[])
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=[])
+    elif kind == "history": done(items=[])
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "prompt":
+        sid = "stub-session"
+        out("turn_start", prompt=r["text"])
+        for n in range(120):
+            out("text", delta=f"line {n}\n\n"); time.sleep(0.05)
+        out("turn_end", ok=True); done()
+    elif kind == "shutdown": break
+"#;
+
+#[test]
+fn a_reply_glides_up_and_settles_at_its_end() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-talker");
+    fs::write(&stub, TALKER).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("talker", 7, &stub, r#"{"lasting_chats": false}"#, &[]);
+    gui.send("talk");
+    gui.wait("the reply to run behind its end", |s| {
+        let behind = s["behind"].as_f64().unwrap_or_default();
+        s["running"] == true && s["following"] == true && behind > 1. && behind < 300.
+    });
+    gui.wait("the reply to end", |s| {
+        s["running"] == false && row(s, "text", "line 119")
+    });
+    gui.wait("the end in view", |s| {
+        gui.key("a");
+        s["following"] == true && s["behind"].as_f64().is_some_and(|behind| behind.abs() < 1.)
+    });
+}
+
 fn row(state: &Value, kind: &str, text: &str) -> bool {
     state["rows"]
         .as_array()
         .into_iter()
         .flatten()
         .any(|r| r[kind].as_str().is_some_and(|t| t.contains(text)))
+}
+
+const STEPS: &str = r#"#!/usr/bin/env python3
+import json, sys, time
+sid = None
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": sid, **row}), flush=True)
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+if "--session" in sys.argv: sys.exit(0)
+def step(n, file, lasts):
+    call = {"id": f"t{n}", "name": "bash", "args": {"command": f"cat {file}"}}
+    for _ in range(round(lasts / 0.1)): out("tool_call", **call); time.sleep(0.1)
+    out("tool_result", output="", **call)
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=[])
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=[])
+    elif kind == "history": done(items=[])
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "prompt":
+        sid = "steps-session"
+        out("turn_start", prompt=r["text"])
+        time.sleep(0.5)
+        for n, file in enumerate(["one", "two", "three", "four", "five"]): step(n, file, 0.1)
+        step(9, "last", 2.5)
+        out("text", delta="done"); out("turn_end", ok=True); out("result", id=r["id"], ok=True)
+    elif kind == "shutdown": break
+"#;
+
+#[test]
+fn a_step_label_stays_up_for_a_second() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-steps");
+    fs::write(&stub, STEPS).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("steps", 2, &stub, r#"{"lasting_chats": false}"#, &[]);
+    gui.send("read them all");
+    let mut seen: Vec<(String, Instant)> = Vec::new();
+    gui.wait("the answer", |s| {
+        let rows = s["rows"].as_array().into_iter().flatten();
+        let head = rows
+            .filter_map(|r| r["head"].as_str())
+            .next()
+            .unwrap_or_default();
+        if head.starts_with("Reading") && seen.last().is_none_or(|(last, _)| last != head) {
+            seen.push((head.into(), Instant::now()));
+        }
+        row(s, "text", "done")
+    });
+    let names: Vec<&str> = seen.iter().map(|(head, _)| head.as_str()).collect();
+    assert!(
+        matches!(names[..], [_, "Reading last"]),
+        "one quick step shows, and the ones after it are skipped: {names:?}"
+    );
+    let held = seen[1].1 - seen[0].1;
+    assert!(held >= Duration::from_millis(850), "held for {held:?}");
 }
 
 struct MockLlm {
@@ -213,6 +312,54 @@ fn mock_llm() -> MockLlm {
     MockLlm { url, requests }
 }
 
+const CHATS: &str = r#"#!/usr/bin/env python3
+import json, sys, time
+now = int(time.time() * 1000)
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": None, **row}), flush=True)
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+if "--session" in sys.argv: sys.exit(0)
+chats = [{"id": f"chat-{n}", "cwd": "/tmp", "title": name, "model": "stub", "last_message_at": now - n * 1000, "last_end": "done"}
+         for n, name in enumerate(["First", "Second", "Third", "Fourth"])]
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=chats)
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=[])
+    elif kind == "history": done(items=[])
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "shutdown": break
+"#;
+
+#[test]
+fn chats_take_one_line_and_archive_in_one_click() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-chats");
+    fs::write(&stub, CHATS).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("chats", 3, &stub, r#"{"lasting_chats": false}"#, &[]);
+    gui.wait("the chats", |s| s["sessions"][3] == "Fourth");
+    sleep(Duration::from_millis(500));
+    let found = gui.xdo(&["search", "--onlyvisible", "--class", "gray-gui"]);
+    let window = found.lines().next().expect("a window").to_string();
+    // The third row, one line each, where its archive button shows on hover.
+    let third = ["mousemove", "--window", &window, "184", "310"];
+    gui.xdo(&third);
+    sleep(Duration::from_millis(500));
+    gui.shot("hover");
+    gui.xdo(&["click", "1"]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let saved = fs::read(gui.root.join("home/window.json")).unwrap_or_default();
+        let saved: Value = serde_json::from_slice(&saved).unwrap_or_default();
+        if saved["archived"][0].is_string() {
+            assert_eq!(saved["archived"], serde_json::json!(["chat-2"]));
+            break;
+        }
+        assert!(Instant::now() < deadline, "nothing was archived: {saved:#}");
+        sleep(Duration::from_millis(100));
+    }
+}
+
 #[test]
 fn a_session_streams_runs_tools_and_resumes_in_a_real_gray() {
     let gray = std::env::var_os("GRAY_GUI_E2E_GRAY_BIN")
@@ -269,6 +416,70 @@ fn a_session_streams_runs_tools_and_resumes_in_a_real_gray() {
     assert!(last.contains("USE A TOOL please") && last.contains("tool-output"));
 }
 
+const STATUS: &str = r#"#!/usr/bin/env python3
+import json, sys, time
+now = int(time.time() * 1000)
+sid = sys.argv[sys.argv.index("--session") + 1] if "--session" in sys.argv else None
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": sid, **row}), flush=True)
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+chats = [{"id": f"chat-{n}", "cwd": "/tmp", "title": name, "model": "stub", "last_message_at": now - n * 1000, "last_end": "done"}
+         for n, name in enumerate(["First", "Second", "Third", "Fourth"])]
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=chats)
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=[])
+    elif kind == "history": done(items=[], model="stub", provider_id="stub")
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "prompt":
+        out("turn_start", prompt=r["text"])
+        if r["text"] == "ask me":
+            out("ask", ask_id=7, questions=[{"id": "a", "header": "", "question": "Go on?", "options": [{"label": "Yes", "description": ""}]}])
+            continue
+        time.sleep(4); out("text", delta="done"); out("turn_end", ok=True); out("result", id=r["id"], ok=True)
+    elif kind == "shutdown": break
+"#;
+
+#[test]
+fn chats_that_need_you_stand_first() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-status");
+    fs::write(&stub, STATUS).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("status", 4, &stub, r#"{"lasting_chats": false}"#, &[]);
+    let listed =
+        |names: [&'static str; 4]| move |s: &Value| s["listed"] == serde_json::json!(names);
+    gui.wait(
+        "the chats by date",
+        listed(["First", "Second", "Third", "Fourth"]),
+    );
+    let prompt = |chat: &str, text: &str| {
+        gui.key("ctrl+k");
+        gui.type_text(chat);
+        gui.wait("the chat in the palette", |s| {
+            s["picker"]["items"][0] == chat
+        });
+        gui.key("Return");
+        gui.wait("the chat", |s| s["title"] == chat && s["loading"] == false);
+        gui.send(text);
+    };
+    prompt("Fourth", "work");
+    gui.wait(
+        "the working chat on top",
+        listed(["Fourth", "First", "Second", "Third"]),
+    );
+    prompt("Third", "ask me");
+    gui.wait("the question above the working chat", |s| {
+        listed(["Third", "Fourth", "First", "Second"])(s) && s["running"] == true
+    });
+    gui.key("ctrl+n");
+    gui.wait("the finished chat above the rest", |s| {
+        s["unread"][0] == "chat-3" && listed(["Third", "Fourth", "First", "Second"])(s)
+    });
+    sleep(Duration::from_millis(500));
+    gui.shot("list");
+}
+
 const STUB: &str = r#"#!/usr/bin/env python3
 import json, os, sys
 def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": sid, **row}), flush=True)
@@ -296,6 +507,59 @@ for line in sys.stdin:
         done(); out("text", delta="answers " + json.dumps(r["answers"], sort_keys=True)); out("turn_end", ok=True); out("result", id=prompt, ok=True)
     elif kind == "shutdown": break
 "#;
+
+const PICTURE: &str = r#"#!/usr/bin/env python3
+import json, os, struct, sys, time, zlib
+sid = None
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": sid, **row}), flush=True)
+def chunk(kind, data): return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+png = os.path.abspath(__file__) + ".png"
+with open(png, "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 300, 200, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\0" + b"\xc0\x39\x2b" * 300) * 200)) + chunk(b"IEND", b""))
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+if "--session" in sys.argv: sys.exit(0)
+def step(n, command, lasts, **more):
+    call = {"id": f"t{n}", "name": "bash", "args": {"command": command}}
+    out("tool_call", **call); time.sleep(lasts); out("tool_result", output="", **call, **more)
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=[])
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=[])
+    elif kind == "history": done(items=[])
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "prompt":
+        sid = "picture-session"
+        out("turn_start", prompt=r["text"])
+        step(1, "cat shot.png", 0.1, images=[png])
+        time.sleep(2.5)
+        for _ in range(10): out("tool_call", id="t2", name="bash", args={"command": "sleep 3"}); time.sleep(0.3)
+        out("turn_end", ok=True); out("result", id=r["id"], ok=True)
+    elif kind == "shutdown": break
+"#;
+
+#[test]
+fn a_picture_shrinks_onto_its_line_when_the_agent_moves_on() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-picture");
+    fs::write(&stub, PICTURE).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("picture", 5, &stub, r#"{"lasting_chats": false}"#, &[]);
+    gui.send("look");
+    let step = |looking: bool| {
+        move |s: &Value| {
+            let mut rows = s["rows"].as_array().into_iter().flatten();
+            rows.any(|r| r["pictures"] == 1 && r["looking"] == looking)
+        }
+    };
+    gui.wait("the large picture", step(true));
+    sleep(Duration::from_millis(700));
+    gui.shot("large");
+    gui.wait("the small picture", step(false));
+    sleep(Duration::from_millis(300));
+    gui.shot("small");
+}
 
 #[test]
 fn questions_answer_from_the_keyboard_and_a_crash_returns_the_prompt() {
@@ -336,4 +600,51 @@ fn questions_answer_from_the_keyboard_and_a_crash_returns_the_prompt() {
         s["draft"] == "die early" && s["trouble"] == "the stub fell over" && s["running"] == false
     });
     gui.shot("crash");
+}
+
+const COMMANDS: &str = r#"#!/usr/bin/env python3
+import json, sys
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": None, **row}), flush=True)
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+if "--session" in sys.argv: sys.exit(0)
+commands = [{"name": name, "description": f"about {name}", "source": "plugin"} for name in ["alpha", "beta", "gamma", "delta", "ship", "zeta"]]
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=[])
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=commands)
+    elif kind == "history": done(items=[])
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "shutdown": break
+    elif "id" in r: done()
+"#;
+
+#[test]
+fn the_slash_menu_opens_short_with_the_most_used_first() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-commands");
+    fs::write(&stub, COMMANDS).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("commands", 6, &stub, r#"{"lasting_chats": false}"#, &[]);
+    gui.wait("the commands", |s| {
+        s["commands"].as_array().is_some_and(|c| c.len() == 6)
+    });
+    gui.key("slash");
+    let short = ["/alpha", "/beta", "/delta", "/gamma"];
+    let gray = ["/models", "/resume", "/new", "/accounts", "All commands"];
+    let items = |s: &Value| s["picker"]["items"].clone();
+    gui.wait("the short menu", |s| {
+        items(s) == serde_json::json!([&short[..], &gray[..]].concat())
+    });
+    gui.shot("short");
+    gui.key("Up");
+    gui.key("Return");
+    gui.wait("every command", |s| {
+        items(s).as_array().is_some_and(|i| i.len() > 12) && s["draft"] == "/"
+    });
+    gui.type_text("zeta");
+    gui.key("Return");
+    gui.wait("the command to run", |s| s["draft"] == "");
+    gui.key("slash");
+    gui.wait("the used command on top", |s| items(s)[0] == "/zeta");
 }
