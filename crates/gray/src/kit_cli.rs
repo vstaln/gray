@@ -56,16 +56,17 @@ fn send_request(req: &Value) -> anyhow::Result<Value> {
     Ok(serde_json::from_str(&raw)?)
 }
 
-fn read_piped_stdin() -> Option<String> {
+fn read_piped_stdin() -> anyhow::Result<Option<String>> {
     if std::io::stdin().is_terminal() {
-        return None;
+        return Ok(None);
     }
-    let mut buf = String::new();
-    if std::io::stdin().read_to_string(&mut buf).is_ok() && !buf.trim().is_empty() {
-        Some(buf)
-    } else {
-        None
+    let mut bytes = Vec::new();
+    std::io::stdin().read_to_end(&mut bytes)?;
+    if bytes.iter().all(|b| b.is_ascii_whitespace()) {
+        return Ok(None);
     }
+    let text = String::from_utf8(bytes).map_err(|_| anyhow::anyhow!("invalid UTF-8 on stdin"))?;
+    Ok(Some(text))
 }
 
 pub fn run(args: &[String]) -> anyhow::Result<()> {
@@ -107,10 +108,10 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                     .take_while(|a| *a != "--help" && *a != "-h")
                     .cloned()
                     .collect();
-                json!({"action": "help", "argv": target_argv})
+                json!({"action": "help", "argv": target_argv, "help_flag": !args.iter().any(|a| a == "-h")})
             } else {
                 let mut req = json!({"action": "run", "argv": args});
-                if let Some(stdin_text) = read_piped_stdin() {
+                if let Some(stdin_text) = read_piped_stdin()? {
                     req["stdin"] = Value::String(stdin_text);
                 }
                 req
@@ -118,7 +119,13 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
         }
     };
 
-    let reply = send_request(&req)?;
+    let mut reply = send_request(&req)?;
+    if let Some(name) = reply["run_help"].as_str() {
+        reply = send_request(&json!({
+            "action": "run", "argv": args, "run_help": name,
+            "turn": reply["turn"], "stdin": read_piped_stdin()?,
+        }))?;
+    }
     let ok = reply.get("ok").and_then(Value::as_bool).unwrap_or(false);
     if let Some(text) = reply.get("text").and_then(Value::as_str) {
         print!("{text}");

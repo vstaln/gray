@@ -199,6 +199,17 @@ pub fn parse_tool_entry(v: &Value) -> Option<ToolDef> {
             def = def.with_preview(preview.to_string());
         }
     }
+    def.cli_aliases = obj
+        .get("cli_aliases")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
     Some(def)
 }
 

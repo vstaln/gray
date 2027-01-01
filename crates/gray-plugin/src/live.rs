@@ -203,6 +203,14 @@ impl ToolExecutor for LiveRegistry {
         Some(defs)
     }
 
+    fn refresh_live_tools(&self) -> BoxFut<()> {
+        Box::pin(async { crate::refresh_dynamic_tools().await })
+    }
+
+    fn live_tools_epoch(&self) -> Option<u64> {
+        Some(crate::sidecar::tools_change_epoch())
+    }
+
     fn execute(&self, ctx: &ToolContext, name: &str, args: Value) -> BoxFut<ToolOutput> {
         let tools = self.tools();
         if tools.tool_names().iter().any(|n| n == name) {

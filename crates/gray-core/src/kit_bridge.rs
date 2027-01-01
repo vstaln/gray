@@ -72,6 +72,7 @@ pub(crate) struct BridgeState {
     pub(crate) token: Option<String>,
     pub(crate) carried: Arc<Mutex<ToolOutput>>,
     pub(crate) turn: Arc<AtomicU64>,
+    tools_epoch: Arc<Mutex<Option<u64>>>,
     dir: PathBuf,
     gray_bin: String,
     drafts: Arc<Mutex<Vec<(String, String)>>>,
@@ -139,6 +140,7 @@ impl KitBridge {
                 token: None,
                 carried: Arc::new(Mutex::new(ToolOutput::ok(""))),
                 turn: Arc::new(AtomicU64::new(0)),
+                tools_epoch: Arc::new(Mutex::new(None)),
                 dir: dir.clone(),
                 gray_bin: gray_bin.clone(),
                 drafts: Arc::default(),
@@ -174,6 +176,7 @@ impl KitBridge {
                 token: Some(tok.clone()),
                 carried: Arc::new(Mutex::new(ToolOutput::ok(""))),
                 turn: Arc::new(AtomicU64::new(0)),
+                tools_epoch: Arc::new(Mutex::new(None)),
                 dir: dir.clone(),
                 gray_bin: gray_bin.clone(),
                 drafts: Arc::default(),
@@ -268,8 +271,8 @@ impl KitBridge {
 
 impl BridgeState {
     fn active(&self) -> Option<(ToolContext, u64)> {
-        let ctx = self.ctx.lock().ok()?.clone()?;
-        Some((ctx, self.turn.load(Ordering::SeqCst)))
+        let ctx = self.ctx.lock().ok()?;
+        Some((ctx.clone()?, self.turn.load(Ordering::SeqCst)))
     }
 
     fn host_shell(&self, name: &str, mut args: Value) -> Value {
@@ -491,15 +494,198 @@ async fn guard(
     Ok(args)
 }
 
+fn copy_live_tools(state: &BridgeState) -> Vec<ToolDef> {
+    if let Some(defs) = state.executor.live_defs()
+        && let Ok(mut guard) = state.tools.write()
+    {
+        *guard = defs;
+    }
+    state.tools.read().map(|g| g.clone()).unwrap_or_default()
+}
+
+async fn refresh_tools_now(state: &BridgeState) -> Vec<ToolDef> {
+    state.executor.refresh_live_tools().await;
+    let epoch = state.executor.live_tools_epoch();
+    if let Ok(mut guard) = state.tools_epoch.lock() {
+        *guard = epoch;
+    }
+    copy_live_tools(state)
+}
+
+async fn fresh_tools(state: &BridgeState) -> Vec<ToolDef> {
+    let epoch = state.executor.live_tools_epoch();
+    let seen = state.tools_epoch.lock().ok().and_then(|guard| *guard);
+    if seen.is_none() || epoch != seen {
+        return refresh_tools_now(state).await;
+    }
+    copy_live_tools(state)
+}
+
+fn server_has_tools(state: &BridgeState, server: &str) -> bool {
+    let wanted = kit::sanitise_name(server);
+    state
+        .tools
+        .read()
+        .map(|tools| {
+            tools
+                .iter()
+                .any(|t| kit::mcp_server(&t.name) == Some(wanted.as_str()))
+        })
+        .unwrap_or(false)
+}
+
+async fn probe_server(state: &BridgeState, server: &str, ctx: &ToolContext) -> Option<Value> {
+    let present = state
+        .tools
+        .read()
+        .map(|tools| tools.iter().any(|t| t.name == "mcp_doctor"))
+        .unwrap_or(false);
+    if !present {
+        return None;
+    }
+    let out = state
+        .executor
+        .execute(ctx, "mcp_doctor", json!({"name": server, "state": true}))
+        .await;
+    if out.is_error {
+        return None;
+    }
+    serde_json::from_str(out.content.trim()).ok()
+}
+
+async fn await_server_tools(
+    state: &BridgeState,
+    server: &str,
+    ctx: &ToolContext,
+    turn: u64,
+) -> bool {
+    if server.starts_with('-') || server == "bash" || kit::is_kit_name(server) {
+        return false;
+    }
+    let started = tokio::time::Instant::now();
+    let grace = started + std::time::Duration::from_secs(2);
+    let mut deadline = None;
+    let mut ready_deadline = None;
+    let mut last_forced = None;
+    loop {
+        if ctx.cancel.is_cancelled() || state.turn.load(Ordering::SeqCst) != turn {
+            return false;
+        }
+        fresh_tools(state).await;
+        if server_has_tools(state, server) {
+            return false;
+        }
+        let until = ready_deadline
+            .or(deadline)
+            .unwrap_or(started + std::time::Duration::from_secs(32));
+        let probe = tokio::select! {
+            _ = ctx.cancel.cancelled() => return false,
+            probe = tokio::time::timeout_at(until, probe_server(state, server, ctx)) => probe,
+        };
+        let Ok(probe) = probe else {
+            return true;
+        };
+        match probe {
+            Some(info) => {
+                if !info
+                    .get("configured")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    return false;
+                }
+                let server_state = info.get("state").and_then(Value::as_str).unwrap_or("");
+                if server_state == "ready" {
+                    if info.get("tools").and_then(Value::as_u64) == Some(0) {
+                        return false;
+                    }
+                    let now = tokio::time::Instant::now();
+                    if last_forced.is_none_or(|at| {
+                        now.duration_since(at) >= std::time::Duration::from_millis(200)
+                    }) {
+                        refresh_tools_now(state).await;
+                        last_forced = Some(now);
+                    }
+                    if server_has_tools(state, server) {
+                        return false;
+                    }
+                    let deadline = ready_deadline
+                        .get_or_insert_with(|| now + std::time::Duration::from_secs(2));
+                    if now >= *deadline {
+                        return true;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    continue;
+                }
+                ready_deadline = None;
+                if server_state != "connecting" && server_state != "failed" {
+                    return false;
+                }
+                let timeout_secs = info
+                    .get("timeout")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(30)
+                    .min(3600);
+                let deadline = deadline.get_or_insert_with(|| {
+                    started + std::time::Duration::from_secs(timeout_secs + 2)
+                });
+                if tokio::time::Instant::now() >= *deadline {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+            None => {
+                if tokio::time::Instant::now() >= grace {
+                    return false;
+                }
+                let now = tokio::time::Instant::now();
+                if last_forced.is_none_or(|at| {
+                    now.duration_since(at) >= std::time::Duration::from_millis(500)
+                }) {
+                    refresh_tools_now(state).await;
+                    last_forced = Some(now);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            }
+        }
+    }
+}
+
+async fn resolve_or_wait(
+    state: &BridgeState,
+    argv: &[String],
+    active: Option<&(ToolContext, u64)>,
+) -> (Vec<ToolDef>, Option<(String, usize)>, bool) {
+    let mut tools = fresh_tools(state).await;
+    if let Some(resolved) = kit::resolve_target(&tools, argv) {
+        return (tools, Some(resolved), false);
+    }
+    let mut connecting = false;
+    if let Some(first) = argv.first().filter(|first| !first.starts_with('-'))
+        && let Some((ctx, turn)) = active
+    {
+        let server = kit::mcp_server(first).unwrap_or(first);
+        connecting = await_server_tools(state, server, ctx, *turn).await;
+        tools = fresh_tools(state).await;
+    }
+    let resolved = kit::resolve_target(&tools, argv);
+    let connecting = connecting && resolved.is_none();
+    (tools, resolved, connecting)
+}
+
+fn connecting_reply(server: &str) -> Value {
+    json!({"ok": false, "error": format!("kit: {server} is still connecting")})
+}
+
 async fn dispatch(req: Value, state: &BridgeState) -> Value {
     if !state.authorized(&req) {
         return json!({"ok": false, "error": "unauthorized"});
     }
-    let tools = state.tools.read().map(|g| g.clone()).unwrap_or_default();
-    let action = req.get("action").and_then(Value::as_str).unwrap_or("");
-    match action {
-        "list" => json!({"ok": true, "text": kit::list_text(&tools)}),
+    let active = state.active();
+    match req["action"].as_str().unwrap_or("") {
+        "list" => json!({"ok": true, "text": kit::list_text(&fresh_tools(state).await)}),
         "search" => {
+            let tools = fresh_tools(state).await;
             let query = req.get("target").and_then(Value::as_str).unwrap_or("");
             let limit = req
                 .get("limit")
@@ -523,10 +709,21 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                         .map(|s| vec![s.to_string()])
                         .unwrap_or_default()
                 });
-            let Some((name, _)) = kit::resolve_target(&tools, &argv) else {
+            let (tools, resolution, connecting) =
+                resolve_or_wait(state, &argv, active.as_ref()).await;
+            let Some((name, _)) = resolution else {
+                if connecting && let Some(server) = argv.first() {
+                    return connecting_reply(server);
+                }
                 return unresolved_reply(&tools, &argv);
             };
             match tools.iter().find(|t| t.name == name) {
+                Some(def) if req["help_flag"] == true && kit::schema_owns(def, "help") => {
+                    let Some((_, turn)) = active else {
+                        return json!({"ok": false, "error": "kit: no active session turn"});
+                    };
+                    json!({"ok": true, "run_help": name, "turn": turn})
+                }
                 Some(def) => json!({"ok": true, "text": kit::format_help(&tools, def)}),
                 None => json!({"ok": false, "error": kit::unknown_tool_message(&name)}),
             }
@@ -542,12 +739,22 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 })
                 .unwrap_or_default();
             let (name, args) = if !argv.is_empty() {
-                let Some((resolved, consumed)) = kit::resolve_target(&tools, &argv) else {
+                let (tools, resolution, connecting) =
+                    resolve_or_wait(state, &argv, active.as_ref()).await;
+                let Some((resolved, consumed)) = resolution else {
+                    if connecting && let Some(server) = argv.first() {
+                        return connecting_reply(server);
+                    }
                     return unresolved_reply(&tools, &argv);
                 };
                 let Some(def) = tools.iter().find(|t| t.name == resolved) else {
                     return json!({"ok": false, "error": kit::unknown_tool_message(&resolved)});
                 };
+                if let Some(expected) = req["run_help"].as_str()
+                    && (expected != resolved || !kit::schema_owns(def, "help"))
+                {
+                    return json!({"ok": false, "error": "kit: tool changed while reading input"});
+                }
                 let stdin_json = req.get("stdin").and_then(Value::as_str);
                 match kit::parse_cli_args(def, &argv[consumed..], stdin_json) {
                     Ok(v) => (resolved, v),
@@ -555,6 +762,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 }
             } else {
                 let target = req.get("target").and_then(Value::as_str).unwrap_or("");
+                let tools = fresh_tools(state).await;
                 if !tools.iter().any(|t| t.name == target) {
                     return json!({"ok": false, "error": kit::unknown_tool_message(target)});
                 }
@@ -568,9 +776,17 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
             if name == "bash" || kit::is_kit_name(&name) {
                 return json!({"ok": false, "error": format!("kit: cannot recurse into '{name}'")});
             }
-            let Some((ctx, turn)) = state.active() else {
+            let Some((ctx, turn)) = active else {
                 return json!({"ok": false, "error": "kit: no active session turn"});
             };
+            let stale = || ctx.cancel.is_cancelled() || state.turn.load(Ordering::SeqCst) != turn;
+            if stale()
+                || req["turn"]
+                    .as_u64()
+                    .is_some_and(|expected| expected != turn)
+            {
+                return json!({"ok": false, "error": "kit: session turn ended"});
+            }
 
             let hooks = state.hooks.read().map(|g| g.clone()).unwrap_or_default();
             let effective_args = match guard(&hooks, &ctx, &name, args).await {
@@ -580,6 +796,9 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 }
             };
 
+            if stale() {
+                return json!({"ok": false, "error": "kit: session turn ended"});
+            }
             let out = state
                 .executor
                 .execute(&ctx, &name, effective_args.clone())
@@ -599,7 +818,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
         "check" => {
             let name = req.get("target").and_then(Value::as_str).unwrap_or("");
             let args = req.get("args").cloned().unwrap_or_default();
-            let Some((ctx, _)) = state.active() else {
+            let Some((ctx, _)) = active else {
                 return json!({"ok": false, "error": "kit: no active session turn"});
             };
             let hooks = state.hooks.read().map(|g| g.clone()).unwrap_or_default();
