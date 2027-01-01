@@ -844,6 +844,14 @@
    ],
    "featured": false
   },
+  "nous": {
+   "name": "Nous Portal",
+   "base_url": "https://inference-api.nousresearch.com/v1",
+   "env_key": [
+    "NOUS_API_KEY"
+   ],
+   "featured": false
+  },
   "nova": {
    "name": "Nova",
    "base_url": "https://api.nova.amazon.com/v1",
@@ -1457,6 +1465,11 @@
   }
  ],
  "env_keys": {
+  "nous": {
+   "vars": [
+    "NOUS_API_KEY"
+   ]
+  },
   "fireworks-ai": {
    "vars": [
     "FIREWORKS_API_KEY"
