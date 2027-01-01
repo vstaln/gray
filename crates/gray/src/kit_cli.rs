@@ -108,11 +108,7 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
                     .take_while(|a| *a != "--help" && *a != "-h")
                     .cloned()
                     .collect();
-                let mut req = json!({"action": "help", "argv": target_argv, "run": args});
-                if let Some(stdin_text) = read_piped_stdin()? {
-                    req["stdin"] = Value::String(stdin_text);
-                }
-                req
+                json!({"action": "help", "argv": target_argv, "help_flag": !args.iter().any(|a| a == "-h")})
             } else {
                 let mut req = json!({"action": "run", "argv": args});
                 if let Some(stdin_text) = read_piped_stdin()? {
@@ -123,7 +119,13 @@ pub fn run(args: &[String]) -> anyhow::Result<()> {
         }
     };
 
-    let reply = send_request(&req)?;
+    let mut reply = send_request(&req)?;
+    if let Some(name) = reply["run_help"].as_str() {
+        reply = send_request(&json!({
+            "action": "run", "argv": args, "run_help": name,
+            "turn": reply["turn"], "stdin": read_piped_stdin()?,
+        }))?;
+    }
     let ok = reply.get("ok").and_then(Value::as_bool).unwrap_or(false);
     if let Some(text) = reply.get("text").and_then(Value::as_str) {
         print!("{text}");

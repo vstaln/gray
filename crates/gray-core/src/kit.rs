@@ -74,7 +74,7 @@ fn call_name(all: &[ToolDef], t: &ToolDef) -> String {
         .and_then(|rest| rest.split_once("__"))
         .filter(|(server, tool)| {
             !matches!(*server, "list" | "search" | "help" | "open")
-                && resolve_target_with(&[server, tool], |n| all.iter().any(|t| t.name == n))
+                && resolve_target(all, &[server.to_string(), tool.to_string()])
                     .is_some_and(|(name, _)| name == t.name)
         });
     match short {
@@ -680,6 +680,15 @@ fn type_listed(shape: &Shape, kind: TypeKind) -> bool {
         .is_some_and(|types| types.contains(&kind))
 }
 
+fn boolean_switch(shape: &Shape) -> bool {
+    type_listed(shape, TypeKind::Boolean)
+        && shape.types.as_ref().is_some_and(|types| {
+            types
+                .iter()
+                .all(|kind| matches!(kind, TypeKind::Boolean | TypeKind::Null))
+        })
+}
+
 fn coerce_text(raw: &str, schema: Option<&Shape>) -> Result<Value, String> {
     let Some(shape) = schema else {
         return Ok(infer_untyped(raw));
@@ -726,11 +735,13 @@ fn coerce_text(raw: &str, schema: Option<&Shape>) -> Result<Value, String> {
         if let Some(value) = bool_literal(raw) {
             return Ok(Value::Bool(value));
         }
-        return Err(if raw.is_empty() {
-            "empty boolean value".into()
-        } else {
-            "invalid boolean value".into()
-        });
+        if boolean_switch(shape) {
+            return Err(if raw.is_empty() {
+                "empty boolean value".into()
+            } else {
+                "invalid boolean value".into()
+            });
+        }
     }
     if integer && !number {
         return parse_integer_literal(raw);
@@ -1332,9 +1343,7 @@ pub fn format_help(all: &[ToolDef], t: &ToolDef) -> String {
                     notes.push("repeat the flag once per item, or pass a JSON list".into());
                 }
             }
-            if type_allows(spec, TypeKind::Boolean)
-                && spec.types.as_ref().is_some_and(|types| types.len() == 1)
-            {
+            if boolean_switch(spec) {
                 let flag = key.replace('_', "-");
                 let inverse = format!("no-{flag}");
                 if match_named_key(props, &inverse).ok().flatten().is_none() {
@@ -1574,12 +1583,7 @@ pub fn parse_cli_args(
                 && match_named_key(&root.properties, rest)?.is_none()
             {
                 match match_named_key(&root.properties, no_rest)? {
-                    Some(key)
-                        if root.properties.get(&key).is_some_and(|shape| {
-                            type_allows(shape, TypeKind::Boolean)
-                                && shape.types.as_ref().is_some_and(|types| types.len() == 1)
-                        }) =>
-                    {
+                    Some(key) if root.properties.get(&key).is_some_and(boolean_switch) => {
                         obj.insert(key, Value::Bool(false));
                         i += 1;
                         continue;
@@ -1596,13 +1600,15 @@ pub fn parse_cli_args(
                 }
             }
             let (path, schema) = flag_path(&root, rest, &def.name)?;
-            let is_bool = schema.is_some_and(|shape| {
-                type_allows(shape, TypeKind::Boolean)
-                    && shape.types.as_ref().is_some_and(|types| types.len() == 1)
-            });
+            let is_bool = schema.is_some_and(boolean_switch);
             let typeless = schema.is_none_or(|shape| shape.types.is_none());
             match args.get(i + 1) {
-                Some(next) if is_bool && bool_literal(next).is_some() => {
+                Some(next)
+                    if is_bool
+                        && (bool_literal(next).is_some()
+                            || (next == "null"
+                                && schema.is_some_and(|s| type_listed(s, TypeKind::Null)))) =>
+                {
                     insert_flag_path(&mut obj, &path, next, schema)?;
                     i += 2;
                 }

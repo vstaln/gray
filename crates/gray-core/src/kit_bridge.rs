@@ -271,8 +271,8 @@ impl KitBridge {
 
 impl BridgeState {
     fn active(&self) -> Option<(ToolContext, u64)> {
-        let ctx = self.ctx.lock().ok()?.clone()?;
-        Some((ctx, self.turn.load(Ordering::SeqCst)))
+        let ctx = self.ctx.lock().ok()?;
+        Some((ctx.clone()?, self.turn.load(Ordering::SeqCst)))
     }
 
     fn host_shell(&self, name: &str, mut args: Value) -> Value {
@@ -534,7 +534,7 @@ fn server_has_tools(state: &BridgeState, server: &str) -> bool {
         .unwrap_or(false)
 }
 
-async fn probe_server(state: &BridgeState, server: &str) -> Option<Value> {
+async fn probe_server(state: &BridgeState, server: &str, ctx: &ToolContext) -> Option<Value> {
     let present = state
         .tools
         .read()
@@ -543,10 +543,9 @@ async fn probe_server(state: &BridgeState, server: &str) -> Option<Value> {
     if !present {
         return None;
     }
-    let (ctx, _) = state.active()?;
     let out = state
         .executor
-        .execute(&ctx, "mcp_doctor", json!({"name": server, "state": true}))
+        .execute(ctx, "mcp_doctor", json!({"name": server, "state": true}))
         .await;
     if out.is_error {
         return None;
@@ -554,7 +553,12 @@ async fn probe_server(state: &BridgeState, server: &str) -> Option<Value> {
     serde_json::from_str(out.content.trim()).ok()
 }
 
-async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
+async fn await_server_tools(
+    state: &BridgeState,
+    server: &str,
+    ctx: &ToolContext,
+    turn: u64,
+) -> bool {
     if server.starts_with('-') || server == "bash" || kit::is_kit_name(server) {
         return false;
     }
@@ -564,11 +568,24 @@ async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
     let mut ready_deadline = None;
     let mut last_forced = None;
     loop {
+        if ctx.cancel.is_cancelled() || state.turn.load(Ordering::SeqCst) != turn {
+            return false;
+        }
         fresh_tools(state).await;
         if server_has_tools(state, server) {
             return false;
         }
-        match probe_server(state, server).await {
+        let until = ready_deadline
+            .or(deadline)
+            .unwrap_or(started + std::time::Duration::from_secs(32));
+        let probe = tokio::select! {
+            _ = ctx.cancel.cancelled() => return false,
+            probe = tokio::time::timeout_at(until, probe_server(state, server, ctx)) => probe,
+        };
+        let Ok(probe) = probe else {
+            return true;
+        };
+        match probe {
             Some(info) => {
                 if !info
                     .get("configured")
@@ -637,14 +654,18 @@ async fn await_server_tools(state: &BridgeState, server: &str) -> bool {
 async fn resolve_or_wait(
     state: &BridgeState,
     argv: &[String],
+    active: Option<&(ToolContext, u64)>,
 ) -> (Vec<ToolDef>, Option<(String, usize)>, bool) {
     let mut tools = fresh_tools(state).await;
     if let Some(resolved) = kit::resolve_target(&tools, argv) {
         return (tools, Some(resolved), false);
     }
     let mut connecting = false;
-    if let Some(first) = argv.first().filter(|first| !first.starts_with('-')) {
-        connecting = await_server_tools(state, first).await;
+    if let Some(first) = argv.first().filter(|first| !first.starts_with('-'))
+        && let Some((ctx, turn)) = active
+    {
+        let server = kit::mcp_server(first).unwrap_or(first);
+        connecting = await_server_tools(state, server, ctx, *turn).await;
         tools = fresh_tools(state).await;
     }
     let resolved = kit::resolve_target(&tools, argv);
@@ -660,37 +681,11 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
     if !state.authorized(&req) {
         return json!({"ok": false, "error": "unauthorized"});
     }
-    let mut req = req;
-    let mut action = req
-        .get("action")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    if action == "help" {
-        let argv: Vec<String> = req
-            .get("argv")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let tools = fresh_tools(state).await;
-        if let Some((name, _)) = kit::resolve_target(&tools, &argv)
-            && let Some(def) = tools.iter().find(|t| t.name == name)
-            && kit::schema_owns(def, "help")
-            && let Some(run) = req.get("run").cloned()
-        {
-            req["action"] = json!("run");
-            req["argv"] = run;
-            action = "run".to_string();
-        }
-    }
-    let tools = fresh_tools(state).await;
-    match action.as_str() {
-        "list" => json!({"ok": true, "text": kit::list_text(&tools)}),
+    let active = state.active();
+    match req["action"].as_str().unwrap_or("") {
+        "list" => json!({"ok": true, "text": kit::list_text(&fresh_tools(state).await)}),
         "search" => {
+            let tools = fresh_tools(state).await;
             let query = req.get("target").and_then(Value::as_str).unwrap_or("");
             let limit = req
                 .get("limit")
@@ -714,7 +709,8 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                         .map(|s| vec![s.to_string()])
                         .unwrap_or_default()
                 });
-            let (tools, resolution, connecting) = resolve_or_wait(state, &argv).await;
+            let (tools, resolution, connecting) =
+                resolve_or_wait(state, &argv, active.as_ref()).await;
             let Some((name, _)) = resolution else {
                 if connecting && let Some(server) = argv.first() {
                     return connecting_reply(server);
@@ -722,6 +718,12 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 return unresolved_reply(&tools, &argv);
             };
             match tools.iter().find(|t| t.name == name) {
+                Some(def) if req["help_flag"] == true && kit::schema_owns(def, "help") => {
+                    let Some((_, turn)) = active else {
+                        return json!({"ok": false, "error": "kit: no active session turn"});
+                    };
+                    json!({"ok": true, "run_help": name, "turn": turn})
+                }
                 Some(def) => json!({"ok": true, "text": kit::format_help(&tools, def)}),
                 None => json!({"ok": false, "error": kit::unknown_tool_message(&name)}),
             }
@@ -737,7 +739,8 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 })
                 .unwrap_or_default();
             let (name, args) = if !argv.is_empty() {
-                let (tools, resolution, connecting) = resolve_or_wait(state, &argv).await;
+                let (tools, resolution, connecting) =
+                    resolve_or_wait(state, &argv, active.as_ref()).await;
                 let Some((resolved, consumed)) = resolution else {
                     if connecting && let Some(server) = argv.first() {
                         return connecting_reply(server);
@@ -747,6 +750,11 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 let Some(def) = tools.iter().find(|t| t.name == resolved) else {
                     return json!({"ok": false, "error": kit::unknown_tool_message(&resolved)});
                 };
+                if let Some(expected) = req["run_help"].as_str()
+                    && (expected != resolved || !kit::schema_owns(def, "help"))
+                {
+                    return json!({"ok": false, "error": "kit: tool changed while reading input"});
+                }
                 let stdin_json = req.get("stdin").and_then(Value::as_str);
                 match kit::parse_cli_args(def, &argv[consumed..], stdin_json) {
                     Ok(v) => (resolved, v),
@@ -754,6 +762,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 }
             } else {
                 let target = req.get("target").and_then(Value::as_str).unwrap_or("");
+                let tools = fresh_tools(state).await;
                 if !tools.iter().any(|t| t.name == target) {
                     return json!({"ok": false, "error": kit::unknown_tool_message(target)});
                 }
@@ -767,9 +776,17 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
             if name == "bash" || kit::is_kit_name(&name) {
                 return json!({"ok": false, "error": format!("kit: cannot recurse into '{name}'")});
             }
-            let Some((ctx, turn)) = state.active() else {
+            let Some((ctx, turn)) = active else {
                 return json!({"ok": false, "error": "kit: no active session turn"});
             };
+            let stale = || ctx.cancel.is_cancelled() || state.turn.load(Ordering::SeqCst) != turn;
+            if stale()
+                || req["turn"]
+                    .as_u64()
+                    .is_some_and(|expected| expected != turn)
+            {
+                return json!({"ok": false, "error": "kit: session turn ended"});
+            }
 
             let hooks = state.hooks.read().map(|g| g.clone()).unwrap_or_default();
             let effective_args = match guard(&hooks, &ctx, &name, args).await {
@@ -779,6 +796,9 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
                 }
             };
 
+            if stale() {
+                return json!({"ok": false, "error": "kit: session turn ended"});
+            }
             let out = state
                 .executor
                 .execute(&ctx, &name, effective_args.clone())
@@ -798,7 +818,7 @@ async fn dispatch(req: Value, state: &BridgeState) -> Value {
         "check" => {
             let name = req.get("target").and_then(Value::as_str).unwrap_or("");
             let args = req.get("args").cloned().unwrap_or_default();
-            let Some((ctx, _)) = state.active() else {
+            let Some((ctx, _)) = active else {
                 return json!({"ok": false, "error": "kit: no active session turn"});
             };
             let hooks = state.hooks.read().map(|g| g.clone()).unwrap_or_default();
