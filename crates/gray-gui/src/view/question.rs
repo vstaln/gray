@@ -394,10 +394,20 @@ impl Gray {
         let undoable = self.undoable(&prompt.text);
         let text = prompt.text.clone();
         let more = self.message_menu(side, format!("more-{side}-{t}-{i}"), &text, ink, cx);
+        let sent = self.conv_at(side).turns[t].started;
         h_flex()
             .flex_none()
             .invisible()
             .group_hover("asked", |s| s.visible())
+            .when(i == 0 && sent > 0, |s| {
+                s.child(
+                    div()
+                        .px(px(6.))
+                        .text_size(ink.size(12.))
+                        .text_color(ink.mute)
+                        .child(model::clock(sent)),
+                )
+            })
             .when(!text.is_empty(), |s| {
                 s.child(
                     button("Copy", GIcon::Copy)
