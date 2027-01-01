@@ -1,0 +1,16 @@
+[package]
+name = "gray-code"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT"
+description = "Finds definitions, uses and errors with the language servers you have."
+
+[workspace]
+
+[dependencies]
+serde_json = "1"
+url = "2"
+
+[profile.release]
+strip = true
