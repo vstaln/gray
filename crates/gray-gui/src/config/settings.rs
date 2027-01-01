@@ -1162,13 +1162,13 @@ impl Gray {
             let aisles = aisles
                 .map(|(title, id)| (title.into(), self.aisle == id, Act::Aisle(id)))
                 .collect();
+            out = out.child(self.segments("aisle".into(), aisles, ink, cx));
             shown.extend(offers.iter().filter(|o| o.category == self.aisle));
             if self.aisle.is_empty() {
                 let (lead, rest) = offers.split_at(offers.len().min(1));
                 out = out.children(lead.iter().map(|o| self.lead(o, ink, cx)));
                 shown.extend(rest);
             }
-            out = out.child(self.segments("aisle".into(), aisles, ink, cx));
         }
         if shown.is_empty() {
             return out.child(self.no_plugins("No plugins found", "Clear search", Act::Unfind, cx));
