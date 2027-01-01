@@ -30,13 +30,14 @@ enum Shape {
     Text(Point<Pixels>, Pixels, Tint, SharedString, f32, bool),
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct Look {
     wide: f32,
     tall: f32,
     dark: bool,
     still: bool,
     focused: bool,
+    chat: Option<SharedString>,
 }
 
 enum Told {
@@ -46,10 +47,13 @@ enum Told {
 
 struct Answer {
     shapes: Vec<Shape>,
-    chat: Option<String>,
+    opens: Option<Opens>,
 }
 
-struct Opens(String);
+struct Opens {
+    chat: String,
+    beside: Option<f32>,
+}
 
 impl EventEmitter<Opens> for Live {}
 
@@ -62,6 +66,7 @@ pub(super) struct Live {
     shapes: Rc<Vec<Shape>>,
     failed: Option<String>,
     at: Rc<Cell<Bounds<Pixels>>>,
+    chat: Option<SharedString>,
     held: bool,
     pub(super) focus: FocusHandle,
     _heard: Task<()>,
@@ -72,12 +77,17 @@ fn stamp(files: &[PathBuf]) -> Vec<Option<SystemTime>> {
     files.iter().map(changed).collect()
 }
 
-fn opens(answer: &Value, events: &Value) -> Option<String> {
+fn opens(answer: &Value, events: &Value) -> Option<Opens> {
     let mut events = events.as_array()?.iter();
     let chat = answer["open"].as_str()?;
     let named = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
     let pressed = events.any(|e| e["mouse"] == "down" || e["down"] == true);
-    (pressed && !chat.is_empty() && chat.chars().all(named)).then(|| chat.into())
+    let beside = answer["beside"].as_f64().map(|wide| wide as f32);
+    let known = chat.chars().all(named) && (beside.is_some() || !chat.is_empty());
+    (pressed && known).then(|| Opens {
+        chat: chat.into(),
+        beside,
+    })
 }
 
 fn num(said: &Value) -> f32 {
@@ -307,7 +317,7 @@ fn play(
     let why = loop {
         let now = Instant::now();
         let changed = look != last || !events.is_empty() || due.is_some_and(|at| at <= now);
-        let Some(seen) = look.filter(|_| drawn && changed) else {
+        let Some(seen) = look.clone().filter(|_| drawn && changed) else {
             let next = match due.filter(|_| drawn) {
                 Some(at) => told.recv_timeout(at.saturating_duration_since(now)),
                 None => told.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -337,6 +347,7 @@ fn play(
             "dark": seen.dark,
             "still": seen.still,
             "focused": seen.focused,
+            "chat": seen.chat,
             "events": std::mem::take(&mut events),
         });
         (last, drawn) = (Some(seen), false);
@@ -370,7 +381,7 @@ fn play(
         let shapes = answer["draw"].as_array().into_iter().flatten();
         let answer = Answer {
             shapes: shapes.filter_map(shape).collect(),
-            chat: opens(&answer, &ask["events"]),
+            opens: opens(&answer, &ask["events"]),
         };
         if show.send_blocking(Ok(answer)).is_err() {
             drop(stdin);
@@ -392,6 +403,7 @@ impl Live {
             shapes: Rc::default(),
             failed: None,
             at: Rc::default(),
+            chat: None,
             held: false,
             focus: cx.focus_handle(),
             _heard: Task::ready(()),
@@ -427,8 +439,8 @@ impl Live {
                     match said {
                         Ok(answer) => {
                             this.shapes = Rc::new(answer.shapes);
-                            if let Some(chat) = answer.chat {
-                                cx.emit(Opens(chat));
+                            if let Some(opens) = answer.opens {
+                                cx.emit(opens);
                             }
                         }
                         Err(why) => this.failed = Some(why),
@@ -525,6 +537,7 @@ impl Render for Live {
             dark: cx.theme().mode.is_dark(),
             still: !ink.moves,
             focused: focused && window.is_window_active(),
+            chat: self.chat.clone(),
         };
         let drawing = canvas(
             move |area, _, _| at.set(area),
@@ -539,7 +552,7 @@ impl Render for Live {
                     let _ = tell.send(Told::Drawn(Look {
                         wide: area.size.width.into(),
                         tall: area.size.height.into(),
-                        ..look
+                        ..look.clone()
                     }));
                 }
             },
@@ -616,13 +629,25 @@ impl Gray {
         let mut changed = before != self.pages.live.len();
         for (id, (page, argv)) in wanted {
             if let Some(live) = self.pages.live.get(&id) {
-                live.update(cx, Live::refresh);
+                let chat = self.hosted_chat(&id);
+                live.update(cx, |live, cx| {
+                    live.refresh(cx);
+                    if live.chat != chat {
+                        live.chat = chat;
+                        cx.notify();
+                    }
+                });
                 continue;
             }
             let whole = page.place.is_empty();
             let live = cx.new(|cx| Live::new(page, argv, cx));
-            cx.subscribe_in(&live, window, |this, _, Opens(chat), window, cx| {
-                this.act(Act::Open(chat.clone()), window, cx)
+            let from = id.clone();
+            cx.subscribe_in(&live, window, move |this, _, opens: &Opens, window, cx| {
+                let chat = opens.chat.clone();
+                match opens.beside {
+                    Some(wide) => this.open_beside(from.clone(), chat, wide, window, cx),
+                    None => this.act(Act::Open(chat), window, cx),
+                }
             })
             .detach();
             if whole && !self.searching() && self.picking.picker.is_none() {

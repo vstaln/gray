@@ -50,7 +50,9 @@ impl Gray {
                 s.child(line(ink.warn, away).children(self.way_back(side, cx)))
             });
         let mut under = false;
-        let order = self.prefs.order("around", &AROUND);
+        let plain = self.plain(side);
+        let mut order = self.prefs.order("around", &AROUND);
+        order.retain(|id| !plain || id == "message_box");
         let mut shared: Vec<_> = order
             .iter()
             .filter(|id| self.prefs.shows(id))
@@ -148,7 +150,7 @@ impl Gray {
                 .w_full()
                 .max_w(px(self.prefs.width().1))
                 .invisible()
-                .when(self.prefs.shows("folder"), |s| {
+                .when(self.prefs.shows("folder") && !self.plain(side), |s| {
                     s.child(self.whereabouts(side, cx))
                 })
                 .child(self.dock(side, cx));
@@ -221,7 +223,9 @@ impl Gray {
             Some(depart) => self.settling_dock(depart, side, cx),
             None => self.dock(side, cx),
         };
-        let prompts = self.prompt_row(side, away, &ink, cx);
+        let prompts = (!self.plain(side))
+            .then(|| self.prompt_row(side, away, &ink, cx))
+            .flatten();
         v_flex()
             .relative()
             .flex_1()
@@ -376,6 +380,7 @@ impl Gray {
 
     pub fn welcome(&self, side: usize, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
+        let plain = self.plain(side);
         v_flex()
             .relative()
             .flex_1()
@@ -385,9 +390,10 @@ impl Gray {
             .justify_end()
             .px(px(20.))
             .pb(px(20.))
-            .when(side == 0 && !self.uncovered() && !self.paired(), |s| {
-                s.children(self.backdrop(side + 1, true, cx))
-            })
+            .when(
+                side == 0 && !plain && !self.uncovered() && !self.paired(),
+                |s| s.children(self.backdrop(side + 1, true, cx)),
+            )
             .child(
                 div()
                     .relative()
@@ -405,7 +411,7 @@ impl Gray {
                             .size_full()
                     })
                     .when(
-                        self.prefs.shows("logo") && !self.paired() && self.tall >= 480.,
+                        self.prefs.shows("logo") && !plain && !self.paired() && self.tall >= 480.,
                         |s| {
                             let width = self.logo_width();
                             let chat = self.intro.play_intro.then(|| self.conv_at(side).key);
@@ -419,11 +425,11 @@ impl Gray {
                     .relative()
                     .w_full()
                     .max_w(px(self.prefs.width().1))
-                    .when(self.prefs.shows("folder"), |s| {
+                    .when(self.prefs.shows("folder") && !plain, |s| {
                         s.child(self.whereabouts(side, cx))
                     })
                     .child(self.dock(side, cx))
-                    .children(self.page_welcome(side, cx)),
+                    .when(!plain, |s| s.children(self.page_welcome(side, cx))),
             )
     }
 
@@ -697,6 +703,9 @@ impl Gray {
             let page = v_flex().size_full().child(self.home_view(hidden, room, cx));
             return motion::slid(SharedString::from(what), page, 10., moves).into_any_element();
         }
+        if let Some(both) = self.page_hosting(cx) {
+            return both;
+        }
         let Some(open) = self.pane_view.pane else {
             return div()
                 .size_full()
@@ -892,7 +901,8 @@ impl Render for Gray {
         let bare = self.uncovered();
         let first =
             self.sign_in.starting && self.talks.first().is_some_and(|talk| talk.rows.is_empty());
-        let page = self.home && self.settings.is_none() && self.pages.open.is_some();
+        let page =
+            self.plain(0) || self.home && self.settings.is_none() && self.pages.open.is_some();
         let art = (!first && (bare || !page && self.prefs.art_in_chats()))
             .then(|| self.backdrop(0, bare, cx))
             .flatten();

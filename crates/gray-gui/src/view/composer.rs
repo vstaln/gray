@@ -1015,7 +1015,9 @@ impl Gray {
             );
         }
         let tuned = sub.is_none_or(|sub| sub.tunable());
-        let order = self.prefs.order("message_box", &MESSAGE_BOX);
+        let plain = self.plain(side);
+        let mut order = self.prefs.order("message_box", &MESSAGE_BOX);
+        order.retain(|id| !plain || ["attach", GAP, "send"].contains(&id.as_str()));
         let mut bar = h_flex().overflow_hidden().p(px(8.)).gap(px(4.));
         for id in &order {
             let shown = self.prefs.shows(id);

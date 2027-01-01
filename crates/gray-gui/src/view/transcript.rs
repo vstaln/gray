@@ -184,6 +184,14 @@ impl Gray {
                     .when_some(entering, |s, (along, from)| {
                         s.relative().top(px(from * (1. - along))).opacity(along)
                     })
+                    .children(self.dated(side, ix).map(|day| {
+                        div()
+                            .pb(ink.gap(16.))
+                            .text_center()
+                            .text_size(ink.size(12.))
+                            .text_color(ink.mute)
+                            .child(day)
+                    }))
                     .child(body),
             )
             .into_any_element()
@@ -614,10 +622,25 @@ impl Gray {
                 };
                 let offer = offer.filter(|offer| offer.item == i);
                 let text = offer.as_ref().map_or(text, |offer| &offer.asked);
+                let time = self.timed(side, t, i).map(|time| {
+                    div()
+                        .flex_none()
+                        .text_size(ink.size(12.))
+                        .text_color(ink.mute)
+                        .child(time)
+                });
                 div()
+                    .flex()
+                    .gap(px(16.))
                     .text_size(ink.size(16.))
                     .line_height(ink.size(27.))
-                    .child(reply(id("text"), text, &conv.cwd, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(reply(id("text"), text, &conv.cwd, cx)),
+                    )
+                    .children(time)
                     .into_any_element()
             }
             Kind::Compacted(shrunk) => {

@@ -413,7 +413,7 @@ impl Gray {
         self.recording = None;
         let steps = self.prefs.steps();
         let conv = self.conv();
-        let rows = model::rows(&conv.turns, steps);
+        let rows = self.trimmed(side, conv, model::rows(&conv.turns, steps));
         let talk = &mut self.talks[side];
         talk.rows = rows;
         talk.slack = px(0.);

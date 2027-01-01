@@ -29,6 +29,7 @@ use crate::view::{markdown, spinner};
 
 mod draw;
 mod edit;
+mod hosted;
 mod live;
 mod popped;
 mod strips;
@@ -123,6 +124,7 @@ pub struct Pages {
     want: Option<String>,
     popped: BTreeMap<String, Option<AnyWindowHandle>>,
     live: BTreeMap<String, Entity<live::Live>>,
+    hosted: Option<hosted::Hosted>,
 }
 
 impl Pages {
@@ -309,7 +311,8 @@ impl Gray {
     }
 
     pub fn page_open(&self, id: &str) -> bool {
-        self.home && self.settings.is_none() && self.pages.open.as_deref() == Some(id)
+        let whole = self.home && self.settings.is_none() && self.pages.open.as_deref() == Some(id);
+        whole || self.host_page() == Some(id)
     }
 
     fn page_shown(&self, page: &Page) -> bool {
@@ -547,6 +550,7 @@ impl Gray {
         self.pages.trail.clear();
         self.pages.want = None;
         self.pages.open = Some(id);
+        self.pages.hosted = None;
         self.home = true;
         self.boxed = false;
         self.settings = None;
