@@ -289,3 +289,42 @@ fn jobs_look_different_and_the_page_rests() {
     assert_eq!(fps[5], 30., "it turns when the page opens");
     assert_eq!(fps[399], 1., "and then stands still");
 }
+
+/// Every shape the page offers, built and drawn. It works them out on all cores.
+#[test]
+fn every_shape_can_be_drawn() {
+    const EACH: &str = r#"
+import importlib.machinery, importlib.util, itertools, json, sys
+sys.dont_write_bytecode = True
+load = importlib.machinery.SourceFileLoader("mybots", sys.argv[1])
+bots = importlib.util.module_from_spec(importlib.util.spec_from_loader("mybots", load))
+load.exec_module(bots)
+keys = ("form", "mark", "top", "foot")
+every = list(itertools.product(*(bots.CHOICES[key] for key in keys)))
+broken = []
+for shape in every[int(sys.argv[2])::int(sys.argv[3])]:
+    look = dict(zip(keys, shape), room="plaster", color="\x23c2492e")
+    try:
+        json.loads("[" + bots.standing(json.dumps(look), False, 0, 0, 90, 90, 9, -28, True) + "]")
+    except Exception as e:
+        broken.append((shape, repr(e)))
+print(len(every), len(broken), broken[:5])
+"#;
+    let home = tempfile::tempdir().unwrap();
+    let cores = std::thread::available_parallelism().map_or(2, usize::from);
+    let parts: Vec<Child> = (0..cores)
+        .map(|i| {
+            Command::new("python3")
+                .args(["-c", EACH, PLUGIN, &i.to_string(), &cores.to_string()])
+                .env("GRAY_HOME", home.path())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for part in parts {
+        let said = part.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&said.stdout);
+        assert!(said.starts_with("4608 0 "), "{said}");
+    }
+}
