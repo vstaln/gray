@@ -1,11 +1,29 @@
 use super::*;
-use crate::chat::model::Level;
+use crate::chat::model::{Level, Turn};
 
 const LEAST: f32 = 160.;
 
 fn day(at: u64) -> Option<chrono::NaiveDate> {
     let at = chrono::DateTime::from_timestamp_millis(at as i64).filter(|_| at > 0)?;
     Some(at.with_timezone(&chrono::Local).date_naive())
+}
+
+fn alone(turn: &Turn) -> Option<Vec<&str>> {
+    let mut said = Vec::new();
+    for item in &turn.items {
+        match &item.kind {
+            Kind::Text(text) => said.push(text.trim()),
+            Kind::User { .. } | Kind::Relay { .. } | Kind::Card(_) | Kind::Fresh => return None,
+            Kind::Notice { level, .. } if *level != Level::Info => return None,
+            _ => {}
+        }
+    }
+    (!said.is_empty() && !turn.running && !turn.broke()).then_some(said)
+}
+
+fn said_again(turns: &[Turn], t: usize) -> bool {
+    let said = alone(&turns[t]);
+    said.is_some() && turns.get(t + 1).is_some_and(|next| alone(next) == said)
 }
 
 pub(super) struct Hosted {
@@ -55,6 +73,11 @@ impl Gray {
                     _ => false,
                 },
             });
+            rows.retain(|row| match *row {
+                Row::Head(t) | Row::Group(t, _) | Row::Item(t, _) | Row::Foot(t) => {
+                    !said_again(&conv.turns, t)
+                }
+            });
         }
         rows
     }
@@ -86,7 +109,12 @@ impl Gray {
             .position(|item| matches!(item.kind, Kind::Text(_)));
         let at = chrono::DateTime::from_timestamp_millis(turn.started as i64)?;
         let at = at.with_timezone(&chrono::Local).format("%H:%M");
-        (first == Some(i) && turn.started > 0).then(|| at.to_string())
+        let turns = &self.conv_at(side).turns;
+        let times = 1 + (0..t).rev().take_while(|t| said_again(turns, *t)).count();
+        (first == Some(i) && turn.started > 0).then(|| match times {
+            1 => at.to_string(),
+            _ => format!("{times} times, last {at}"),
+        })
     }
 
     pub fn part_hosted(&mut self, page: &str) {
