@@ -167,6 +167,7 @@ def load(path):
         bot["id"] = path.parent.name
         bot["name"] = str(bot.get("name") or bot["id"])
         bot["job"] = str(bot.get("job") or "")
+        bot["when"] = str(bot.get("when") or "")
     except (OSError, ValueError, TypeError, AttributeError):
         return None
     try:
@@ -215,6 +216,11 @@ def make(name, job="", look=None):
 
 def remove(name):
     """Out of the list, but not gone: the folder is kept in mybots/.removed."""
+    bot = load(BOTS / name / "bot.json") or {}
+    if bot.get("wake"):
+        run_at(bot, "")
+    if has_chat(bot):
+        ask_gray("sessions", "release", bot["session"])
     kept = BOTS / ".removed" / f"{name}-{int(time.time() * 1000)}"
     kept.parent.mkdir(parents=True, exist_ok=True)
     os.replace(BOTS / name, kept)
@@ -227,6 +233,86 @@ def find(said):
             return bot
     names = ", ".join(b["name"] for b in everyone()) or "none yet"
     raise ValueError(f"no bot is called {said!r}. Bots: {names}")
+
+
+# Its chat and its work ------------------------------------------------------------------
+
+
+def gray():
+    for name in ("GRAY_BIN", "GRAY_EXE", "GRAY_GUI_GRAY_BIN"):
+        if os.environ.get(name):
+            return os.environ[name]
+    beside = Path.home() / ".local/bin/gray"
+    return shutil.which("gray") or str(beside if beside.exists() else "gray")
+
+
+def ask_gray(*words):
+    try:
+        ran = subprocess.run([gray(), *words], stdin=subprocess.DEVNULL, capture_output=True,
+                             text=True, timeout=4, cwd=Path.home())
+    except subprocess.TimeoutExpired:
+        raise ValueError("Gray took too long to answer") from None
+    said = (ran.stderr.strip() or ran.stdout.strip() or "no reason given").splitlines()
+    if ran.returncode:
+        old = any("unrecognized subcommand" in s or "unexpected argument" in s for s in said)
+        raise ValueError("this needs a newer Gray" if old else said[0].removeprefix("Error: ")[:200])
+    return f"{ran.stdout}\n{ran.stderr}"
+
+
+def has_chat(bot):
+    chat = str(bot.get("session") or "")
+    return bool(re.fullmatch(r"[\w-]+", chat)) and (HOME / "sessions" / f"{chat}.jsonl").is_file()
+
+
+def chat_of(bot):
+    if not has_chat(bot):
+        said = ask_gray("sessions", "keep", "--new", "--name", bot["name"], "--by", "mybots")
+        bot["session"] = json.loads(said.strip().splitlines()[0])["session"]
+        save(bot["id"], session=bot["session"])
+    return bot["session"]
+
+
+def run_at(bot, when):
+    when, wake, note = " ".join(str(when or "").split())[:80], None, ""
+    if when:
+        said = ask_gray("cron", "add", when, "Do your job now.", "--name", bot["name"],
+                        "--deliver", "origin", "--origin-session", chat_of(bot))
+        found = re.search(r"^added (\S+)", said, re.M)
+        if not found:
+            raise ValueError("Gray did not say that it was added")
+        wake = found[1]
+        if "⚠" in said:
+            note = "It starts once the gateway runs: gray gateway install"
+    old = bot.get("wake")
+    save(bot["id"], when=when, wake=wake)
+    if old:
+        try:
+            ask_gray("cron", "remove", old)
+        except ValueError as e:
+            if "unknown cron job" not in str(e):
+                save(bot["id"], when=bot["when"], wake=old)
+                if wake:
+                    ask_gray("cron", "remove", wake)
+                raise
+    return note
+
+
+def rename(bot, name):
+    save(bot["id"], name=name)
+    if has_chat(bot):
+        ask_gray("sessions", "keep", bot["session"], "--name", name)
+
+
+def brief(session):
+    bot = next((b for b in everyone() if session and b.get("session") == session), None)
+    if not bot:
+        return ""
+    job = bot["job"] or "not set yet. Ask the person what it should be and save it with bot_change"
+    when = f"You do it by yourself: {bot['when']}.\n" if bot["when"] else ""
+    return (f"You are {bot['name']}, one of the person's own bots (id {bot['id']}), and this chat is "
+            f"yours for good.\nYour job: {job}\n{when}A message that says \"Do your job now\" comes "
+            "from your schedule, not from the person. They read your answer later, so say what you found "
+            "or did in a few lines, and when nothing needs them, say that in one.")
 
 
 # Shapes ---------------------------------------------------------------------------------
@@ -853,14 +939,6 @@ Example, a toaster: {{"color": "cement", "accent": "#ff5a2a", "parts": [{{"shape
 Aim for one strong silhouette that says what the bot does, recognizable when it is tiny: few, big, heavy shapes, no smiling face, one bright accent."""
 
 
-def gray():
-    for name in ("GRAY_BIN", "GRAY_EXE", "GRAY_GUI_GRAY_BIN"):
-        if os.environ.get(name):
-            return os.environ[name]
-    beside = Path.home() / ".local/bin/gray"
-    return shutil.which("gray") or str(beside if beside.exists() else "gray")
-
-
 def picked(said):
     """The last JSON object in an answer."""
     found, at, read = None, 0, json.JSONDecoder()
@@ -971,6 +1049,7 @@ class Page:
         # How far the large bot is turned, how fast, and how long it goes on by itself.
         self.turn, self.speed, self.until, self.grip = REST - 200, 0, None, None
         self.leans, self.moves, self.spent, self.touched = {}, False, 0, 0
+        self.saving, self.open = None, None
 
     # What is on disk
 
@@ -1016,7 +1095,7 @@ class Page:
         name, *rest = act
         if name != "remove":
             self.sure = None
-        if name != "type" and self.edit in ("name", "job"):
+        if name != "type" and self.edit in ("name", "job", "when"):
             self.finish()
         if name not in ("type", "ask"):
             self.edit = None
@@ -1056,6 +1135,13 @@ class Page:
                     self.text = bot["look"]["color"]
         elif name == "ask":
             self.send()
+        elif name == "chat":
+            try:
+                self.open = chat_of(bot)
+                self.note = f"{bot['name']} has its own chat, in the list on the side."
+            except (OSError, ValueError) as e:
+                self.note = f"Could not open its chat: {e}"[:140]
+            self.read(True)
         elif name == "stop" and self.asking:
             self.asking.stop()
         elif name == "remove":
@@ -1065,8 +1151,9 @@ class Page:
             self.sure = None
             try:
                 remove(self.on)
-            except OSError as e:
-                self.note = f"Could not remove it: {e.strerror}"
+            except (OSError, ValueError) as e:
+                self.note = f"Could not remove it: {e}"[:140]
+                return
             self.on = None
             self.read(True)
 
@@ -1076,14 +1163,29 @@ class Page:
         if kind == "wish":
             self.wish = self.text
         elif kind == "name" and text:
-            self.keep(name=text[:40])
+            try:
+                rename(self.bot(), text[:40])
+            except (OSError, ValueError) as e:
+                self.note = f"Could not rename its chat: {e}"[:140]
+            self.read(True)
         elif kind == "job":
             self.keep(job=text[:400])
+        elif kind == "when" and self.bot() and text != self.bot()["when"] and not self.saving:
+            self.saving = (self.on, text, [])
+            threading.Thread(target=self.plan, args=(self.bot(), text, self.saving[2]), daemon=True).start()
         elif kind == "color" and self.bot():
             if color(text, None):
                 self.change(clean({"color": text}, self.bot()["look"]))
             else:
                 self.note = "A color looks like #ff8b3d."
+
+    def plan(self, bot, when, done):
+        try:
+            note = run_at(bot, when)
+            done.append(note or ("Done. It works by itself from now on." if when else
+                                 "Done. It works only when you ask."))
+        except (OSError, ValueError) as e:
+            done.append(f"Could not set when it works: {e}"[:140])
 
     def send(self):
         wish = (self.text if self.edit == "wish" else self.wish).strip()
@@ -1102,7 +1204,7 @@ class Page:
         elif key == "backspace":
             self.text = self.text[:-1]
         elif text and text.isprintable():
-            limit = {"name": 40, "job": 400, "wish": 600, "color": 9}[self.edit]
+            limit = {"name": 40, "job": 400, "when": 80, "wish": 600, "color": 9}[self.edit]
             self.text = (self.text + text)[:limit]
 
     def heard(self, events):
@@ -1226,6 +1328,9 @@ class Page:
                 self.note = "Done. Undo brings the old look back."
             elif not asked.stopped or asked.why and "too long" in asked.why:
                 self.note = asked.why or ""
+        if self.saving and self.saving[2]:
+            self.note, self.saving = self.saving[2][0], None
+            self.read(True)
         self.out, self.hits = [], []
         if self.until is None and self.turn == REST - 200:
             self.until = REST
@@ -1235,11 +1340,12 @@ class Page:
         else:
             self.empty()
         # Nothing moves unless somebody moves it. Now and then it looks for changes made in a chat.
-        if ask.get("events") or self.moves or self.asking:
+        if ask.get("events") or self.moves or self.asking or self.saving:
             self.touched = self.now
-        fps = 30 if self.moves else 4 if self.asking else 1 if self.now - self.touched < 20 else 0.25
+        fps = 30 if self.moves else 4 if self.asking or self.saving else 1 if self.now - self.touched < 20 else 0.25
         draw = ",".join(self.out)
-        return f'{{"fps":{fps},"draw":[{draw}]}}'
+        to, self.open = f'"open":{json.dumps(self.open)},' if self.open else "", None
+        return f'{{{to}"fps":{fps},"draw":[{draw}]}}'
 
     def empty(self):
         size, gap = 118, 14
@@ -1306,11 +1412,13 @@ class Page:
             self.write(mid[0] - 30, y + 23, 13, "Casting" + dots, "text")
         y += h + 14
         field = self.edit == "name"
-        if self.hit(x - 6, y - 4, w + 12, 32, ("type", "name")) or field:
-            self.box(x - 6, y - 4, w + 12, 32, "text:0.08" if field else "text:0.05", 4)
+        room = w - 104
+        if self.hit(x - 6, y - 4, room, 32, ("type", "name")) or field:
+            self.box(x - 6, y - 4, room, 32, "text:0.08" if field else "text:0.05", 4)
         name = self.text + "▏" if field else bot["name"]
-        self.write(x, y, 19, name if field else short(name, w, 19))
-        y += 34
+        self.write(x, y, 19, name if field else short(name, room - 12, 19))
+        self.button(x + w - 96, y - 4, 96, "Open chat", ("chat",), strong=True)
+        y += 38
         field = self.edit == "job"
         job = self.text + "▏" if field else bot["job"] or "Add what this bot does"
         lines = wrap(job, w - 4, 13, 4)
@@ -1320,7 +1428,18 @@ class Page:
         for line in lines:
             self.write(x, y, 13, line, "text" if field else "mute")
             y += 19
-        y += 14
+        y += 4
+        field = self.edit == "when"
+        if self.saving and self.saving[0] == self.on:
+            when = f"{self.saving[1] or 'Only when you ask'} (saving…)"
+        elif field:
+            when = self.text + "▏" if self.text else "▏every 1h, daily 9am, weekdays 9:00"
+        else:
+            when = bot["when"] or "Works only when you ask"
+        if self.hit(x - 6, y - 4, w + 12, 27, ("type", "when")) or field:
+            self.box(x - 6, y - 4, w + 12, 27, "text:0.08" if field else "text:0.05", 4)
+        self.write(x, y, 13, when if field else short(when, w, 13), "text" if field or bot["when"] else "mute")
+        y += 33
         third = (w - 16) / 3
         self.button(x, y, third, "Shuffle", ("shuffle",))
         self.button(x + third + 8, y, third, "Undo", ("undo",), off=not self.undo.get(self.on))
@@ -1432,6 +1551,9 @@ def one_of(key):
     return {"type": "string", "enum": CHOICES[key]}
 
 
+WHEN = TEXT | {"description": "When it does its job by itself: every 1h, daily 9am, weekdays 9:00, every "
+                              "monday 6pm, or a cron line. Set it only if the person asked for that, since "
+                              "each run uses their model. Empty stops it"}
 LOOK = {
     "form": one_of("form"), "mark": one_of("mark"), "top": one_of("top"), "foot": one_of("foot"),
     "room": one_of("room"), "color": TEXT | {"description": f"#rrggbb, or {', '.join(COLORS)}"},
@@ -1447,17 +1569,18 @@ def tool(called, label, about, needs=(), **fields):
 
 
 MANIFEST = {
-    "name": "mybots", "display_name": "My bots", "version": "0.2.0",
-    "description": "Bots cast in concrete, each with a job, that you can change by hand or by asking",
-    "protocol": "1.0", "commands": [], "hooks": [], "capabilities": [],
+    "name": "mybots", "display_name": "My bots", "version": "0.3.0",
+    "description": "Bots cast in concrete, each with a job and a chat of its own, that you can change by hand or by asking",
+    "protocol": "1.0", "commands": [], "hooks": ["agent/before_start"], "capabilities": [],
     "tools": [
-        tool("bot_list", "Listed bots", "The person's bots: id, name, job and look."),
+        tool("bot_list", "Listed bots", "The person's bots: id, name, job, when they work by themselves, "
+             "the session of their chat, and look."),
         tool("bot_guide", "Read the bot guide", "How to build a bot that the lists do not cover."),
         tool("bot_make", "Made a bot", "Make a bot. Without a look it gets one that suits its job.", ["name"],
-             name=TEXT, job=TEXT | {"description": "What it does, in a sentence"}, **LOOK),
+             name=TEXT, job=TEXT | {"description": "What it does, in a sentence"}, when=WHEN, **LOOK),
         tool("bot_change", "Changed a bot", "Change a bot's name, job or look. Leave out what stays. "
              "The person sees it at once on the Bots page.", ["bot"],
-             bot=TEXT | {"description": "Its name or id"}, name=TEXT, job=TEXT, **LOOK),
+             bot=TEXT | {"description": "Its name or id"}, name=TEXT, job=TEXT, when=WHEN, **LOOK),
     ],
     "pages": [{"id": "bots", "title": "My bots", "icon": "bot", "argv": ["page"],
                "description": "Your bots, and how they look"}],
@@ -1471,25 +1594,39 @@ def wanted(args):
     return said
 
 
+def plan(bot, args):
+    if "when" not in args:
+        return ""
+    try:
+        note = run_at(bot, args["when"])
+    except ValueError as e:
+        return f" But when it works was not set: {e}."
+    how = f" It works by itself: {args['when']}." if args["when"] else " It works only when asked."
+    return f"{how} {note}".rstrip()
+
+
 def call(name, args):
     if name == "bot_guide":
         return GUIDE
     if name == "bot_list":
-        keys = ("id", "name", "job", "look")
-        return json.dumps([{k: b[k] for k in keys} for b in everyone()], ensure_ascii=False)
+        keys = ("id", "name", "job", "when", "session", "look")
+        return json.dumps([{k: b.get(k) for k in keys} for b in everyone()], ensure_ascii=False)
     if name == "bot_make":
         bot = make(args.get("name", ""), args.get("job"), wanted(args))
-        return f"Made {bot['name']} ({bot['id']})."
+        return f"Made {bot['name']} ({bot['id']}).{plan(bot, args)}"
     if name == "bot_change":
         bot, changed = find(args.get("bot")), {}
         if said := wanted(args):
             changed["look"] = clean(said, bot["look"])
-        if args.get("name"):
-            changed["name"] = " ".join(str(args["name"]).split())[:40]
         if "job" in args:
             changed["job"] = " ".join(str(args["job"] or "").split())[:400]
-        save(bot["id"], **changed)
-        return f"Changed {changed.get('name', bot['name'])}: {', '.join(changed) or 'nothing'}."
+        if changed:
+            save(bot["id"], **changed)
+        if args.get("name"):
+            changed["name"] = bot["name"] = " ".join(str(args["name"]).split())[:40]
+            rename(bot, bot["name"])
+        what = f"Changed {bot['name']}: {', '.join(changed)}." if changed else ""
+        return (what + plan(bot, args)).strip() or "Nothing to change."
     raise ValueError(f"unknown tool {name}")
 
 
@@ -1502,6 +1639,9 @@ def serve():
             continue
         if ask["method"] == "plugin/manifest":
             answer = {"result": MANIFEST}
+        elif ask["method"] == "agent/before_start":
+            session = (ask.get("params") or {}).get("session") or {}
+            answer = {"result": {"text": brief(session.get("id"))}}
         elif ask["method"] == "tool/call":
             params = ask.get("params") or {}
             try:
