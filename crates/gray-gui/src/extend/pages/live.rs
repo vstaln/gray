@@ -797,7 +797,7 @@ impl Gray {
         Some(div().w_full().h(tall).my(ink.gap(8.)).child(live))
     }
 
-    fn live_fills(&self, id: &str) -> bool {
+    pub(super) fn live_fills(&self, id: &str) -> bool {
         let said = self.pages.said.get(id).and_then(|said| said.as_ref().ok());
         said.is_some_and(|said| said["live"]["fill"] == true)
     }

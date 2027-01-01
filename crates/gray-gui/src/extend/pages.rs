@@ -749,11 +749,11 @@ impl Gray {
         let page = sub.or_else(|| find(id));
         let id = page.as_ref().map_or(id, |p| p.id.as_str()).to_string();
         let id = id.as_str();
-        if let Some(live) = self.page_filled(id).filter(|_| back.is_none()) {
+        if back.is_none() && self.live_fills(id) {
             return v_flex()
                 .size_full()
                 .track_focus(&self.home_focus)
-                .child(live)
+                .children(self.page_filled(id))
                 .into_any_element();
         }
         let mut column = v_flex().w_full().max_w(px(760.)).pb(ink.gap(48.));
