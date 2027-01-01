@@ -19,6 +19,8 @@ impl Gray {
             let hide = Act::Set(vec!["sidebar", "items"], Some(json!(less)));
             let remove = hide.clone();
             let minus = SharedString::from(format!("remove-{item}"));
+            let badge = self.page_badge(&item);
+            let marked = badge.is_some();
             let row = match views::find(&item, Place::Sidebar) {
                 Some(view) => {
                     let on = self.settings.is_none();
@@ -37,7 +39,6 @@ impl Gray {
                         continue;
                     };
                     let on = self.page_open(&item);
-                    let badge = self.page_badge(&item);
                     self.nav(page.title, page.icon, on, Act::Page(item), cx)
                         .children(badge.map(|(said, loud)| {
                             div()
@@ -45,6 +46,8 @@ impl Gray {
                                 .flex_none()
                                 .text_size(ink.size(12.))
                                 .text_color(if loud { cx.theme().primary } else { ink.mute })
+                                .mr(px(-2.))
+                                .group_hover("nav", |s| s.invisible())
                                 .child(said)
                         }))
                 }
@@ -53,10 +56,11 @@ impl Gray {
                     self.nav(item, GIcon::SquareTerminal, false, act, cx)
                 }
             };
-            let row = row.group("nav").child(
+            let row = row.relative().group("nav").child(
                 div()
                     .ml_auto()
                     .flex_none()
+                    .when(marked, |s| s.absolute().right(px(9.)))
                     .invisible()
                     .group_hover("nav", |s| s.visible())
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
