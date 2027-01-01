@@ -14,13 +14,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [chromium, chrome]
+        browser: [brave, chrome]
     steps:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb xdotool imagemagick openbox fonts-dejavu-core
-          ls /usr/bin | grep -i -E 'chrom|edge' ; google-chrome --version; chromium --version || true; node --version
+          sudo curl -fsSLo /usr/share/keyrings/brave.gpg https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/brave.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main" | sudo tee /etc/apt/sources.list.d/brave.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq brave-browser
+          brave-browser --version; google-chrome --version; node --version
       - run: |
           cd examples/plugins/mybrowser
           rustc --version
@@ -55,10 +58,13 @@ jobs:
             libx11-xcb-dev libxcb1-dev libxcb-xkb-dev libfontconfig1-dev libfreetype-dev \
             libvulkan-dev mesa-vulkan-drivers libgl1-mesa-dri libegl1 libssl-dev libzstd-dev \
             libasound2-dev clang xvfb xdotool imagemagick openbox ffmpeg fonts-dejavu-core
+          sudo curl -fsSLo /usr/share/keyrings/brave.gpg https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg
+          echo "deb [signed-by=/usr/share/keyrings/brave.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main" | sudo tee /etc/apt/sources.list.d/brave.list
+          sudo apt-get update -qq && sudo apt-get install -y -qq brave-browser
       - run: cargo build --release --locked --manifest-path examples/plugins/mybrowser/Cargo.toml && cargo build --locked -p gray && (cd crates/gray-gui && cargo build --locked)
-      - run: timeout 240 node try/drive.mjs
+      - run: timeout 300 node try/drive.mjs
         env:
-          BROWSER: chromium
+          BROWSER: brave
           SCENE: app
       - if: always()
         run: |

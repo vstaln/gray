@@ -1,13 +1,16 @@
-mod browser;
-mod host;
-mod setup;
+mod cdp;
+mod chat;
+mod keeper;
+mod profiles;
 
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 
 use serde_json::{Value, json};
 
-use browser::Browser;
+use chat::Chat;
 
 type Said<T> = Result<T, String>;
 
@@ -87,45 +90,54 @@ fn unattended() -> bool {
         .any(|word| matches!(word, "-p" | "--print") || word.starts_with("--print="))
 }
 
-fn name_of(session: &Value) -> String {
-    let id = session["id"].as_str().unwrap_or_default();
-    let title = std::fs::read_to_string(setup::home().join(format!("sessions/{id}.title")));
-    let title = title.unwrap_or_default().trim().to_string();
-    if !title.is_empty() {
-        return title;
-    }
-    let folder = std::path::Path::new(session["cwd"].as_str().unwrap_or_default())
-        .file_name()
-        .map_or("your home folder".into(), |name| name.to_string_lossy());
-    format!("a chat in {folder}")
+#[derive(Default)]
+struct Person {
+    count: AtomicU64,
+    waiting: Mutex<HashMap<String, mpsc::Sender<String>>>,
 }
 
-fn call(browser: &Browser, alone: bool, params: &Value) -> Said<String> {
-    if alone {
-        return Err(
-            "The user's own browser is only for chats they have open. Nobody is at this one. \
-            Say what you need from the browser, so that they can do it in a chat."
-                .into(),
-        );
+impl Person {
+    fn ask(&self, said: &Value) -> String {
+        let id = format!("ask-{}", self.count.fetch_add(1, Ordering::Relaxed));
+        let (to, answer) = mpsc::channel();
+        self.waiting.lock().unwrap().insert(id.clone(), to);
+        let options = said["options"].as_array().into_iter().flatten();
+        let options: Vec<Value> = options.map(|label| json!({"label": label})).collect();
+        let question = json!({"id": "go", "header": said["title"], "question": said["question"],
+            "options": options});
+        say(&json!({"id": id, "method": "host/ask",
+            "params": {"questions": [question], "blocking": true}}));
+        answer.recv().unwrap_or_default()
     }
-    let tool = params["name"].as_str().unwrap_or_default();
-    let verb = tool.strip_prefix("browser_").unwrap_or(tool);
-    let said = browser.ask(verb, &params["args"], &name_of(&params["session"]))?;
-    Ok(present(&said))
+
+    fn answered(&self, said: &Value) {
+        let id = said["id"].as_str().unwrap_or_default();
+        if let Some(to) = self.waiting.lock().unwrap().remove(id) {
+            let picked = said["result"]["answers"]["go"]["answers"][0].as_str();
+            let _ = to.send(picked.unwrap_or_default().into());
+        }
+    }
+
+    fn leave(&self) {
+        self.waiting.lock().unwrap().clear();
+    }
 }
 
 fn sidecar() {
-    setup::refresh();
-    let browser = Arc::new(Browser::default());
-    let alone = unattended();
+    let chat = Arc::new(Chat::new(unattended()));
+    let person = Arc::new(Person::default());
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         let Ok(ask) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
         let method = ask["method"].as_str().unwrap_or_default();
         match method {
+            "" => person.answered(&ask),
             "plugin/shutdown" => break,
-            "tool/cancel" => browser.cancel(),
+            "tool/cancel" => {
+                chat.cancel();
+                person.leave();
+            }
             _ => {}
         }
         let Some(id) = ask.get("id").cloned().filter(|_| !method.is_empty()) else {
@@ -133,10 +145,13 @@ fn sidecar() {
         };
         match method {
             "tool/call" => {
-                let browser = browser.clone();
+                let (chat, person) = (chat.clone(), person.clone());
                 std::thread::spawn(move || {
-                    let result = match call(&browser, alone, &ask["params"]) {
-                        Ok(text) => json!({"content": text}),
+                    let params = &ask["params"];
+                    let tool = params["name"].as_str().unwrap_or_default();
+                    let verb = tool.strip_prefix("browser_").unwrap_or(tool);
+                    let result = match chat.ask(verb, &params["args"], |said| person.ask(said)) {
+                        Ok(text) => json!({"content": present(&text)}),
                         Err(why) => json!({"content": why, "is_error": true}),
                     };
                     say(&json!({"id": id, "result": result}));
@@ -150,25 +165,55 @@ fn sidecar() {
     }
 }
 
+const HELP: &str = "gray mybrowser profiles
+gray mybrowser add <browser, or the path to one> <name>
+gray mybrowser open <profile>
+gray mybrowser bots <profile> on|off
+gray mybrowser forget <profile> <site>
+gray mybrowser delete <profile>";
+
+fn profiles() {
+    for profile in profiles::all() {
+        let bots = if profile.bots {
+            ", bots may use it"
+        } else {
+            ""
+        };
+        println!("{}: {}{bots}", profile.id, profile.called());
+        for site in &profile.sites {
+            println!("  {site}");
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let done = match args.first().map(String::as_str) {
-        None => {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    let done = match words[..] {
+        [] => {
             sidecar();
             Ok(())
         }
-        Some("manifest") => {
+        ["manifest"] => {
             say(&manifest());
             Ok(())
         }
-        Some("host") => host::run(&args[1..]),
-        Some("page") => {
-            say(&setup::page());
+        ["page"] => {
+            say(&profiles::page());
             Ok(())
         }
-        Some("setup") => setup::run(),
-        Some("forget") => setup::forget(),
-        Some(_) => Err("gray mybrowser setup, or gray mybrowser forget".into()),
+        ["profiles"] => {
+            profiles();
+            Ok(())
+        }
+        _ if !cfg!(unix) => Err("Your browser works on Linux and Mac only for now.".into()),
+        ["keep", id] => keeper::run(id),
+        ["add", browser, ref name @ ..] => profiles::add(browser, &name.join(" ")).map(|_| ()),
+        ["open", id] => profiles::open(id),
+        ["bots", id, on] => profiles::bots(id, on == "on"),
+        ["forget", id, site] => profiles::forget(id, site),
+        ["delete", id] => profiles::delete(id),
+        _ => Err(HELP.into()),
     };
     if let Err(why) = done {
         eprintln!("{why}");
