@@ -42,7 +42,7 @@ globalThis.grayPage ??= (() => {
     const field = /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName);
     return line([by.filter(Boolean).join(" "), e.getAttribute("aria-label"), button && (e.value || e.type),
       [...(e.labels ?? [])].map((l) => l.innerText).join(" "), !field && !e.isContentEditable && e.innerText, e.placeholder,
-      e.querySelector?.("img[alt]")?.alt, e.querySelector?.("svg title")?.textContent, e.title, e.alt, e.name].find((s) => line(s)), 80);
+      e.querySelector?.("img[alt]")?.alt, e.querySelector?.("svg title")?.textContent, e.title, e.alt, e.name].find((s) => s && line(s)), 80);
   }
 
   function secret(e) {
