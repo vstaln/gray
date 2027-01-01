@@ -332,6 +332,7 @@ impl Gray {
                 }
                 self.picking.picker = None;
                 self.fill("", window, cx);
+                self.ran(name.to_lowercase(), cx);
                 match route {
                     Route::Window(act) => return self.act(act, window, cx),
                     Route::Engine => self.run_command(line, window, cx),

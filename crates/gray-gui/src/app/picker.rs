@@ -1,5 +1,11 @@
 use super::*;
 
+/// The lane of a slash menu that lists every command.
+pub const ALL: &str = "all";
+const REMEMBERED: usize = 60;
+const BRIEF: usize = 4;
+const USUAL: [&str; BRIEF] = ["/models", "/compact", "/resume", "/new"];
+
 pub struct Picking {
     pub picker: Option<Picker>,
     pub command_picker: Option<crate::chat::command_ui::CommandPicker>,
@@ -8,6 +14,10 @@ pub struct Picking {
     pub command_args: HashMap<String, Vec<(String, String)>>,
     pub command_stamps: Vec<(PathBuf, Option<std::time::SystemTime>)>,
     pub dismissed: String,
+    /// The commands that plugins brought, without the ones that only sign in.
+    pub plugged: HashSet<String>,
+    /// The commands run last, the newest first.
+    pub used: Vec<String>,
 }
 
 impl Gray {
@@ -156,6 +166,10 @@ impl Gray {
                 .collect(),
             _ => Vec::new(),
         };
+        let brief = match self.picking.picker.as_ref() {
+            Some(p) if p.brief() && query.trim().is_empty() => Some(self.brief(&p.all)),
+            _ => None,
+        };
         if let Some(picker) = &mut self.picking.picker {
             picker.at = 0;
             picker.scroll.set_offset(point(px(0.), px(0.)));
@@ -240,6 +254,8 @@ impl Gray {
                 let used = picker.shown.iter().position(|c| c.icon == GIcon::Check);
                 picker.at = used.unwrap_or_default();
                 picker.scroll.scroll_to_item(picker.row());
+            } else if let Some(brief) = brief {
+                picker.shown = brief;
             } else if query.trim().is_empty() {
                 picker.shown = picker.opening();
                 if matches!(picker.kind, Kinds::Part(_)) {
@@ -379,7 +395,7 @@ impl Gray {
                         GIcon::SquareTerminal,
                         &format!("/{name} {arg}"),
                         &sentence(about),
-                        Act::Slash(format!("{name} {arg}")),
+                        Act::Command(name.into(), Box::new(Act::Slash(format!("{name} {arg}")))),
                     )
                 })
                 .collect();
@@ -481,6 +497,52 @@ impl Gray {
             }
         }
         out.sort_by(|a, b| a.title.cmp(&b.title));
+        let counted = |c: Choice| {
+            let name = c.title.trim_start_matches('/').to_string();
+            Choice {
+                act: Act::Command(name, Box::new(c.act)),
+                ..c
+            }
+        };
+        out.into_iter().map(counted).collect()
+    }
+
+    /// Counts a command, for the slash menu to put the ones run most first.
+    pub fn ran(&mut self, name: String, cx: &mut Context<Self>) {
+        self.picking.used.insert(0, name);
+        self.picking.used.truncate(REMEMBERED);
+        self.save_window(cx);
+    }
+
+    /// What the slash menu opens with: a few commands from plugins and a few of
+    /// Gray's own, the ones run most first, and a way to all of them.
+    fn brief(&self, all: &[Choice]) -> Vec<Choice> {
+        let (plugged, own): (Vec<&Choice>, Vec<&Choice>) = all
+            .iter()
+            .filter(|c| !self.sign_in.sign_ins.contains(&c.title[1..].to_string()))
+            .partition(|c| self.picking.plugged.contains(&c.title[1..]));
+        let few = |mut of: Vec<&Choice>, group: &'static str| {
+            of.sort_by_key(|c| {
+                let times = self.picking.used.iter().filter(|u| **u == c.title[1..]);
+                let usual = USUAL.iter().position(|u| *u == c.title);
+                (std::cmp::Reverse(times.count()), usual.unwrap_or(BRIEF))
+            });
+            let of = of.into_iter().take(BRIEF).cloned();
+            of.map(move |c| Choice { group, ..c })
+                .collect::<Vec<Choice>>()
+        };
+        let mut out = few(plugged, "From plugins");
+        out.extend(few(own, "Gray"));
+        if out.len() + 1 >= all.len() {
+            return all.to_vec();
+        }
+        out.push(Choice {
+            icon: GIcon::ChevronRight,
+            title: "All commands".into(),
+            detail: String::new(),
+            group: "Gray",
+            act: Act::AllCommands,
+        });
         out
     }
 

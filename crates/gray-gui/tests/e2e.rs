@@ -601,3 +601,50 @@ fn questions_answer_from_the_keyboard_and_a_crash_returns_the_prompt() {
     });
     gui.shot("crash");
 }
+
+const COMMANDS: &str = r#"#!/usr/bin/env python3
+import json, sys
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": None, **row}), flush=True)
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+if "--session" in sys.argv: sys.exit(0)
+commands = [{"name": name, "description": f"about {name}", "source": "plugin"} for name in ["alpha", "beta", "gamma", "delta", "ship", "zeta"]]
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=[])
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=commands)
+    elif kind == "history": done(items=[])
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "shutdown": break
+    elif "id" in r: done()
+"#;
+
+#[test]
+fn the_slash_menu_opens_short_with_the_most_used_first() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-commands");
+    fs::write(&stub, COMMANDS).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("commands", 6, &stub, r#"{"lasting_chats": false}"#, &[]);
+    gui.wait("the commands", |s| {
+        s["commands"].as_array().is_some_and(|c| c.len() == 6)
+    });
+    gui.key("slash");
+    let short = ["/alpha", "/beta", "/delta", "/gamma"];
+    let gray = ["/models", "/resume", "/new", "/accounts", "All commands"];
+    let items = |s: &Value| s["picker"]["items"].clone();
+    gui.wait("the short menu", |s| {
+        items(s) == serde_json::json!([&short[..], &gray[..]].concat())
+    });
+    gui.shot("short");
+    gui.key("Up");
+    gui.key("Return");
+    gui.wait("every command", |s| {
+        items(s).as_array().is_some_and(|i| i.len() > 12) && s["draft"] == "/"
+    });
+    gui.type_text("zeta");
+    gui.key("Return");
+    gui.wait("the command to run", |s| s["draft"] == "");
+    gui.key("slash");
+    gui.wait("the used command on top", |s| items(s)[0] == "/zeta");
+}

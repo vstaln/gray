@@ -12,6 +12,7 @@
 ### Changed
 - **Step labels in the desktop app stay up for at least a second,** so you can read what an agent does. Steps that are over sooner are skipped, and `Thinking` appears only when the thinking lasts.
 - `/reload` also reloads plugins.
+- **The slash menu in the desktop app opens short:** four commands from plugins and four of Gray's own, the ones you run most first, and a row for all of them. Typing still searches every command.
 
 ### Fixed
 - **Replies glide up in the desktop app:** a long reply slides to its next line instead of jumping there, up to three lines at a time. It stays still when the system asks for less motion.
