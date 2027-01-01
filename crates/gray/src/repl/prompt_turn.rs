@@ -542,6 +542,7 @@ pub(crate) async fn run_prompt_turn(
         _ => Vec::new(),
     };
     let settled = matches!(&run_result, Ok(_) | Err(CoreError::Cancelled));
+    let finished = run_result.is_ok();
 
     let failed = checkpoint_failed.load(std::sync::atomic::Ordering::Relaxed);
     if let Some(state) = session_state.as_mut() {
@@ -788,6 +789,10 @@ pub(crate) async fn run_prompt_turn(
             t.push_user_prompt(super::fallback::CONTINUE, &[], true);
         }
         *pending_command = Some(ReplCommand::Prompt(super::fallback::CONTINUE.into()));
+    }
+    let control = crate::host::take_control(turn_session_id.as_deref());
+    if finished && pending_command.is_none() {
+        *pending_command = control.map(ReplCommand::Control);
     }
     let _ = crate::host::take_new_session(None);
     crate::term_signals::turn_end(cwd);

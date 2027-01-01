@@ -20,6 +20,8 @@ pub const SESSION_READ: &str = "session.read";
 
 pub const SESSION_WRITE: &str = "session.write";
 
+pub const SESSION_CONTROL: &str = "session.control";
+
 pub const COMPOSER_GHOST: &str = "composer.ghost";
 
 pub const PLUGINS_MANAGE: &str = "plugins.manage";
@@ -85,6 +87,11 @@ const SPECS: &[CapabilitySpec] = &[
         id: SESSION_WRITE,
         host_methods: &["host/session_title"],
         description: "name this session when you haven't",
+    },
+    CapabilitySpec {
+        id: SESSION_CONTROL,
+        host_methods: &["host/control"],
+        description: "change the model or effort of this chat, shorten it, or go back to your last message",
     },
     CapabilitySpec {
         id: COMPOSER_GHOST,

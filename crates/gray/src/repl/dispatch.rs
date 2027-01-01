@@ -192,6 +192,7 @@ impl Dispatch<'_> {
                     *self.pending_command = Some(ReplCommand::Prompt(note));
                 }
             }
+            ReplCommand::Control(wanted) => self.control(wanted).await,
             ReplCommand::Undo | ReplCommand::Retry => {
                 if let Some(text) = handle_undo(
                     matches!(cmd, ReplCommand::Retry),
@@ -473,6 +474,98 @@ impl Dispatch<'_> {
             }
             *self.pending_command = Some(ReplCommand::Prompt(prompt_text));
         }
+    }
+
+    async fn control(&mut self, wanted: Control) {
+        let shared = self.tui.as_ref().map(|(s, _)| s);
+        let sid = self
+            .session_state
+            .as_ref()
+            .map(|s| s.session_id.as_str().to_string());
+        let mut failed = None;
+        if wanted.model.is_some() || wanted.effort.is_some() {
+            failed = super::handlers::pick_for_chat(
+                self.config,
+                self.cwd,
+                wanted.model.as_deref(),
+                wanted.effort.as_deref(),
+                self.agent,
+                shared,
+                sid.as_deref(),
+                self.hide_thinking,
+            )
+            .await
+            .err();
+        }
+        let mut asked = None;
+        match wanted.step {
+            ControlStep::Stay => {}
+            ControlStep::Compact => {
+                handle_compact(
+                    self.config,
+                    self.cwd,
+                    None,
+                    self.agent,
+                    self.session_state,
+                    self.pending_history,
+                    shared,
+                )
+                .await
+            }
+            ControlStep::StartOver => {
+                if !super::session::start_over(
+                    &wanted.then,
+                    self.agent.as_mut(),
+                    self.session_state,
+                    self.pending_history,
+                    shared,
+                )
+                .await
+                {
+                    return;
+                }
+            }
+            ControlStep::Back => {
+                asked = handle_undo(
+                    true,
+                    self.agent,
+                    self.session_state,
+                    self.pending_history,
+                    shared,
+                )
+                .await;
+                if asked.is_none() {
+                    return;
+                }
+            }
+        }
+        if wanted.then.is_empty() && asked.is_none() {
+            return;
+        }
+        let mut note = format!(
+            "Your own note from before you changed this chat (the user did not write it):\n{}",
+            wanted.then
+        );
+        if let Some(error) = failed {
+            note.push_str(&format!(
+                "\n\nThe model and effort stayed as they were: {error}"
+            ));
+        }
+        use crate::composer::transcript::{command_prompt, prompt_part, typed_part};
+        let prompt = match &asked {
+            Some(asked) => command_prompt(
+                typed_part(asked),
+                &format!("{}\n\n{note}", prompt_part(asked)),
+            ),
+            None => command_prompt("Continuing by itself", &note),
+        };
+        if let Some(shared) = shared {
+            shared
+                .lock()
+                .expect("tui lock")
+                .push_user_prompt(&prompt, &[], true);
+        }
+        *self.pending_command = Some(ReplCommand::Prompt(prompt));
     }
 
     fn change_directory(&self, dir: Option<String>) {

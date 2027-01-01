@@ -272,6 +272,7 @@ pub fn power(id: &str) -> &str {
         "host.sessions" => "See which chats are running",
         "session.read" => "Read the chat",
         "session.write" => "Name the chat",
+        "session.control" => "Change the chat's model, shorten it or go back a step",
         "composer.ghost" => "Suggest text while you type",
         "plugins.manage" => "Install other plugins",
         "tool.override" => "Replace Gray's built-in tools",

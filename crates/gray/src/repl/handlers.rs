@@ -688,6 +688,49 @@ async fn finish_model_pick(
     switch_agent_model(agent, config, cwd, session_id, tui).await;
 }
 
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn pick_for_chat(
+    config: &mut Config,
+    cwd: &Path,
+    model: Option<&str>,
+    effort: Option<&str>,
+    agent: &mut Option<Agent>,
+    tui: Option<&crate::composer::SharedTui>,
+    session_id: Option<&str>,
+    hide_thinking: &mut bool,
+) -> Result<(), String> {
+    let prev = (
+        config.thinking_effort.clone(),
+        config.show_reasoning,
+        config.fast_mode,
+    );
+    let model = model
+        .map(str::to_string)
+        .or_else(|| config.model.clone())
+        .ok_or("no model is configured")?;
+    let mut picked = config.clone();
+    let applied = apply_model_selection_at(&mut picked, &model, effort, None, None)?;
+    *config = picked;
+    if tui.is_none() {
+        let effort = config.thinking_effort.as_deref().unwrap_or("default");
+        say(
+            None,
+            &format!("✓ Model set to {}, effort {effort}", applied.model),
+        );
+    }
+    finish_model_pick(
+        config,
+        cwd,
+        agent,
+        tui,
+        session_id,
+        hide_thinking,
+        (prev.0, prev.1, prev.2, applied.clamped),
+    )
+    .await;
+    Ok(())
+}
+
 pub(crate) async fn apply_turn_model_switch(
     slot: super::key_watcher::ModelSlot,
     config: &mut Config,
