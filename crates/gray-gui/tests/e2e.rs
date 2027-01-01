@@ -297,6 +297,59 @@ for line in sys.stdin:
     elif kind == "shutdown": break
 "#;
 
+const PICTURE: &str = r#"#!/usr/bin/env python3
+import json, os, struct, sys, time, zlib
+sid = None
+def out(kind, **row): print(json.dumps({"type": kind, "protocol": 2, "session_id": sid, **row}), flush=True)
+def chunk(kind, data): return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+png = os.path.abspath(__file__) + ".png"
+with open(png, "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 300, 200, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\0" + b"\xc0\x39\x2b" * 300) * 200)) + chunk(b"IEND", b""))
+out("hello", model="stub", effort="high", provider_id="stub", unconfigured=False)
+if "--session" in sys.argv: sys.exit(0)
+def step(n, command, lasts, **more):
+    call = {"id": f"t{n}", "name": "bash", "args": {"command": command}}
+    out("tool_call", **call); time.sleep(lasts); out("tool_result", output="", **call, **more)
+for line in sys.stdin:
+    r = json.loads(line); done = lambda **k: out("result", id=r["id"], ok=True, **k)
+    kind = r["type"]
+    if kind == "list_sessions": done(sessions=[])
+    elif kind == "list_models": done(catalog={"providers": []})
+    elif kind == "list_commands": done(commands=[])
+    elif kind == "history": done(items=[])
+    elif kind == "status": done(status={"model": "stub", "effort": "high", "queued_inputs": 0})
+    elif kind == "prompt":
+        sid = "picture-session"
+        out("turn_start", prompt=r["text"])
+        step(1, "cat shot.png", 0.1, images=[png])
+        time.sleep(2.5)
+        for _ in range(10): out("tool_call", id="t2", name="bash", args={"command": "sleep 3"}); time.sleep(0.3)
+        out("turn_end", ok=True); out("result", id=r["id"], ok=True)
+    elif kind == "shutdown": break
+"#;
+
+#[test]
+fn a_picture_shrinks_onto_its_line_when_the_agent_moves_on() {
+    let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-picture");
+    fs::write(&stub, PICTURE).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let gui = Gui::start("picture", 5, &stub, r#"{"lasting_chats": false}"#, &[]);
+    gui.send("look");
+    let step = |looking: bool| {
+        move |s: &Value| {
+            let mut rows = s["rows"].as_array().into_iter().flatten();
+            rows.any(|r| r["pictures"] == 1 && r["looking"] == looking)
+        }
+    };
+    gui.wait("the large picture", step(true));
+    sleep(Duration::from_millis(700));
+    gui.shot("large");
+    gui.wait("the small picture", step(false));
+    sleep(Duration::from_millis(300));
+    gui.shot("small");
+}
+
 #[test]
 fn questions_answer_from_the_keyboard_and_a_crash_returns_the_prompt() {
     let stub = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray-stub");

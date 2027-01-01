@@ -191,6 +191,16 @@ impl Lens {
     }
 }
 
+/// About how much room `thumbnails` takes from top to bottom.
+pub fn height(pictures: &[Picture], ink: &Ink) -> f32 {
+    let (wide, tall) = ink.pictures;
+    match pictures {
+        [] => 0.,
+        [Picture { size, .. }] => size.1 * (wide / size.0).min(tall / size.1).min(1.),
+        many => ((tall / 2.).min(240.) + 8.) * many.len().div_ceil(3) as f32,
+    }
+}
+
 impl Gray {
     pub fn magnify(
         &mut self,
@@ -537,6 +547,59 @@ impl Gray {
             ));
         }
         out
+    }
+
+    /// The pictures of a step, small enough to share its line. A click opens them.
+    pub fn miniatures(
+        &self,
+        (side, t, i): (usize, usize, usize),
+        pictures: &[Picture],
+        faint: bool,
+        ink: &Ink,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        const SHOWN: usize = 4;
+        let more = pictures.len().saturating_sub(SHOWN);
+        let mut out = h_flex()
+            .id(SharedString::from(format!("small-{side}-{t}-{i}")))
+            .flex_none()
+            .ml_auto()
+            .pl(px(8.))
+            .gap(px(5.))
+            .when(faint, |s| s.opacity(0.))
+            .when(more > 0, |s| {
+                let said = format!("+{more}");
+                s.child(
+                    div()
+                        .text_size(ink.size(12.))
+                        .text_color(ink.mute)
+                        .child(said),
+                )
+            });
+        for (n, Picture { path, .. }) in pictures.iter().enumerate().skip(more) {
+            let all = pictures.to_vec();
+            out = out.child(picture_menu(
+                div()
+                    .id(SharedString::from(format!("small-{side}-{t}-{i}-{n}")))
+                    .flex_none()
+                    .w(px(44.))
+                    .h(px(27.).min(ink.row(24.)))
+                    .overflow_hidden()
+                    .rounded(ink.round.min(px(4.)))
+                    .border_1()
+                    .border_color(ink.mute.opacity(0.35))
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.8))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.magnify(all.clone(), n, window, cx)
+                    }))
+                    .child(img(path.clone()).size_full().object_fit(ObjectFit::Cover)),
+                path.clone(),
+                cx,
+            ));
+        }
+        (!pictures.is_empty()).then(|| out.into_any_element())
     }
 
     pub fn lens_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {

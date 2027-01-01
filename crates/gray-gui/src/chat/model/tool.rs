@@ -14,6 +14,7 @@ impl Tool {
             began: v["at"].as_u64().unwrap_or_else(now),
             tail: Vec::new(),
             images: pictures_of(&v["images"]),
+            seen: None,
             deeds: None,
             draft: false,
         };

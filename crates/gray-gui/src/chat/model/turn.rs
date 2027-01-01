@@ -173,6 +173,7 @@ impl Turn {
             tool.failed = (row["is_error"] == true || tool.exit.is_some())
                 && !tool.output.starts_with(CANCELLED);
             let live = row["type"] == "tool_result";
+            tool.seen = (live && !tool.images.is_empty()).then(Instant::now);
             tool.elapsed_ms = elapsed_ms.or_else(|| live.then(|| now().saturating_sub(tool.began)));
             tool.done = true;
         }
@@ -586,6 +587,43 @@ impl Turn {
         }
         let groups = self.groups(steps).into_iter();
         groups.into_iter().find(|g| g[0] == i).unwrap_or_default()
+    }
+
+    /// How large the pictures of a step stand under it: 1 while the agent looks
+    /// at them, then down to nothing once it has moved on.
+    pub fn looking(&self, i: usize, moves: bool) -> Option<f32> {
+        const AT_LEAST: Duration = Duration::from_millis(1600);
+        let Kind::Tool(tool) = &self.items.get(i)?.kind else {
+            return None;
+        };
+        let least = tool.seen? + AT_LEAST;
+        let until = match self.items.get(i + 1) {
+            Some(next) => next.born.map_or(least, |born| born.max(least)),
+            None if self.running => return Some(1.),
+            None => least,
+        };
+        match until.checked_duration_since(Instant::now()) {
+            Some(_) => Some(1.),
+            None => motion::eased(Some(until), motion::SOFT, moves).map(|along| 1. - along),
+        }
+    }
+
+    /// The pictures of these steps, and those the agent looks at right now.
+    pub fn pictured(
+        &self,
+        steps: &[usize],
+        moves: bool,
+    ) -> (Vec<Picture>, Option<(&[Picture], f32)>) {
+        let of = |i: &usize| match &self.items[*i].kind {
+            Kind::Tool(tool) => &tool.images[..],
+            _ => &[],
+        };
+        let all = steps.iter().flat_map(of).cloned().collect();
+        let looked = steps.iter().rev().filter(|i| !of(i).is_empty());
+        let looked = looked
+            .take(1)
+            .find_map(|i| Some((of(i), self.looking(*i, moves)?)));
+        (all, looked)
     }
 
     pub fn finished(&self, i: usize) -> bool {

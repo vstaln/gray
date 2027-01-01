@@ -503,13 +503,27 @@ impl Gray {
         &self,
         (side, t, i): (usize, usize, usize),
         images: &[Picture],
+        large: f32,
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> Div {
+        let full = 12. + lens::height(images, ink);
         self.thumbnails(format!("seen-{side}-{t}-{i}"), images.to_vec(), ink, cx)
             .pl(px(24.))
             .pt(px(4.))
             .pb(px(8.))
+            .when(large < 1., |s| {
+                s.max_h(px(full * large)).overflow_hidden().opacity(large)
+            })
+    }
+
+    /// Whether the large pictures of this row still have to go.
+    pub fn shrinking(&self, side: usize, t: usize, i: usize, ink: &Ink) -> bool {
+        let turn = &self.conv_at(side).turns[t];
+        let waits = |i: usize| {
+            turn.looking(i, ink.moves).is_some() && !(turn.running && i + 1 == turn.items.len())
+        };
+        waits(i) || turn.group(i, self.prefs.steps()).into_iter().any(waits)
     }
 
     pub fn sent(&self, name: String, files: &[PathBuf], ink: &Ink, cx: &mut Context<Self>) -> Div {

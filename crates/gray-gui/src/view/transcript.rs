@@ -124,12 +124,17 @@ impl Gray {
             }
             None => body,
         };
+        let shrinking = match row {
+            Row::Item(t, i) | Row::Group(t, i) => self.shrinking(side, t, i, &ink),
+            _ => false,
+        };
         let entering = self.entering(side, row, &ink);
         let toggled = self.toggled.as_ref();
         let unfolding = toggled
             .filter(|t| t.key == self.talks[side].key && t.row == row && t.open)
             .map(|t| t.at);
         if entering.is_some()
+            || shrinking
             || self.turning(side, row, &ink).is_some()
             || motion::eased(unfolding, motion::SOFT, ink.moves).is_some()
         {
@@ -335,6 +340,11 @@ impl Gray {
                     this.toggle(side, Row::Head(t), cx);
                     this.refocus(window, cx)
                 }))
+                .when(!open, |s| {
+                    let (images, _) = turn.pictured(&turn.groups(steps).concat(), ink.moves);
+                    s.flex_1()
+                        .children(self.miniatures((side, t, 0), &images, false, ink, cx))
+                })
             });
         v_flex()
             .w_full()
@@ -381,15 +391,10 @@ impl Gray {
             true => Some("Working".to_string()),
             false => None,
         };
-        let images: Vec<Picture> = group
-            .iter()
-            .filter_map(|i| match &turn.items[*i].kind {
-                Kind::Tool(tool) => Some(&tool.images),
-                _ => None,
-            })
-            .flatten()
-            .cloned()
-            .collect();
+        let (images, looking) = turn.pictured(&group, ink.moves);
+        let small = (!open)
+            .then(|| self.miniatures((side, t, i), &images, looking.is_some(), ink, cx))
+            .flatten();
         let line = h_flex()
             .id(SharedString::from(format!("group-{t}-{i}")))
             .h(ink.row(26.))
@@ -429,11 +434,12 @@ impl Gray {
                         .child(format!("{} failed", tally.failed)),
                 )
             })
-            .children(spent.map(|s| timed(s, ink)));
+            .children(spent.map(|s| timed(s, ink)))
+            .children(small);
         v_flex()
             .child(line)
-            .when(!open && !images.is_empty(), |s| {
-                s.child(self.pictures((side, t, i), &images, ink, cx))
+            .when_some(looking.filter(|_| !open), |s, (latest, large)| {
+                s.child(self.pictures((side, t, i), latest, large, ink, cx))
             })
             .into_any_element()
     }
@@ -1190,13 +1196,17 @@ impl Gray {
                 under.extend(more);
                 let title = title.into_any_element();
                 let step = self.step((side, t, i), glyph, title, about, under, detail, ink, cx);
-                if tool.images.is_empty() {
-                    return step;
+                let large = match self.unfolded(side, t, i) {
+                    true => Some(1.),
+                    false => conv.turns[t].looking(i, ink.moves),
+                };
+                match large.filter(|_| !tool.images.is_empty()) {
+                    Some(large) => v_flex()
+                        .child(step)
+                        .child(self.pictures((side, t, i), &tool.images, large, ink, cx))
+                        .into_any_element(),
+                    None => step,
                 }
-                v_flex()
-                    .child(step)
-                    .child(self.pictures((side, t, i), &tool.images, ink, cx))
-                    .into_any_element()
             }
         }
     }
@@ -1331,6 +1341,13 @@ impl Gray {
             }
             _ => None,
         };
+        let small = match kind {
+            Kind::Tool(tool) if !open => {
+                let looking = turn.looking(i, ink.moves).is_some();
+                self.miniatures((side, t, i), &tool.images, looking, ink, cx)
+            }
+            _ => None,
+        };
         v_flex()
             .when(boxed, |s| {
                 s.rounded(ink.round)
@@ -1408,7 +1425,8 @@ impl Gray {
                         "step",
                         ink,
                     ))
-                    .children(beside),
+                    .children(beside)
+                    .children(small),
             )
             .when(!under.is_empty(), |s| {
                 s.child(

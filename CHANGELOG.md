@@ -4,6 +4,7 @@
 
 ### Added
 - **Plugins reload while a chat is running.** Write, edit, install, update, enable or disable a plugin and the same chat uses it from its next step, with its history and background commands intact. A new version has to start and answer before it replaces the old one. When it fails, the old one keeps running and the agent sees the error, so it can fix its own plugin. A plugin that checks commands only changes when you type `/reload`.
+- **Pictures an agent looks at no longer fill the chat** in the desktop app. They stand large under the step while the agent looks at them, then shrink to the end of its line, where a click opens them. They stay there when the turn folds.
 - **`gray plugin docs` prints how to write a plugin,** so an agent can look it up offline.
 
 ### Changed

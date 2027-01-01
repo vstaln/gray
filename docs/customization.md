@@ -456,6 +456,13 @@ and leaves the chat as it is. They run `/export` and `/fork`, so they need the
 essentials plugin, and they wait for a chat that is still working. As shortcuts
 they are named `copy-chat`, `export-chat` and `fork-chat`.
 
+### Pictures an agent looks at
+
+Pictures an agent looks at stand under its step while it does. Then they shrink
+to the end of the step's line, and of the line for the whole turn when that is
+folded. A click opens them large, and opening the step shows them in the size
+set by `pictures`.
+
 ### Messages while Gray works
 
 A message sent during a turn waits in the window and goes out when the turn
