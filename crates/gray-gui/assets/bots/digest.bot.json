@@ -1,0 +1,21 @@
+{
+  "gray_bot": 1,
+  "name": "Digest",
+  "about": "One short page each morning from the sites you pick",
+  "job": "Ask which sites or topics to read. Each time, read what is new since last time and pick at most five things worth knowing. Give each two sentences in plain words and its link. Leave out what you told them before. If nothing is new, say that in one line.",
+  "look": {
+    "form": "fan",
+    "mark": "dot",
+    "top": "none",
+    "foot": "block",
+    "color": "#e0a11e",
+    "accent": "#ff5a36",
+    "room": "yard"
+  },
+  "when": "daily 7am",
+  "needs": [
+    "essentials",
+    "gateway"
+  ],
+  "by": "Gray"
+}

@@ -47,6 +47,7 @@ pub fn details(name: &str) -> Option<Details> {
         maker: Some(text_of(skill, "maker")),
         checked: None,
         license: text_of(skill, "license"),
+        when: String::new(),
         source: Some(format!("https://github.com/{repo}/tree/{commit}/{path}")),
         needs: texts(&skill["needs"]),
         commands: vec![format!("/skills {id}")],

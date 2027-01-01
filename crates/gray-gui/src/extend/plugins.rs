@@ -11,7 +11,7 @@ use crate::agents::follow::last_line;
 use crate::chat::model::text_of;
 use crate::config::actions::texts;
 use crate::config::prefs::{gray_home, read_object, write_object};
-use crate::extend::skills;
+use crate::extend::{bots, skills};
 use crate::system::engine;
 
 const LIMIT: Duration = Duration::from_secs(20);
@@ -101,6 +101,7 @@ pub struct Details {
     pub maker: Option<String>,
     pub checked: Option<String>,
     pub license: String,
+    pub when: String,
     pub source: Option<String>,
     pub needs: Vec<String>,
     pub commands: Vec<String>,
@@ -108,8 +109,8 @@ pub struct Details {
 }
 
 pub fn details(name: &str) -> Details {
-    if let Some(skill) = skills::details(name) {
-        return skill;
+    if let Some(other) = skills::details(name).or_else(|| bots::details(name)) {
+        return other;
     }
     let entry = index()[name].take();
     let parts = entry["parts"].as_array().into_iter().flatten();
@@ -121,6 +122,7 @@ pub fn details(name: &str) -> Details {
         maker: maker(&entry),
         checked: checked(&entry),
         license: String::new(),
+        when: String::new(),
         source: source.map(|(repo, _)| repo.to_string()),
         needs: texts(&entry["requires_plugins"])
             .iter()
@@ -158,6 +160,7 @@ fn checked(entry: &Value) -> Option<String> {
 pub enum Owner {
     Themes,
     Intro,
+    Bots,
     Notify,
     Skills,
     Spend,
@@ -167,9 +170,10 @@ pub enum Owner {
 }
 
 impl Owner {
-    const ALL: [Owner; 8] = [
+    const ALL: [Owner; 9] = [
         Owner::Themes,
         Owner::Intro,
+        Owner::Bots,
         Owner::Notify,
         Owner::Skills,
         Owner::Spend,
@@ -184,6 +188,7 @@ impl Owner {
             Self::Intro => ("essentials", Some("intro"), true),
             Self::Notify => ("essentials", Some("notify"), true),
             Self::Skills => ("essentials", Some("skills"), true),
+            Self::Bots => ("bots", None, true),
             Self::Spend => ("stats", Some("spend"), false),
             Self::Subagents => ("subagents", None, true),
             Self::Browser => ("browser", None, false),
@@ -534,6 +539,9 @@ pub fn change(verb: &str, name: &str) -> Result<(), String> {
     if let Some(id) = name.strip_prefix(skills::KIND) {
         return skills::change(verb, id);
     }
+    if let Some(id) = name.strip_prefix(bots::KIND) {
+        return bots::add(id);
+    }
     let mut args = vec!["plugin", verb, name];
     if verb == "capabilities" {
         args.push("--all");
@@ -543,7 +551,7 @@ pub fn change(verb: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn gray(name: &str, args: &[&str]) -> Result<Vec<u8>, String> {
+pub fn gray(name: &str, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = crate::command(engine::binary())
         .args(args)
         .stdin(Stdio::null())

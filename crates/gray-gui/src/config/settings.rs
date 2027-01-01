@@ -9,7 +9,7 @@ use gpui_kit::*;
 use crate::look::theme::px;
 use serde_json::{Value, json};
 
-use crate::app::{Act, Gray, Kinds, Tab};
+use crate::app::{Act, Goods, Gray, Kinds, Tab};
 use crate::art::cast;
 use crate::art::icons::GIcon;
 use crate::chat::model::Fold;
@@ -19,8 +19,8 @@ use crate::config::prefs::{
 };
 use crate::extend::pages;
 use crate::extend::plugins::{self, Details, Field, Offer, Owner};
-use crate::extend::skills;
 use crate::extend::views::{self, Place};
+use crate::extend::{bots, skills};
 use crate::look::gallery::miniature;
 use crate::look::theme::{Ink, Mode, Skin, hex, ink, titled};
 use crate::view::spinner;
@@ -97,6 +97,13 @@ fn sought(input: &Entity<InputState>, label: &'static str, ink: &Ink) -> Div {
         .bg(ink.frame)
         .child(Icon::new(GIcon::Search).size(px(16.)).text_color(ink.mute))
         .child(Input::new(input).appearance(false).aria_label(label))
+}
+
+fn drawn(name: &str, size: [u32; 2], cx: &App) -> AnyElement {
+    match bots::picture(name, cx) {
+        Some(picture) => picture.rounded(ink(cx).round).into_any_element(),
+        None => cast::picture(name, size, cx).into_any_element(),
+    }
 }
 
 impl Gray {
@@ -1065,10 +1072,14 @@ impl Gray {
             true => Act::Change("install", name.clone()),
             false => Act::Confirm(Some(("install", name.clone()))),
         };
+        let word = match offer.name.starts_with(bots::KIND) {
+            true => "Add",
+            false => "Install",
+        };
         Button::new(SharedString::from(format!("install-{name}")))
             .small()
-            .label("Install")
-            .accessibility_label(format!("Install {}", offer.title))
+            .label(word)
+            .accessibility_label(format!("{word} {}", offer.title))
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
             .into_any_element()
     }
@@ -1115,7 +1126,7 @@ impl Gray {
             .focus_visible(|s| s.border_2().border_color(ring))
             .tab_index(0)
             .cursor_pointer()
-            .child(cast::picture(name, size, cx))
+            .child(drawn(name, size, cx))
             .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)))
     }
 
@@ -1158,9 +1169,10 @@ impl Gray {
     }
 
     fn shelves(&self, find: &str, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let offers = match self.skills {
-            true => &self.plugin_page.skills,
-            false => &self.plugin_page.offers,
+        let offers = match self.goods {
+            Goods::Plugins => &self.plugin_page.offers,
+            Goods::Bots => &self.plugin_page.bots,
+            Goods::Skills => &self.plugin_page.skills,
         };
         let mut out = v_flex().pt(ink.gap(8.)).gap(ink.gap(20.));
         let mut shown: Vec<&Offer> = Vec::new();
@@ -1171,22 +1183,33 @@ impl Gray {
                 .collect();
             found.sort_by_key(|(rank, _)| *rank);
             shown.extend(found.into_iter().map(|(_, o)| o));
-        } else if self.skills {
-            if !plugins::owned(Owner::Skills) {
+        } else if self.goods != Goods::Plugins {
+            let (owner, title, said) = match self.goods {
+                Goods::Bots => (
+                    Owner::Bots,
+                    "Bots",
+                    "A bot is a helper with its own chat. They live in the Bots plugin, which is off or not installed.",
+                ),
+                _ => (
+                    Owner::Skills,
+                    "Essentials",
+                    "Gray reads skills through Essentials, which is off or not installed.",
+                ),
+            };
+            if !plugins::owned(owner) {
+                let show = Act::Details(Some(owner.plugin().into()));
                 out = out.child(
                     h_flex()
                         .gap(px(12.))
                         .p(px(16.))
                         .bg(ink.frame)
                         .rounded(ink.round)
-                        .child(div().flex_1().child(
-                            "Gray reads skills through Essentials, which is off or not installed.",
-                        ))
+                        .child(div().flex_1().child(said))
                         .child(
-                            Button::new("skills-need")
-                                .label("Show Essentials")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.act(Act::Details(Some("essentials".into())), window, cx)
+                            Button::new("goods-need")
+                                .label(format!("Show {title}"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.act(show.clone(), window, cx)
                                 })),
                         ),
                 );
@@ -1207,10 +1230,10 @@ impl Gray {
             }
         }
         if shown.is_empty() {
-            let none = if self.skills {
-                "No skills found"
-            } else {
-                "No plugins found"
+            let none = match self.goods {
+                Goods::Plugins => "No plugins found",
+                Goods::Bots => "No bots found",
+                Goods::Skills => "No skills found",
             };
             return out.child(self.no_plugins(none, "Clear search", Act::Unfind, cx));
         }
@@ -1250,7 +1273,9 @@ impl Gray {
     }
 
     fn plugin_details(&self, of: &Details, ink: &Ink, cx: &mut Context<Self>) -> Div {
-        let mut offers = (self.plugin_page.offers.iter()).chain(&self.plugin_page.skills);
+        let mut offers = (self.plugin_page.offers.iter())
+            .chain(&self.plugin_page.skills)
+            .chain(&self.plugin_page.bots);
         let Some(offer) = offers.find(|o| o.name == of.name) else {
             let back = Act::Details(None);
             return self.no_plugins("No plugin has that name", "All plugins", back, cx);
@@ -1275,6 +1300,12 @@ impl Gray {
                     )
                     .into_any_element()
             }
+            _ if offer.owned && of.name.starts_with(bots::KIND) => Button::new("open-bots")
+                .label("Open bots")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.act(Act::Page("plugin.bots.bots".into()), window, cx)
+                }))
+                .into_any_element(),
             _ => self.offer_end(offer, ink, cx),
         };
         let skill = of.name.starts_with(skills::KIND);
@@ -1325,6 +1356,7 @@ impl Gray {
                     false => "Everything you can do on this computer".into(),
                 }),
             ),
+            ("Works by itself", text(of.when.clone())),
             ("Needs", text(of.needs.join(", "))),
             ("Commands", text(of.commands.join(", "))),
             ("Version", text(of.version.clone())),
@@ -1355,21 +1387,17 @@ impl Gray {
                     Button::new("all-plugins")
                         .ghost()
                         .icon(Icon::new(GIcon::ChevronLeft))
-                        .label(if self.skills {
-                            "All skills"
-                        } else {
-                            "All plugins"
+                        .label(match self.goods {
+                            Goods::Plugins => "All plugins",
+                            Goods::Bots => "All bots",
+                            Goods::Skills => "All skills",
                         })
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.act(Act::Details(None), window, cx)
                         })),
                 ),
             )
-            .child(
-                div()
-                    .h(px(400.))
-                    .child(cast::picture(&of.name, cast::PAGE, cx)),
-            )
+            .child(div().h(px(400.)).child(drawn(&of.name, cast::PAGE, cx)))
             .child(h_flex().gap(px(16.)).child(heading).child(end))
             .child(
                 div()
@@ -1472,10 +1500,12 @@ impl Gray {
         if let Some(details) = &self.plugin_page.details {
             return self.plugin_details(details, ink, cx);
         }
+        let on = |goods| self.shelf && self.goods == goods;
         let places = [
             ("Installed", !self.shelf, Act::Shelf(false)),
-            ("Browse", self.shelf && !self.skills, Act::Shelf(true)),
-            ("Skills", self.shelf && self.skills, Act::Skills),
+            ("Plugins", on(Goods::Plugins), Act::Shelf(true)),
+            ("Bots", on(Goods::Bots), Act::Goods(Goods::Bots)),
+            ("Skills", on(Goods::Skills), Act::Goods(Goods::Skills)),
         ]
         .map(|(name, on, act)| (name.to_string(), on, act));
         let mut out = v_flex().pt(ink.gap(16.)).child(

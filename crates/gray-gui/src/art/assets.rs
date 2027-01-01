@@ -16,6 +16,9 @@ impl AssetSource for GrayAssets {
         if let Some(name) = path.strip_prefix("plugins/") {
             return Ok(crate::extend::plugins::drawing(name).map(|d| Cow::Borrowed(d.as_bytes())));
         }
+        if let Some(name) = path.strip_prefix("bots/") {
+            return Ok(crate::extend::bots::drawing(name));
+        }
         if let Some(name) = path.strip_prefix("brands/") {
             return Ok(crate::art::brands::drawing(name).map(Cow::Borrowed));
         }

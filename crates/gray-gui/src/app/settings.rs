@@ -1,5 +1,12 @@
 use super::*;
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum Goods {
+    Plugins,
+    Bots,
+    Skills,
+}
+
 pub struct PluginPage {
     pub plugins: Vec<Plugin>,
     pub busy: BTreeSet<String>,
@@ -7,6 +14,7 @@ pub struct PluginPage {
     pub parts: HashMap<String, Vec<plugins::Part>>,
     pub offers: Vec<plugins::Offer>,
     pub skills: Vec<plugins::Offer>,
+    pub bots: Vec<plugins::Offer>,
     pub confirm: Option<(&'static str, String)>,
     pub details: Option<plugins::Details>,
     pub scroll: ScrollHandle,
@@ -215,6 +223,7 @@ impl Gray {
         self.plugin_page.plugins = plugins::list();
         self.plugin_page.offers = plugins::offers();
         self.plugin_page.skills = crate::extend::skills::offers();
+        self.plugin_page.bots = crate::extend::bots::offers();
         actions::reload(cx);
         pages::reload();
         crate::art::brands::reload();
