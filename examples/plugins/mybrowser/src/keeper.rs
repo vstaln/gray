@@ -37,6 +37,7 @@ struct Tabs {
 
 #[derive(Default)]
 struct State {
+    reopened: Option<HashSet<String>>,
     tabs: HashMap<String, Tab>,
     chats: HashMap<usize, Tabs>,
     stops: u64,
@@ -655,6 +656,16 @@ impl Keeper {
         }
     }
 
+    fn remember(&self, alone: bool) {
+        if self.state.lock().unwrap().reopened.is_some() {
+            return;
+        }
+        let tabs = self.targets().unwrap_or_default();
+        let tabs = tabs.iter().filter(|_| alone);
+        let tabs = tabs.map(|tab| text(&tab["targetId"])).collect();
+        self.state.lock().unwrap().reopened.get_or_insert(tabs);
+    }
+
     fn leave(&self, n: usize, alone: bool) {
         let tabs = self
             .state
@@ -676,6 +687,11 @@ impl Keeper {
         let empty = |target: &Value| {
             let url = target["url"].as_str().unwrap_or_default();
             url == "about:blank" || url.contains("newtab") || url.contains("new-tab")
+        };
+        let reopened = self.state.lock().unwrap().reopened.clone();
+        let reopened = reopened.unwrap_or_default();
+        let empty = |target: &Value| {
+            empty(target) || alone && reopened.contains(&text(&target["targetId"]))
         };
         let left = self.targets().unwrap_or_default();
         let left = left.iter().filter(|target| {
@@ -750,6 +766,7 @@ fn talk(keeper: &Arc<Keeper>, stream: &TcpStream, n: usize, key: &str) -> std::i
                     Ok(text) => json!({"id": said["id"], "text": text}),
                     Err(why) => json!({"id": said["id"], "error": why}),
                 };
+                keeper.remember(chat.alone);
                 let _ = chat.out.write_all(format!("{row}\n").as_bytes());
             });
         }
