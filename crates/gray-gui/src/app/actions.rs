@@ -105,6 +105,7 @@ pub enum Act {
     Shelf(bool),
     Aisle(&'static str),
     Details(Option<String>),
+    Unfind,
     Confirm(Option<(&'static str, String)>),
     Choose(String, String, Value),
     Run(&'static str),
@@ -647,6 +648,10 @@ impl Gray {
                 self.aisle = id;
                 cx.notify();
             }
+            Act::Unfind => self
+                .plugin_page
+                .finder
+                .update(cx, |i, cx| i.set_value("", window, cx)),
             Act::Details(name) => {
                 self.plugin_page.details = name.map(|n| plugins::details(&n));
                 cx.notify();

@@ -74,6 +74,21 @@ pub struct Offer {
     pub summary: String,
     pub category: String,
     pub trusted: bool,
+    pub words: String,
+}
+
+impl Offer {
+    pub fn found(&self, find: &str) -> Option<usize> {
+        let title = self.title.to_lowercase();
+        let all = |text: &str| find.split_whitespace().all(|w| text.contains(w));
+        let ranks = [
+            title.starts_with(find),
+            all(&title),
+            all(&self.summary.to_lowercase()),
+            all(&self.words),
+        ];
+        ranks.iter().position(|hit| *hit)
+    }
 }
 
 pub struct Details {
@@ -226,11 +241,12 @@ fn known(name: &str) -> &'static Value {
 
 pub fn paint(name: &str) -> [u32; 2] {
     let kind = known(name)["category"].as_str().unwrap_or(KIND);
+    let kind = if name.is_empty() { "" } else { kind };
     let all = CATALOG["categories"].as_array().into_iter().flatten();
     let kind = all.into_iter().find(|c| c["id"] == kind);
-    ["body", "ground"].map(|part| {
+    [("body", 0x8a8780), ("ground", 0xd9d5cc)].map(|(part, raw)| {
         kind.and_then(|k| u32::from_str_radix(k[part].as_str()?, 16).ok())
-            .unwrap_or(0x8a8780)
+            .unwrap_or(raw)
     })
 }
 
@@ -288,12 +304,21 @@ pub fn offers() -> Vec<Offer> {
             let summary = known["summary"]
                 .as_str()
                 .or(index[&name]["description"].as_str());
+            let mut words = vec![name.clone(), titled(&name)];
+            words.extend(summary.map(String::from));
+            words.push(text_of(&index[&name], "description"));
+            words.extend(texts(&index[&name]["commands"]));
+            let parts = index[&name]["parts"].as_array().into_iter().flatten();
+            for part in parts {
+                words.extend([text_of(part, "name"), text_of(part, "description")]);
+            }
             let vouched = |by: &str| index[&name][by] == true;
             Offer {
                 trusted: index.is_null() || vouched("official") || vouched("verified"),
                 title: titled(&name),
                 summary: summary.unwrap_or_default().to_string(),
                 category: known["category"].as_str().unwrap_or(KIND).to_string(),
+                words: words.join(" ").to_lowercase(),
                 name,
             }
         })
