@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
 
     private fun take(intent: Intent) {
         intent.dataString?.let(App::open)
+        App.show(intent.getStringExtra("computer") ?: return, intent.getStringExtra("chat") ?: return)
     }
 
     override fun onStart() {

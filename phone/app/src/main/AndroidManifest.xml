@@ -38,6 +38,11 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Keeps a coding task the user started running on this phone until it ends or is stopped." />
         </service>
+        <service android:name=".Watch" android:exported="false" android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the connection to the user's own computer open while a coding task they can see in the app runs there, so the phone can say when it needs an answer or has finished." />
+        </service>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="id.alignment.gray.files"
