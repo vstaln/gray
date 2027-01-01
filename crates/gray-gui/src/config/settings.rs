@@ -1150,8 +1150,12 @@ impl Gray {
         let mut out = v_flex().pt(ink.gap(8.)).gap(ink.gap(20.));
         let mut shown: Vec<&Offer> = Vec::new();
         if !find.is_empty() {
-            let found = |o: &&Offer| matches(find, &[&o.name, &o.title, &o.summary]);
-            shown.extend(offers.iter().filter(found));
+            let mut found: Vec<(usize, &Offer)> = offers
+                .iter()
+                .filter_map(|o| Some((o.found(find)?, o)))
+                .collect();
+            found.sort_by_key(|(rank, _)| *rank);
+            shown.extend(found.into_iter().map(|(_, o)| o));
         } else {
             let kinds = plugins::categories().map(|(id, title)| (title, id));
             let aisles = [("All", "")].into_iter().chain(kinds);
@@ -1167,7 +1171,7 @@ impl Gray {
             out = out.child(self.segments("aisle".into(), aisles, ink, cx));
         }
         if shown.is_empty() {
-            return out.child(nothing("No plugins found", ink));
+            return out.child(self.no_plugins("No plugins found", "Clear search", Act::Unfind, cx));
         }
         let cards = shown.into_iter().map(|o| self.offer_card(o, ink, cx));
         out.child(
@@ -1178,6 +1182,30 @@ impl Gray {
                 .children(cards)
                 .children([slot(), slot()]),
         )
+    }
+
+    fn no_plugins(
+        &self,
+        said: &'static str,
+        label: &'static str,
+        act: Act,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let button = Button::new("no-plugins")
+            .label(label)
+            .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)));
+        v_flex()
+            .pt(px(8.))
+            .gap(px(14.))
+            .items_start()
+            .child(
+                div()
+                    .w_full()
+                    .h(px(260.))
+                    .child(cast::picture("", cast::PAGE, cx)),
+            )
+            .child(said)
+            .child(button)
     }
 
     fn plugin_details(&self, of: &Details, ink: &Ink, cx: &mut Context<Self>) -> Div {
@@ -1633,13 +1661,12 @@ impl Gray {
                     .child(press("remove", "Remove", act("remove"), cx)),
             );
         }
-        let none = match self.plugin_page.plugins.is_empty() {
-            true => "No plugins installed",
-            false => "No plugins found",
+        let (none, label) = match self.plugin_page.plugins.is_empty() {
+            true => ("No plugins installed", "Browse plugins"),
+            false => ("No installed plugin found", "Look in Browse"),
         };
         out.when(!any, |s| {
-            s.child(nothing(none, ink))
-                .when(self.plugin_page.plugins.is_empty(), |s| s.child(browse(cx)))
+            s.child(self.no_plugins(none, label, Act::Shelf(true), cx))
         })
     }
 
