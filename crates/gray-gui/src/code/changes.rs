@@ -195,6 +195,7 @@ impl Gray {
             };
             let own = if far { None } else { git::top(&cwd) };
             let chosen = picked.filter(|p| repos.iter().any(|r| r.top == *p));
+            let asked_for = chosen.is_some();
             let dir = match chosen.or_else(|| repos.first().map(|r| r.top.clone())) {
                 Some(top) if !turn && Some(&top) != own.as_ref() => top,
                 _ => cwd.clone(),
@@ -213,9 +214,13 @@ impl Gray {
             let shown = files
                 .iter()
                 .fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
-            let stats = match turn {
+            let worked = || edited.iter().any(|p| git::top(p).as_ref() == Some(&dir));
+            let stats = match turn || far {
                 true => shown,
-                false => git::unmerged(&dir).unwrap_or(shown),
+                false if own.is_some() || asked_for || worked() => {
+                    git::unmerged(&dir).unwrap_or(shown)
+                }
+                false => (0, 0),
             };
             let tops = [&cwd, &dir].map(|d| (d.clone(), git::top(d)));
             let found = (git::branch(&cwd), tops);
