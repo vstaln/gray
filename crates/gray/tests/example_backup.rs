@@ -107,7 +107,36 @@ fn a_copy_brings_back_what_was_changed_and_keeps_the_change() {
 
     let names = desk.names();
     assert_eq!(names.len(), 2, "what was there is copied first");
+    assert!(said.contains(&names[1]), "{said}");
     desk.ok(&["restore", &names[1], "memory/user.md"]);
+    assert_eq!(desk.read("memory/user.md"), "likes coffee");
+}
+
+#[test]
+fn bringing_back_twice_keeps_what_was_brought_back() {
+    let desk = Desk::new();
+    let chat = "sessions/chat.jsonl";
+    desk.ok(&["now"]);
+    for wanted in [&["restore", "latest", chat][..], &["restore", "latest"]] {
+        desk.write(chat, "");
+        desk.write("memory/user.md", "");
+        desk.ok(wanted);
+        for _ in 0..2 {
+            let said = desk.ok(wanted);
+            assert!(said.contains("Nothing was different"), "{said}");
+            assert_eq!(desk.read(chat), "{\"n\":1}\n");
+        }
+    }
+    assert_eq!(desk.read("memory/user.md"), "likes tea");
+
+    // The damage is already in the newest copy, so an older one is brought back.
+    let good = desk.names().remove(0);
+    desk.write(chat, "");
+    desk.write("memory/user.md", "likes coffee");
+    desk.ok(&["now"]);
+    desk.ok(&["restore", &good, chat]);
+    desk.ok(&["restore", "latest"]);
+    assert_eq!(desk.read(chat), "{\"n\":1}\n");
     assert_eq!(desk.read("memory/user.md"), "likes coffee");
 }
 

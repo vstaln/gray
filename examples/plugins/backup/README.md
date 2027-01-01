@@ -40,7 +40,9 @@ gray backup restore 2027-01-02-030000 memory
 gray backup restore latest             # everything
 ```
 
-What is there now is copied first, so bringing back can be undone. Files that the
+What is there now is copied first, so bringing back can be undone. That copy has
+`-before` in its name, stays for two weeks, and is never what `latest` means: after
+you brought something back, `latest` has it the way you wanted it. Files that the
 copy does not have are left alone. Chats that are open are skipped. Before you
 bring back everything, close Gray and stop the gateway (`gray gateway stop`).
 

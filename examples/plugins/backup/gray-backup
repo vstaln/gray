@@ -9,6 +9,7 @@ MINE = HOME / "backup"  # This plugin's own settings. The copies live somewhere 
 QUIET = json.dumps({"wakeAgent": False})  # The gateway starts no turn after this line.
 LATEST = 20 * 3600  # A copy younger than this is today's.
 TELL_AFTER = 3 * 86400
+BEFORE = "-before"  # In the name of a copy made just before something was brought back.
 BIGGEST = 500_000_000
 
 # What you made. Everything else is left out and named on the page, because a new
@@ -138,9 +139,15 @@ def copies():
     return sorted((f.stem for f in folder().glob("copies/*.json")), reverse=True)
 
 
+def asked_for():
+    """Without the ones made just before something was brought back: those hold what the person
+    wanted to get rid of, so they are never the latest copy, only a way to undo."""
+    return [name for name in copies() if BEFORE not in name]
+
+
 def copy(name):
-    if name == "latest" and copies():
-        name = copies()[0]
+    if name == "latest" and asked_for():
+        name = asked_for()[0]
     said = read(folder() / "copies" / f"{name}.json", None) if re.fullmatch(r"[\w-]+", str(name)) else None
     if not said:
         raise Trouble(f"there is no copy named {name!r}")
@@ -173,10 +180,22 @@ def alone():
 def back_up(why):
     """Copies what changed. Files that are the same are kept once."""
     with alone():
-        return copy_all(why)
+        done = copy_all(why)
+        keep(last=time.time())
+        tidy()
+        return done
 
 
-def copy_all(why):
+def write_copy(why, rows, end=""):
+    name = datetime.now().strftime("%Y-%m-%d-%H%M%S") + end
+    while (folder() / "copies" / f"{name}.json").exists():
+        name += "-2"
+    put(folder() / "copies" / f"{name}.json",
+        json.dumps({"version": 1, "name": name, "why": why, "files": rows}).encode())
+    return name
+
+
+def copy_all(why, end=""):
     if settings().get("folder") and not folder().is_dir():
         raise Trouble(f"{folder()} is not there. Is its disk connected?")
     last = copies()
@@ -207,25 +226,22 @@ def copy_all(why):
     if not kept:
         raise Trouble(f"there is nothing to copy in {HOME}")
     shas = lambda some: {path: row["sha"] for path, row in some.items()}
-    if last and shas(before) == shas(kept):
-        keep(last=time.time())
+    if not end and asked_for() and shas(copy("latest")["files"]) == shas(kept):
         return None, skipped, 0
-    name = datetime.now().strftime("%Y-%m-%d-%H%M%S")
-    while (folder() / "copies" / f"{name}.json").exists():
-        name += "-2"
-    put(folder() / "copies" / f"{name}.json",
-        json.dumps({"version": 1, "name": name, "why": why, "files": kept}).encode())
-    keep(last=time.time())
-    tidy()
-    return name, skipped, added
+    return write_copy(why, kept, end), skipped, added
 
 
 def tidy():
     """Keeps all of the last two days, then one a day for two weeks, one a week for three
-    months and one a month after that."""
+    months and one a month after that. What was there before something was brought back goes after
+    two weeks, and never takes the place of another copy."""
     now, seen, drop = datetime.now(), set(), []
     for name in copies():
         age = (now - when(name)).days
+        if BEFORE in name:
+            if age >= 14:
+                drop.append(name)
+            continue
         slot = name if age < 2 else when(name).strftime(
             "%Y-%m-%d" if age < 14 else "%G-week-%V" if age < 92 else "%Y-%m")
         if slot in seen:
@@ -281,6 +297,11 @@ def unpack(path, row):
 
 
 def restore(name, wanted=None):
+    with alone():
+        return bring_back(name, wanted)
+
+
+def bring_back(name, wanted):
     said = copy(name)
     wanted = wanted.strip("/") if wanted else None
     rows = {p: r for p, r in said["files"].items()
@@ -291,8 +312,9 @@ def restore(name, wanted=None):
     plugins = "plugins/lock.json" in rows and wanted != "plugins/lock.json" and rows.pop("plugins/lock.json")
     for path, row in rows.items():
         unpack(path, row)
+    undo = None
     if next(files(), None):  # A new computer has nothing to lose yet.
-        back_up("before bringing something back")
+        undo = copy_all("before bringing something back", BEFORE)[0]
     done, busy = 0, []
     for path, row in rows.items():
         target, body = HOME / path, unpack(path, row)
@@ -307,8 +329,16 @@ def restore(name, wanted=None):
                               indent=2).encode()
         put(Path(os.path.realpath(target)), body, row.get("mode", 0o600))
         done += 1
-    out = [f"Brought back {done} file{'s' * (done != 1)} from {said['name']}. "
-           "What was there before is in the newest copy."] if done else ["Nothing was different."]
+    # From now on the latest copy has these files as they were just brought back. So doing it again
+    # with "latest" changes nothing, also when an older copy than that was the good one.
+    latest = copy("latest")["files"] if asked_for() else {}
+    good = {path: row for path, row in rows.items() if path not in busy}
+    if any(latest.get(path, {}).get("sha") != row["sha"] for path, row in good.items()):
+        write_copy(f"after bringing back {wanted or 'everything'}", latest | good)
+    if undo and not done:
+        (folder() / "copies" / f"{undo}.json").unlink(missing_ok=True)
+    out = [f"Brought back {done} file{'s' * (done != 1)} from {said['name']}."
+           + (f" What was there before is in {undo}." if undo else "")] if done else ["Nothing was different."]
     if busy:
         out.append("Left alone, because these chats are open: " + ", ".join(busy[:10]))
     if plugins and not wanted:
