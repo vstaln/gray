@@ -1201,7 +1201,7 @@ impl Gray {
             .child(
                 div()
                     .w_full()
-                    .h(px(260.))
+                    .h(px(380.))
                     .child(cast::picture("", cast::PAGE, cx)),
             )
             .child(said)
