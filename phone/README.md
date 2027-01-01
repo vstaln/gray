@@ -44,4 +44,10 @@ Run `gray remote pair` on the computer and scan the code it shows. The phone rea
 
 On Android, a notification says when a chat needs an answer or has finished while the app is not on screen, and a tap opens that chat. The app keeps its connection open for this only while a chat is working, and stops when none is. Each kind can be turned off in Android's own notification settings.
 
-It cannot tell you about work that starts after the connection has closed, such as a routine at night, because that needs a push service. On an iPhone there are no alerts yet for the same reason: iOS closes the connection soon after you leave the app.
+It cannot tell you about work that starts after the connection has closed, such as a routine at night. Push alerts are for that. On an iPhone there are no alerts yet, because iOS closes the connection soon after you leave the app.
+
+### Push alerts
+
+These reach an Android phone that is locked or not connected. The computer's gateway seals each alert with a key that only it and the phone hold, and a relay passes it on through Google. The relay and the format are in [gray-gateway](https://github.com/vstaln/gray-gateway).
+
+They are off until `app/src/main/res/values/push.xml` names a relay and a Firebase project. Then the app joins by itself: it gets a pass from the relay and gives it, with a new key, to each paired computer that has a new enough gateway. Removing a computer takes both back. A phone without Google Play services gets none.

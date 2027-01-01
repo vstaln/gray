@@ -50,6 +50,7 @@ kotlin {
             implementation(libs.camera.lifecycle)
             implementation(libs.camera.view)
             implementation(libs.barcode)
+            implementation(libs.messaging)
         }
         iosMain.dependencies {
             implementation(libs.ktor.darwin)
