@@ -24,6 +24,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import id.alignment.gray.App
 import id.alignment.gray.Scanner
 import id.alignment.gray.ui.Bar
@@ -50,6 +52,7 @@ class PairScreen(private val ticket: Ticket? = null) : Screen() {
         var scanning by remember { mutableStateOf(false) }
         var link by remember { mutableStateOf("") }
         var pasting by remember { mutableStateOf(false) }
+        val owner = LocalLifecycleOwner.current
 
         fun read(text: String) {
             val found = Ticket.read(text)
@@ -65,6 +68,7 @@ class PairScreen(private val ticket: Ticket? = null) : Screen() {
             trouble = null
             try {
                 val wire = computers.pair(now) { code = it }
+                wire.visible = owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
                 computers.lost = null
                 App.go(wire)
             } catch (why: Trouble) {
