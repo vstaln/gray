@@ -39,13 +39,13 @@ impl Gray {
                     let on = self.page_open(&item);
                     let badge = self.page_badge(&item);
                     self.nav(page.title, page.icon, on, Act::Page(item), cx)
-                        .children(badge.map(|n| {
+                        .children(badge.map(|(said, loud)| {
                             div()
                                 .ml_auto()
                                 .flex_none()
                                 .text_size(ink.size(12.))
-                                .text_color(ink.mute)
-                                .child(n.to_string())
+                                .text_color(if loud { cx.theme().primary } else { ink.mute })
+                                .child(said)
                         }))
                 }
                 None => {

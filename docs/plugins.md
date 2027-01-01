@@ -358,9 +358,10 @@ page is open and every minute otherwise, and draws the JSON it prints:
 An action runs `argv`, starts a new chat with `draft` typed in, or opens the chat
 named by `session`. `"terminal": "gray gateway slack setup"` opens the app's
 terminal and runs that line, for setup that asks questions. `confirm` asks for a second click and `primary` makes the
-button stand out. `badge` is the number beside the sidebar row. When it rises
-while the app is in the background, `notice` is sent as a notification. `seen`
-runs when the page is opened. Every call must finish within 20 seconds.
+button stand out. `badge` is the number beside the sidebar row, and
+`badge_text` says it in a few words instead, such as `2 need you`. When `badge`
+rises while the app is in the background, `notice` is sent as a notification.
+`seen` runs when the page is opened. Every call must finish within 20 seconds.
 
 A row can start with a picture. `"logo"` names a brand the app has a drawing for,
 such as `claude`, `grok` or `openclaw`, and `"icon"` names one of the app's own
