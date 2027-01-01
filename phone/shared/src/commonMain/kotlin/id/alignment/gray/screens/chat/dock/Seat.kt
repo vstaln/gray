@@ -51,7 +51,7 @@ class Sending(val file: Picked) {
 
 val slash = Regex("^/([a-z][a-z0-9_:-]*)(\\s[\\s\\S]*)?$")
 private val rewriting = setOf("undo", "redo", "retry", "compact")
-private val drafts = Store("drafts")
+internal val drafts = Store("drafts")
 
 fun picture(path: String) = path.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "gif", "webp")
 
@@ -92,11 +92,20 @@ class Seat(val wire: Wire, val draft: Draft, first: Chat?, folder: String?) {
     val provider get() = status?.text("provider_id")
     val model get() = status?.text("model")
     val effort get() = status?.text("effort")
-    private val place get() = "${wire.computer.id} ${chat?.session?.takeIf { !blank } ?: "new:$cwd"}"
+    private val spot get() = chat?.session?.takeIf { !blank } ?: "new:$cwd"
+    private val place get() = "${wire.computer.id} $spot"
+    private val unsent = Unsent(draft, { chat }) { "${wire.computer.id} unsent $spot" }
 
     init {
         if (draft.text.isEmpty()) draft.text = drafts[place].orEmpty()
         saved = draft.text
+    }
+
+    /** Brings back what the last run of the app still held, and holds on to the rest from now on. */
+    fun mind() {
+        unsent.bring()
+        keep()
+        unsent.follow(App.scope)
     }
 
     private fun reach(chat: Chat): Talk {
@@ -129,6 +138,7 @@ class Seat(val wire: Wire, val draft: Draft, first: Chat?, folder: String?) {
 
     fun leave() {
         keep()
+        unsent.end()
         sending.forEach { it.job?.cancel() }
         chat?.leave()
     }
