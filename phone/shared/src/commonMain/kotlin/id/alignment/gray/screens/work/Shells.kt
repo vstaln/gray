@@ -197,19 +197,23 @@ object Shells {
 
     private fun mine(wire: Wire) = store[wire.computer.id].orEmpty().split(' ').filter { it.isNotEmpty() }
 
+    private fun save(wire: Wire, terms: List<String>) {
+        if (!wire.forgotten) store[wire.computer.id] = terms.joinToString(" ")
+    }
+
     fun keep(wire: Wire, term: String) {
-        store[wire.computer.id] = (mine(wire) + term).joinToString(" ")
+        save(wire, mine(wire) + term)
     }
 
     fun forget(wire: Wire, term: String) {
-        store[wire.computer.id] = (mine(wire) - term).joinToString(" ")
+        save(wire, mine(wire) - term)
     }
 
     suspend fun adopt(wire: Wire, cwd: String): String? {
         val mine = mine(wire)
         if (mine.isEmpty()) return null
         val live = wire.ask("term_list").objects("terminals").filter { !it.yes("over") }
-        store[wire.computer.id] = mine.filter { term -> live.any { it.text("term") == term } }.joinToString(" ")
+        save(wire, mine.filter { term -> live.any { it.text("term") == term } })
         return live.find { row ->
             val term = row.text("term")
             term in mine && row.text("cwd") == cwd && all.none { it.third.holds(term.orEmpty()) }

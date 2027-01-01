@@ -85,7 +85,7 @@ class Stock(private val wire: Wire) {
     fun used(provider: String, model: String, old: Pair<String, String>?) {
         val new = listOfNotNull("$provider\t$model", old?.let { "${it.first}\t${it.second}" })
         recent = (new + recent).distinct().take(6)
-        store["recent ${wire.computer.id}"] = recent.joinToString("\n")
+        if (!wire.forgotten) store["recent ${wire.computer.id}"] = recent.joinToString("\n")
     }
 
     suspend fun account(cwd: String, force: Boolean = false) {

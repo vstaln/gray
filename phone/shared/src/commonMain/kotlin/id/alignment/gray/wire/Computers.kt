@@ -99,6 +99,16 @@ class Computers(private val scope: CoroutineScope) {
         runCatching { Keys.forget(wire.computer.key) }
         if (current === wire) current = wires.firstOrNull() ?: here ?: nowhere
         save()
+        wire.forgotten = true
+        wipe(wire.computer.id)
+    }
+
+    private fun wipe(id: String) {
+        Store("tabs-$id").clear()
+        Store("home-$id").clear()
+        Store("drafts").clear("$id ")
+        Store("models")["recent $id"] = null
+        Store("shells")[id] = null
     }
 
     private fun save() {

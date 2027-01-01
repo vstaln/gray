@@ -66,7 +66,7 @@ class Tabs private constructor(val wire: Wire) {
             ?.forEach { all += Tab(it.session, it.cwd, it.title) }
         App.scope.launch {
             snapshotFlow { all.filter { !it.blank }.mapNotNull { saved(it) }.takeLast(20) }.distinctUntilChanged()
-                .collect { store["list"] = json.encodeToString(it) }
+                .collect { if (!wire.forgotten) store["list"] = json.encodeToString(it) }
         }
     }
 

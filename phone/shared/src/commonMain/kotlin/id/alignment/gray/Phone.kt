@@ -12,6 +12,7 @@ expect val web: HttpClient
 expect class Store(name: String) {
     operator fun get(key: String): String?
     operator fun set(key: String, value: String?)
+    fun clear(start: String = "")
 }
 
 expect object Vault {

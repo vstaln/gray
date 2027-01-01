@@ -67,6 +67,7 @@ class Wire(
         private set
     var asking by mutableStateOf(emptySet<String>())
         private set
+    var forgotten = false
     var visible = false
         set(on) {
             field = on

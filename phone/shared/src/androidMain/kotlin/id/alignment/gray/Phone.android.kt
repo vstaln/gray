@@ -50,6 +50,7 @@ actual class Store actual constructor(name: String) {
 
     actual operator fun get(key: String): String? = saved.getString(key, null)
     actual operator fun set(key: String, value: String?) = saved.edit { putString(key, value) }
+    actual fun clear(start: String) = saved.edit { saved.all.keys.filter { it.startsWith(start) }.forEach { remove(it) } }
 }
 
 actual object Vault {
