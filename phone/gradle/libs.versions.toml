@@ -30,6 +30,7 @@ camera = "androidx.camera:camera-camera2:1.7.0"
 camera-lifecycle = "androidx.camera:camera-lifecycle:1.7.0"
 camera-view = "androidx.camera:camera-view:1.7.0"
 barcode = "com.google.mlkit:barcode-scanning:17.3.0"
+messaging = "com.google.firebase:firebase-messaging:25.1.2"
 
 [plugins]
 android = { id = "com.android.application", version.ref = "agp" }

@@ -206,7 +206,7 @@ fun Computers(onClose: () -> Unit, onChoose: (Wire) -> Unit) {
                 TextButton("Remove", Modifier.fillMaxWidth(), Tone.Danger) {
                     gone = null
                     onClose()
-                    App.computers.remove(wire)
+                    App.remove(wire)
                 }
             }
         }

@@ -28,6 +28,7 @@ import id.alignment.gray.wire.nowhere
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 object App {
     init {
@@ -45,11 +46,12 @@ object App {
         nav.push(PairScreen(ticket))
     }
 
-    fun show(computer: String, chat: String) {
+    fun show(computer: String, chat: String?) {
         val wire = computers.all.find { it.computer.id == computer } ?: return
         begin
         if (computers.current !== wire) computers.choose(wire)
         nav.reset(ChatsScreen())
+        if (chat == null) return
         val known = Shelf.of(wire).chats?.find { it.id == chat }
         Tabs.of(wire).open(nav, chat, known?.cwd, known?.title ?: "Untitled")
     }
@@ -67,6 +69,13 @@ object App {
         Tabs.of(wire).fresh(nav, text = text)
     }
 
+    fun remove(wire: Wire) {
+        scope.launch {
+            Push.leave(wire)
+            computers.remove(wire)
+        }
+    }
+
     fun halt() {
         val here = computers.here ?: return
         here.stop()
@@ -80,6 +89,7 @@ object App {
             if (on && (it.link != Link.Off || it === computers.current)) it.hurry()
         }
         alerts.seen(on)
+        if (on) Push.wake()
     }
 }
 

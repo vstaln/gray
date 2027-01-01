@@ -1,0 +1,14 @@
+<!-- Push alerts stay off until all five are filled in. None of them is a secret: they are in every copy of the app.
+     The last four are in the google-services.json that Firebase gives you for this app. -->
+<resources>
+    <!-- The relay's address, such as https://gray-relay.example.workers.dev -->
+    <string name="push_relay" translatable="false"></string>
+    <!-- project_info.project_id -->
+    <string name="project_id" translatable="false"></string>
+    <!-- project_info.project_number -->
+    <string name="gcm_defaultSenderId" translatable="false"></string>
+    <!-- client_info.mobilesdk_app_id -->
+    <string name="google_app_id" translatable="false"></string>
+    <!-- api_key.current_key -->
+    <string name="google_api_key" translatable="false"></string>
+</resources>

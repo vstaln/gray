@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
 
 private const val ASKS = "asks"
 private const val DONE = "done"
+private const val NEWS = "news"
 private const val WATCHING = "watching"
 private const val ALERT = 3
 private const val HOLD = 60 * 60 * 1000L
@@ -47,15 +48,20 @@ actual object Bell {
     }
 
     actual fun ring(computer: String, chat: String, title: String, text: String, asks: Boolean) {
-        val channel = if (asks) ASKS else DONE
-        notes.createNotificationChannel(
-            if (asks) NotificationChannel(ASKS, "Needs an answer", NotificationManager.IMPORTANCE_HIGH)
-            else NotificationChannel(DONE, "Finished", NotificationManager.IMPORTANCE_DEFAULT),
-        )
+        val channel = if (asks) NotificationChannel(ASKS, "Needs an answer", NotificationManager.IMPORTANCE_HIGH)
+        else NotificationChannel(DONE, "Finished", NotificationManager.IMPORTANCE_DEFAULT)
+        post(channel, computer, chat, title, text) { putExtra("chat", chat) }
+    }
+
+    fun tell(news: News) =
+        post(NotificationChannel(NEWS, "While you were away", NotificationManager.IMPORTANCE_HIGH), news.computer, news.key, news.title, news.text) {}
+
+    private fun post(channel: NotificationChannel, computer: String, chat: String, title: String, text: String, more: Intent.() -> Unit) {
+        notes.createNotificationChannel(channel)
         val open = context.packageManager.getLaunchIntentForPackage(context.packageName)
-            ?.setAction("chat/$computer/$chat")?.putExtra("computer", computer)?.putExtra("chat", chat) ?: return
+            ?.setAction("chat/$computer/$chat")?.putExtra("computer", computer)?.apply(more) ?: return
         val tap = PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val note = Notification.Builder(context, channel).setSmallIcon(icon(context))
+        val note = Notification.Builder(context, channel.id).setSmallIcon(icon(context))
             .setContentTitle(title).setContentText(text).setContentIntent(tap).setAutoCancel(true).build()
         notes.notify("$computer/$chat", ALERT, note)
     }
