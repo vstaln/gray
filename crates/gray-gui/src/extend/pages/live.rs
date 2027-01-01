@@ -54,6 +54,7 @@ pub(super) struct Live {
     failed: Option<String>,
     at: Rc<Cell<Bounds<Pixels>>>,
     held: bool,
+    fills: bool,
     pub(super) focus: FocusHandle,
     _heard: Task<()>,
 }
@@ -373,6 +374,7 @@ impl Live {
             failed: None,
             at: Rc::default(),
             held: false,
+            fills: false,
             focus: cx.focus_handle(),
             _heard: Task::ready(()),
         };
@@ -472,12 +474,9 @@ impl Render for Live {
             true => cx.theme().ring,
             false => ink.line,
         };
-        let frame = div()
-            .size_full()
-            .overflow_hidden()
-            .border_1()
-            .border_color(edge)
-            .rounded(ink.round);
+        let frame = div().size_full().overflow_hidden().when(!self.fills, |s| {
+            s.border_1().border_color(edge).rounded(ink.round)
+        });
         if let Some(why) = &self.failed {
             return frame
                 .p(ink.gap(16.))
@@ -592,10 +591,14 @@ impl Gray {
         for (id, (page, argv)) in wanted {
             if let Some(live) = self.pages.live.get(&id) {
                 live.update(cx, Live::refresh);
+                let fills = self.live_fills(&id);
+                live.update(cx, |live, _| live.fills = fills);
                 continue;
             }
             let whole = page.place.is_empty();
             let live = cx.new(|cx| Live::new(page, argv, cx));
+            let fills = self.live_fills(&id);
+            live.update(cx, |live, _| live.fills = fills);
             if whole && !self.searching() && self.picking.picker.is_none() {
                 live.read(cx).focus.clone().focus(window, cx);
             }
@@ -622,9 +625,13 @@ impl Gray {
         Some(div().w_full().h(tall).my(ink.gap(8.)).child(live))
     }
 
+    fn live_fills(&self, id: &str) -> bool {
+        let said = self.pages.said.get(id).and_then(|said| said.as_ref().ok());
+        said.is_some_and(|said| said["live"]["fill"] == true)
+    }
+
     pub(super) fn page_filled(&self, id: &str) -> Option<Entity<Live>> {
-        let said = self.pages.said.get(id)?.as_ref().ok()?;
-        let fills = said["live"]["fill"] == true;
-        fills.then(|| self.pages.live.get(id).cloned()).flatten()
+        let live = self.pages.live.get(id).filter(|_| self.live_fills(id));
+        live.cloned()
     }
 }

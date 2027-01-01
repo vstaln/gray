@@ -748,8 +748,7 @@ impl Gray {
             return v_flex()
                 .size_full()
                 .track_focus(&self.home_focus)
-                .child(self.topbar(None, hidden, cx))
-                .child(div().flex_1().min_h_0().p(px(12.)).child(live))
+                .child(live)
                 .into_any_element();
         }
         let mut column = v_flex().w_full().max_w(px(760.)).pb(ink.gap(48.));
