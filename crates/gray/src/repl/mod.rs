@@ -206,8 +206,8 @@ pub(crate) mod prompt_turn;
 pub(crate) mod session;
 pub(crate) mod status;
 
+pub use commands::{Control, ControlStep, ReplCommand, ResumeArgs, SysAction, parse_command};
 pub(crate) use commands::{REGISTRY, completion_fill, completion_matches_dyn, is_builtin_command};
-pub use commands::{ReplCommand, ResumeArgs, SysAction, parse_command};
 pub(crate) use format::build_user_message_with_attachments;
 pub use format::{THINKING_STYLE, fmt_usage, format_core_error};
 pub(crate) use handlers::{handle_model, handle_redo, handle_sys, handle_undo, reload_agent};
@@ -1622,6 +1622,7 @@ pub async fn run_repl_mode(
                     other,
                     ReplCommand::New(_)
                         | ReplCommand::Carry(_)
+                        | ReplCommand::Control(_)
                         | ReplCommand::Resume(_)
                         | ReplCommand::Compact(_)
                 ) {

@@ -547,6 +547,22 @@ fn complete_context_args(arg_text: &str) -> Vec<(String, String)> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ControlStep {
+    Stay,
+    Compact,
+    StartOver,
+    Back,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Control {
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub step: ControlStep,
+    pub then: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplCommand {
     Quit,
 
@@ -568,6 +584,8 @@ pub enum ReplCommand {
     Machines(Option<String>),
 
     Carry(String),
+
+    Control(Control),
 
     Compact(Option<String>),
 
@@ -633,6 +651,7 @@ impl ReplCommand {
                 | ReplCommand::Empty
                 | ReplCommand::Compact(_)
                 | ReplCommand::Carry(_)
+                | ReplCommand::Control(_)
                 | ReplCommand::Retry
                 | ReplCommand::Unknown(_)
                 | ReplCommand::ProviderCommand { .. }

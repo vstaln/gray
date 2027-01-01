@@ -168,6 +168,13 @@ capability, which the user grants at install (`gray plugin capabilities`):
   `host/inject` puts a message in the conversation. `host/new_session` leaves
   an idle conversation (its id in `session`) for a new one that starts with
   `text`; it answers `{"ok": false}` if that conversation is no longer open.
+- `host/control` (capability `session.control`): change the chat in `session`
+  when the running reply ends. `model` and `effort` hold for that chat only.
+  `step` is `compact`, `start_over` (only `then` is carried along) or `back`
+  (drops the last message with its work, restores its files and asks it again).
+  `then` is the note the chat carries on with. Without it, the chat waits for
+  the user. It is dropped when the reply is stopped or the user has typed
+  something. It answers `{"ok": false, "error"}` outside an open chat.
 - `host/status`: set this plugin's status text (`key`, `text`). An optional
   `items` list replaces what the plugin shows in `/jobs`: each has `id`,
   `title` and `started_at` (Unix seconds), and may have `session`,

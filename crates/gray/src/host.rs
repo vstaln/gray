@@ -792,6 +792,45 @@ pub(crate) fn take_new_session(sid: Option<&str>) -> Option<String> {
     (sid == Some(from.as_str())).then_some(text)
 }
 
+static CONTROL: Mutex<Option<(String, crate::repl::Control)>> = Mutex::new(None);
+
+fn control(params: &serde_json::Value) -> serde_json::Value {
+    use crate::repl::{Control, ControlStep};
+    let sid = str_param(params, "session");
+    if !interactive() || sid.is_empty() {
+        return serde_json::json!({"ok": false, "error": "only an open chat can be changed"});
+    }
+    let given = |key: &str| {
+        let text = str_param(params, key).trim();
+        (!text.is_empty()).then(|| text.to_string())
+    };
+    let step = match str_param(params, "step") {
+        "" => ControlStep::Stay,
+        "compact" => ControlStep::Compact,
+        "start_over" => ControlStep::StartOver,
+        "back" => ControlStep::Back,
+        other => {
+            return serde_json::json!({"ok": false, "error": format!("unknown step {other}")});
+        }
+    };
+    let wanted = Control {
+        model: given("model"),
+        effort: given("effort"),
+        step,
+        then: given("then").unwrap_or_default(),
+    };
+    if wanted.step == ControlStep::StartOver && wanted.then.is_empty() {
+        return serde_json::json!({"ok": false, "error": "starting over needs a note in `then`"});
+    }
+    *CONTROL.lock().unwrap_or_else(|e| e.into_inner()) = Some((sid.to_string(), wanted));
+    serde_json::json!({"ok": true})
+}
+
+pub(crate) fn take_control(sid: Option<&str>) -> Option<crate::repl::Control> {
+    let (from, wanted) = CONTROL.lock().unwrap_or_else(|e| e.into_inner()).take()?;
+    (sid == Some(from.as_str())).then_some(wanted)
+}
+
 fn ghost(params: &serde_json::Value) -> serde_json::Value {
     if !interactive() {
         return serde_json::json!({"ok": false});
@@ -922,6 +961,7 @@ pub fn default_handler(cwd: PathBuf) -> HostHandler {
                     "host/session_title" => session_title(&params),
                     "host/inject" => inject(&params),
                     "host/new_session" => new_session(&params),
+                    "host/control" => control(&params),
                     "host/ghost" => ghost(&params),
                     "host/link_rules" => link_rules(&params),
                     "host/notify" => {
