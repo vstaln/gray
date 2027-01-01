@@ -760,8 +760,8 @@ async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::p
     }
     sess.expiry_tried = Some(sent);
     let sid = sess.sid();
-    let general = crate::compact::is_general_chat(sid.as_deref());
-    let action = crate::compact::expiry_action(general);
+    let standing = crate::compact::is_standing_chat(sid.as_deref());
+    let action = crate::compact::expiry_action(standing);
     if action == crate::compact::ExpiryAction::Off {
         return;
     }
@@ -769,7 +769,7 @@ async fn compact_before_expiry(sess: &mut Session, config: &Config, cwd: &std::p
         return;
     };
     if (sent_in, Some(sent_to)) != (sid.clone(), config.model.clone())
-        || (!general
+        || (!standing
             && agent.estimate_tokens() < crate::compact::effective_compact_ceiling(config) / 2)
     {
         return;

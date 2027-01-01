@@ -963,6 +963,35 @@ pub enum SessionsCmd {
         #[arg(long, default_value_t = 20, help = "Most sessions to show")]
         limit: usize,
     },
+    #[command(
+        about = "Keep a session for good, as a standing chat",
+        after_help = "A standing chat is never pruned, and it is summarized when it goes idle, like General in the desktop app. Run it again to change something: what you leave out stays, and an empty value goes back to Gray's own setting.\nThe model, effort and pause are for turns that run with no window open."
+    )]
+    Keep {
+        #[arg(required_unless_present = "new")]
+        session: Option<String>,
+        #[arg(
+            long,
+            conflicts_with = "session",
+            requires = "name",
+            help = "Start an empty session in this directory and keep that"
+        )]
+        new: bool,
+        #[arg(long, help = "Name shown for the chat")]
+        name: Option<String>,
+        #[arg(long, value_name = "LABEL", help = "Who keeps it, such as a plugin")]
+        by: Option<String>,
+        #[arg(long, value_name = "ID", help = "Provider of the model")]
+        provider: Option<String>,
+        #[arg(long, help = "Model for background turns")]
+        model: Option<String>,
+        #[arg(long, help = "Thinking effort for background turns")]
+        effort: Option<String>,
+        #[arg(long, value_name = "true|false", help = "Hold background turns back")]
+        paused: Option<bool>,
+    },
+    #[command(about = "Make a standing chat an ordinary session again")]
+    Release { session: String },
     #[command(about = "Delete saved sessions older than N days")]
     Prune {
         #[arg(long, default_value_t = 90, help = "Age threshold in days")]

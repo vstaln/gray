@@ -350,7 +350,7 @@ async fn run() -> anyhow::Result<()> {
                 return gray::project_trust::run_cli(dir, revoke);
             }
             gray::Commands::Sessions { cmd } => {
-                return run_sessions(cmd).await;
+                return run_sessions(cmd, config.model.clone()).await;
             }
             gray::Commands::Cmd { cmd } => {
                 return gray::cmd::run_cli(cmd, &mut config).await;
@@ -702,7 +702,7 @@ async fn run_plugin_inner(cmd: gray::PluginCmd) -> anyhow::Result<()> {
     }
 }
 
-async fn run_sessions(cmd: gray::SessionsCmd) -> anyhow::Result<()> {
+async fn run_sessions(cmd: gray::SessionsCmd, default_model: Option<String>) -> anyhow::Result<()> {
     match cmd {
         gray::SessionsCmd::List { all, limit } => {
             let root = gray_sessions::session_store::default_root()
@@ -741,6 +741,63 @@ async fn run_sessions(cmd: gray::SessionsCmd) -> anyhow::Result<()> {
                     .collect();
                 println!("{}  {when}  {}  {text}", s.id.as_str(), s.cwd.display());
             }
+            Ok(())
+        }
+        gray::SessionsCmd::Keep {
+            session,
+            new: _,
+            name,
+            by,
+            provider,
+            model,
+            effort,
+            paused,
+        } => {
+            use gray_sessions::session_store as store;
+            let root =
+                store::default_root().ok_or_else(|| anyhow::anyhow!("cannot resolve home"))?;
+            let id = match session {
+                Some(session) => store::SessionId::new(session),
+                None => {
+                    let meta = store::SessionMeta {
+                        id: store::SessionId::generate(),
+                        timestamp: chrono::Utc::now().timestamp_millis().max(0) as u64,
+                        cwd: std::env::current_dir()?,
+                        model: model.clone().or(default_model).unwrap_or_default(),
+                        origin: None,
+                    };
+                    store::JsonlSessionStore::new(root.clone())
+                        .create(meta)
+                        .await?
+                }
+            };
+            let change = store::StandingChange {
+                by,
+                provider,
+                model,
+                effort,
+                paused,
+            };
+            let set = store::keep_standing(&root, &id, change)?;
+            if let Some(name) = name {
+                store::write_title(&root, &id, &name)?;
+            }
+            let mut said = serde_json::Value::Object(set);
+            said["session"] = id.as_str().into();
+            println!("{said}");
+            Ok(())
+        }
+        gray::SessionsCmd::Release { session } => {
+            use gray_sessions::session_store as store;
+            let root =
+                store::default_root().ok_or_else(|| anyhow::anyhow!("cannot resolve home"))?;
+            let id = store::SessionId::new(session);
+            anyhow::ensure!(
+                store::release_standing(&root, &id)?,
+                "{} is not a standing chat",
+                id.as_str()
+            );
+            println!("released {}", id.as_str());
             Ok(())
         }
         gray::SessionsCmd::Prune { older_than_days } => {

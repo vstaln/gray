@@ -7,6 +7,7 @@
 - **Plugins reload while a chat is running.** Write, edit, install, update, enable or disable a plugin and the same chat uses it from its next step, with its history and background commands intact. A new version has to start and answer before it replaces the old one. When it fails, the old one keeps running and the agent sees the error, so it can fix its own plugin. A plugin that checks commands only changes when you type `/reload`.
 - **Pictures an agent looks at no longer fill the chat** in the desktop app. They stand large under the step while the agent looks at them, then shrink to the end of its line, where a click opens them. They stay there when the turn folds.
 - **Plugins can draw live pages in the desktop app:** games, maps and instruments that move and take the mouse and keyboard. `docs/plugins.md` shows how.
+- **Plugins can keep a chat for good,** like General in the desktop app, with `gray sessions keep`. It keeps its name, is summarized when idle and is never pruned. `docs/plugins.md` shows how.
 - **`gray plugin docs` prints how to write a plugin,** so an agent can look it up offline.
 - **A usage tab, as an optional plugin:** plan limits, how full the chat is, memory and disk in the desktop app's side panel. Install it from `examples/plugins/usage`.
 - **Chats take one line in the desktop app,** with the title and the time, so about a third more fit. A chat that works or waits for you keeps a second line that says what it is doing or asking. Point at a chat to archive it in one click. Settings > Layout > Sidebar brings back the line with the model and folder.
@@ -17,6 +18,7 @@
 - **The slash menu in the desktop app opens short:** four commands from plugins and four of Gray's own, the ones you run most first, and a row for all of them. Typing still searches every command.
 
 ### Fixed
+- **`gray sessions prune` no longer deletes General** when nobody has used it for a while.
 - **Long Codex chats compact again instead of stopping with `Context exhausted`.** When the chat had grown past what Codex takes in one message, Gray did not see that as too long and gave up. It now clips long outputs and tries the summary again.
 - **Replies glide up in the desktop app:** a long reply slides to its next line instead of jumping there, up to three lines at a time. It stays still when the system asks for less motion.
 
