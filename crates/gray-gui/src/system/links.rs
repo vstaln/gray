@@ -34,6 +34,7 @@ impl Gray {
             return false;
         };
         self.shelf = true;
+        self.skills = false;
         self.act(Act::Tab(Tab::Plugins), window, cx);
         self.plugin_page.details = Some(plugins::details(name));
         cx.notify();

@@ -587,6 +587,7 @@ pub struct Gray {
     left: Option<Instant>,
     pub shelf: bool,
     pub aisle: &'static str,
+    pub skills: bool,
     pub key_finder: Entity<InputState>,
     pub settings_focus: FocusHandle,
     pub recording: Option<String>,
@@ -803,7 +804,7 @@ impl Gray {
             }
         });
         let search = cx.new(|cx| InputState::new(window, cx));
-        let finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search plugins"));
+        let finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         let key_finder = cx.new(|cx| InputState::new(window, cx).placeholder("Search shortcuts"));
         let look_name = cx.new(|cx| InputState::new(window, cx).placeholder("Name this look"));
         let swatches: Vec<_> = COLORS
@@ -1096,6 +1097,7 @@ impl Gray {
                 optioned: BTreeSet::new(),
                 parts: HashMap::new(),
                 offers: Vec::new(),
+                skills: Vec::new(),
                 confirm: None,
                 details: None,
                 scroll: ScrollHandle::new(),
@@ -1104,6 +1106,7 @@ impl Gray {
             settings: None,
             shelf: false,
             aisle: "",
+            skills: false,
             key_finder,
             settings_focus: cx.focus_handle(),
             recording: None,

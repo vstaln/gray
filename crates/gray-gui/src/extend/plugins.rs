@@ -11,6 +11,7 @@ use crate::agents::follow::last_line;
 use crate::chat::model::text_of;
 use crate::config::actions::texts;
 use crate::config::prefs::{gray_home, read_object, write_object};
+use crate::extend::skills;
 use crate::system::engine;
 
 const LIMIT: Duration = Duration::from_secs(20);
@@ -75,7 +76,8 @@ pub struct Offer {
     pub summary: String,
     pub category: String,
     pub trusted: bool,
-    pub maker: Option<String>,
+    pub owned: bool,
+    pub made: Option<String>,
     pub words: String,
 }
 
@@ -98,6 +100,7 @@ pub struct Details {
     pub version: String,
     pub maker: Option<String>,
     pub checked: Option<String>,
+    pub license: String,
     pub source: Option<String>,
     pub needs: Vec<String>,
     pub commands: Vec<String>,
@@ -105,6 +108,9 @@ pub struct Details {
 }
 
 pub fn details(name: &str) -> Details {
+    if let Some(skill) = skills::details(name) {
+        return skill;
+    }
     let entry = index()[name].take();
     let parts = entry["parts"].as_array().into_iter().flatten();
     let source = entry["source"]["url"].as_str();
@@ -114,6 +120,7 @@ pub fn details(name: &str) -> Details {
         version: text_of(&entry, "version"),
         maker: maker(&entry),
         checked: checked(&entry),
+        license: String::new(),
         source: source.map(|(repo, _)| repo.to_string()),
         needs: texts(&entry["requires_plugins"])
             .iter()
@@ -152,6 +159,7 @@ pub enum Owner {
     Themes,
     Intro,
     Notify,
+    Skills,
     Spend,
     Subagents,
     Browser,
@@ -159,10 +167,11 @@ pub enum Owner {
 }
 
 impl Owner {
-    const ALL: [Owner; 7] = [
+    const ALL: [Owner; 8] = [
         Owner::Themes,
         Owner::Intro,
         Owner::Notify,
+        Owner::Skills,
         Owner::Spend,
         Owner::Subagents,
         Owner::Browser,
@@ -174,6 +183,7 @@ impl Owner {
             Self::Themes => ("essentials", Some("themes"), true),
             Self::Intro => ("essentials", Some("intro"), true),
             Self::Notify => ("essentials", Some("notify"), true),
+            Self::Skills => ("essentials", Some("skills"), true),
             Self::Spend => ("stats", Some("spend"), false),
             Self::Subagents => ("subagents", None, true),
             Self::Browser => ("browser", None, false),
@@ -246,7 +256,7 @@ pub fn owned(owner: Owner) -> bool {
         .unwrap_or(true)
 }
 
-static CATALOG: LazyLock<Value> = LazyLock::new(|| {
+pub static CATALOG: LazyLock<Value> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../assets/plugins.json")).unwrap_or(Value::Null)
 });
 
@@ -257,6 +267,9 @@ fn stem(name: &str) -> &str {
 }
 
 fn known(name: &str) -> &'static Value {
+    if let Some(id) = name.strip_prefix(skills::KIND) {
+        return &CATALOG["skills"][id];
+    }
     let all = &CATALOG["plugins"];
     match all.get(name) {
         Some(entry) => entry,
@@ -339,7 +352,14 @@ pub fn offers() -> Vec<Offer> {
             }
             Offer {
                 trusted: index.is_null() || vouched(&index[&name]),
-                maker: maker(&index[&name]),
+                owned: false,
+                made: maker(&index[&name]).map(|maker| {
+                    let checked = match vouched(&index[&name]) {
+                        true => "checked",
+                        false => "not checked",
+                    };
+                    format!("By {maker}, {checked} by Gray")
+                }),
                 title: titled(&name),
                 summary: summary.unwrap_or_default().to_string(),
                 category: known["category"].as_str().unwrap_or(KIND).to_string(),
@@ -511,6 +531,9 @@ pub fn parts(plugin: &str) -> Result<Vec<Part>, String> {
 }
 
 pub fn change(verb: &str, name: &str) -> Result<(), String> {
+    if let Some(id) = name.strip_prefix(skills::KIND) {
+        return skills::change(verb, id);
+    }
     let mut args = vec!["plugin", verb, name];
     if verb == "capabilities" {
         args.push("--all");
