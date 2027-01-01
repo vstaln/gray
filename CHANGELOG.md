@@ -9,6 +9,7 @@
 - **Plugins can draw live pages in the desktop app:** games, maps and instruments that move and take the mouse and keyboard. `docs/plugins.md` shows how.
 - **`gray plugin docs` prints how to write a plugin,** so an agent can look it up offline.
 - **A usage tab, as an optional plugin:** plan limits, how full the chat is, memory and disk in the desktop app's side panel. Install it from `examples/plugins/usage`.
+- **Daily copies of what you made in Gray, with an optional plugin:** chats, memory, skills and settings, and a way to bring one file or all of it back. Install it from `examples/plugins/backup`.
 - **Chats take one line in the desktop app,** with the title and the time, so about a third more fit. A chat that works or waits for you keeps a second line that says what it is doing or asking. Point at a chat to archive it in one click. Settings > Layout > Sidebar brings back the line with the model and folder.
 
 ### Changed

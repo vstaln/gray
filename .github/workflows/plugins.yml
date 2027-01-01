@@ -1,0 +1,30 @@
+name: plugins
+
+on:
+  pull_request:
+    paths: ['examples/plugins/**/*.rs', 'examples/plugins/**/Cargo.*', '.github/workflows/plugins.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugins-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - shell: bash
+        run: |
+          for plugin in examples/plugins/*/Cargo.toml; do
+            cd "$GITHUB_WORKSPACE/$(dirname "$plugin")"
+            cargo build --locked
+            sh plugin.sh manifest
+          done
