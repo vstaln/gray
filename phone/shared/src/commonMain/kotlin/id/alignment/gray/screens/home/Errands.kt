@@ -65,7 +65,9 @@ private const val FAILED = "Gray could not do this"
 
 object Errands {
     suspend fun copy(wire: Wire, id: String, cwd: String?): String {
-        val path = "${wire.home}/.gray/gui/copy-$id.md"
+        val folder = "${wire.home ?: throw Trouble(FAILED)}/.gray/gui"
+        val path = "$folder/copy-$id.md"
+        wire.run(null, "mkdir", "-p", folder)
         val said = aside(wire, id, cwd, line("/export $path"))
         try {
             return fetch(wire, path).decodeToString()
