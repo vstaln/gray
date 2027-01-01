@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 
+private const val DAY = 86_400_000L
 private val shown = setOf("image/png", "image/jpeg", "image/gif", "image/webp")
 
 private fun picked(uri: Uri): Picked {
@@ -95,6 +96,8 @@ actual fun picker(wrong: (String) -> Unit, found: (List<Picked>) -> Unit): (Sour
     }
     val shoot = {
         val folder = File(context.cacheDir, "shared").apply { mkdirs() }
+        val old = System.currentTimeMillis() - DAY
+        folder.listFiles { file -> file.isFile && file.lastModified() < old }?.forEach { it.delete() }
         val uri = FileProvider.getUriForFile(context, "id.alignment.gray.files", File(folder, "photo-${System.currentTimeMillis()}.jpg"))
         shot = uri.toString()
         try {

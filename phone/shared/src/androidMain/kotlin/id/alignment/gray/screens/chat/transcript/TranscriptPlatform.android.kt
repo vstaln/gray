@@ -8,7 +8,7 @@ import id.alignment.gray.context
 import java.io.File
 
 actual fun openPicture(name: String, bytes: ByteArray) {
-    val folder = File(context.cacheDir, "shared").apply { deleteRecursively(); mkdirs() }
+    val folder = File(context.cacheDir, "shared/out").apply { deleteRecursively(); mkdirs() }
     val file = File(folder, File(name).name.ifEmpty { "picture.png" }).apply { writeBytes(bytes) }
     val uri = FileProvider.getUriForFile(context, "id.alignment.gray.files", file)
     val kind = MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase()) ?: "image/*"
