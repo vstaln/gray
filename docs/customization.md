@@ -139,6 +139,7 @@ alone.
 | `isolate` | start new chats in a Git project in their own worktree | `false` |
 | `editor` | the program files and folders open in, such as `zed`, `cursor` or `code`; `auto` uses `$VISUAL`, `$EDITOR` or the computer's default | `auto` |
 | `links` | where a web link in a reply opens: `gray` (the browser pane) or `browser` (your own) | `gray` |
+| `send` | the key that sends a message: `enter`, with Shift+Enter for a new line, or `ctrl-enter` (Cmd+Enter on a Mac), where Enter starts a new line | `enter` |
 | `search` | where words typed in the browser pane's address bar are searched: `duckduckgo`, `google` or `bing` | `duckduckgo` |
 | `usage.shown` | show how much of your subscription is left: in the context card, and in the message box when under 20% is left | `true` |
 | `usage.limits` | which limit to show, by provider, e.g. `{"claude": "five_hour"}`; the lowest one otherwise | `{}` |

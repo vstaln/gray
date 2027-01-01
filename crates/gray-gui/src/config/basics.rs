@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Act, Gray, Tab};
 use crate::code::editor;
-use crate::config::prefs::{gray_home, read_object, write_object};
+use crate::config::prefs::{self, gray_home, read_object, write_object};
 use crate::config::settings::{row, section};
 use crate::extend::plugins::{self, Owner};
 use crate::look::theme::Ink;
@@ -176,6 +176,13 @@ impl Gray {
             (name.to_string(), secs == after, act)
         })
         .to_vec();
+        let sends = [("enter", "enter"), ("secondary-enter", "ctrl-enter")]
+            .map(|(keys, value)| {
+                let on = self.prefs.enter_breaks() == (value == "ctrl-enter");
+                let act = Act::Set(vec!["send"], Some(json!(value)));
+                (prefs::label(keys), on, act)
+            })
+            .to_vec();
         let told = self.prefs.notify() || self.prefs.flag(&["sound"], false);
         let notify_on = plugins::owned(Owner::Notify);
         let browser_on = plugins::owned(Owner::Browser);
@@ -218,6 +225,11 @@ impl Gray {
                     )
                 }))
             })
+            .child(row(
+                "Send messages with",
+                self.segments("send".into(), sends, ink, cx),
+                ink,
+            ))
             .child(row(
                 "Start new chats in a worktree",
                 self.switch(

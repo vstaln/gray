@@ -412,6 +412,7 @@ fn defaults() -> Map<String, Value> {
         "editor": "auto",
         "search": "duckduckgo",
         "links": "gray",
+        "send": "enter",
         "warn_cold": true,
         "keep_awake": true,
         "loading_logo": true,
@@ -756,6 +757,10 @@ impl Prefs {
 
     pub fn search(&self) -> &'static str {
         self.word(&["search"], &["duckduckgo", "google", "bing"])
+    }
+
+    pub fn enter_breaks(&self) -> bool {
+        self.word(&["send"], &["enter", "ctrl-enter"]) == "ctrl-enter"
     }
 
     pub fn editor(&self) -> &str {
