@@ -555,7 +555,7 @@ impl Gray {
 
     pub fn span(&self, slot: usize) -> f32 {
         let (room, _, paned) = self.painted;
-        if self.home {
+        if self.home || self.plain(slot) {
             return room;
         }
         let room = match paned {

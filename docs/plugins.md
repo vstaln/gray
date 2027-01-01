@@ -481,6 +481,13 @@ When `still` is true the person has turned animation off.
 Add `"open": "<session id>"` to an answer to open that chat. It works only in the
 answer to a line whose events hold a mouse or key press.
 
+With `"beside": 300` as well, a sidebar page stays on screen, 300 pixels wide,
+and holds the chat on its right: the messages with their day and time, and a
+message box. What belongs to code (steps, model, folder, side panel) is not
+shown there. Each line on stdin then has that session in `"chat"`, and `null`
+when the page has the window to itself. `"open": ""` with `beside` gives the
+window back to the page, and so does its row in the sidebar.
+
 When the page is left, its stdin closes and it has half a second to exit. It is
 started again when its program changes on disk. If it exits, prints something else
 or takes over 5 seconds to answer, the page shows its last line of stderr and a

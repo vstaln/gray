@@ -835,15 +835,18 @@ impl Gray {
             let ghost = self
                 .known(self.talks[side].key)
                 .and_then(|c| c.ghost.clone());
-            let talk = &mut self.talks[side];
-            if talk.offered == ghost {
-                continue;
-            }
             let hint = match &ghost {
                 Some(text) => format!("{text}  (Tab)"),
+                None if self.plain(side) => {
+                    format!("Message {}", self.title_of(self.conv_at(side)))
+                }
                 None => ASK.to_string(),
             };
-            talk.offered = ghost;
+            let talk = &mut self.talks[side];
+            if talk.hint == hint {
+                continue;
+            }
+            talk.hint = hint.clone();
             talk.composer.clone().update(cx, |c, cx| {
                 c.set_placeholder(hint, window, cx);
             });

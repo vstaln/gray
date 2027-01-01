@@ -820,7 +820,7 @@ impl Gray {
         let steps = self.prefs.steps();
         for side in 0..self.talks.len() {
             let rows = match self.known(self.talks[side].key) {
-                Some(conv) => model::rows(&conv.turns, steps),
+                Some(conv) => self.trimmed(side, conv, model::rows(&conv.turns, steps)),
                 None => Vec::new(),
             };
             let talk = &mut self.talks[side];

@@ -47,6 +47,9 @@ impl Leaf {
 
 impl Gray {
     fn beneath(&self) -> Option<Leaf> {
+        if let Some(page) = self.host_page() {
+            return Some(Leaf::Page(page.into()));
+        }
         match &self.pages.open {
             _ if !self.home => None,
             Some(id) => Some(Leaf::Page(id.clone())),
@@ -108,6 +111,9 @@ impl Gray {
         if *leaf == Leaf::Settings {
             self.settled = Tab::General;
         }
+        if let Leaf::Page(page) = leaf {
+            self.part_hosted(page);
+        }
         if self.beneath().as_ref() == Some(leaf) {
             self.home = false;
             self.pages.open = None;
@@ -133,6 +139,9 @@ impl Gray {
         }
         let mut moved = false;
         let leaf = self.leaf();
+        if leaf.is_none() {
+            self.leave_aside(window, cx);
+        }
         if leaf != Some(Leaf::Activity)
             && self.leaves.iter().any(|l| l.1 == Leaf::Activity)
             && self.inbox().is_empty()

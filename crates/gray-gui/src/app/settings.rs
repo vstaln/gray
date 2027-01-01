@@ -1070,7 +1070,7 @@ impl Gray {
                         json!({
                             "slot": cell.slot,
                             "share": cell.share,
-                            "session": c.session,
+                            "session": self.session_kept(cell.slot),
                             "folder": c.cwd,
                             "title": self.title_of(c),
                         })
@@ -1105,8 +1105,8 @@ impl Gray {
             "snoozed": snooze::written(&self.snoozed),
             "tabs": tabs,
             "grid": {"at": self.at, "lanes": self.grid_state()},
-            "folder": self.conv_at(0).cwd,
-            "session": self.conv_at(0).session,
+            "folder": self.folder_here(),
+            "session": self.session_kept(0),
         });
         if let Value::Object(row) = row {
             prefs::queue(crate::data_dir().join("window.json"), row);

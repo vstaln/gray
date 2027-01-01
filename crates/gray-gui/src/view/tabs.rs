@@ -65,6 +65,7 @@ impl Gray {
         self.settings.is_none()
             && self.pane_view.pane.is_none()
             && !self.paired()
+            && !self.plain(0)
             && !self.conv_at(0).loading
             && self.talks[0].rows.is_empty()
     }
@@ -72,7 +73,7 @@ impl Gray {
     pub fn strip(&self, hidden: bool, over_art: bool, cx: &mut Context<Self>) -> Div {
         let ink = ink(cx);
         let shade = self.dimming().unwrap_or(1.);
-        let front = self.settings.is_none() && !self.home;
+        let front = self.settings.is_none() && !self.home && !self.plain(0);
         let counted = self.files_view.stats != (0, 0) && self.prefs.shows("changed_lines");
         let blank = ink.side.opacity(if over_art { 0. } else { shade });
         let mut tabs = h_flex()

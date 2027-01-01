@@ -269,7 +269,7 @@ pub struct Talk {
     pub place: Option<ListOffset>,
     pub drawn: bool,
     pub seen: usize,
-    pub offered: Option<String>,
+    pub hint: String,
 }
 
 impl Talk {
@@ -796,7 +796,7 @@ impl Gray {
                         .submit_on_enter(true)
                         .placeholder(ASK)
                 }),
-                offered: None,
+                hint: ASK.into(),
                 rows: Vec::new(),
                 list,
             }
