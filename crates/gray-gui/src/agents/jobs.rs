@@ -185,7 +185,6 @@ impl Gray {
         if quiet || showing && self.pane_view.jobs_side == side {
             return None;
         }
-        let busy = !working.is_empty();
         let line = h_flex()
             .id(("jobs-line", side))
             .flex_none()
@@ -196,14 +195,8 @@ impl Gray {
                 this.at = side;
                 this.act(Act::Pane("jobs"), window, cx)
             }))
-            .child(match busy {
-                true => view::spinner(ink.mute).into_any_element(),
-                false => Icon::new(GIcon::SquareTerminal)
-                    .size(px(14.))
-                    .flex_none()
-                    .into_any_element(),
-            })
-            .child(div().min_w_0().truncate().child("Background"))
+            .child(view::spinner(ink.mute))
+            .child(div().min_w_0().truncate().child("Running in background"))
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)).flex_none());
         Some(motion::risen(("jobs-line-in", side), line, ink.moves).into_any_element())
     }
