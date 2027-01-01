@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+"""Lets Gray ask a language server about code: where things are defined and used, and what is wrong."""
+import atexit, json, os, re, shutil, subprocess, sys, threading, time
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+from urllib.request import url2pathname
+
+PATIENCE = 24  # seconds. Gray itself gives a tool 30.
+IDLE = 10 * 60  # seconds without a question before a server is stopped
+MOST_ROWS, MOST_SERVERS, BIGGEST = 60, 4, 2_000_000
+
+# Language: endings with their language id, files that mark a project, servers to try, how to get one.
+LANGUAGES = {
+    "Rust": ({".rs": "rust"}, ["Cargo.toml"], [["rust-analyzer"]], "rustup component add rust-analyzer"),
+    "Python": ({".py": "python", ".pyi": "python"}, ["pyproject.toml", "setup.py", "requirements.txt"],
+               [["basedpyright-langserver", "--stdio"], ["pyright-langserver", "--stdio"], ["pylsp"]],
+               "npm install -g pyright"),
+    "TypeScript": ({".ts": "typescript", ".tsx": "typescriptreact", ".js": "javascript", ".jsx": "javascriptreact",
+                    ".mts": "typescript", ".cts": "typescript", ".mjs": "javascript", ".cjs": "javascript"},
+                   ["tsconfig.json", "jsconfig.json", "package.json"], [["typescript-language-server", "--stdio"]],
+                   "npm install -g typescript-language-server typescript"),
+    "Go": ({".go": "go"}, ["go.work", "go.mod"], [["gopls"]], "go install golang.org/x/tools/gopls@latest"),
+    "C and C++": ({".c": "c", ".h": "c", ".cc": "cpp", ".cpp": "cpp", ".cxx": "cpp", ".hpp": "cpp", ".hh": "cpp"},
+                  ["compile_commands.json", "CMakeLists.txt", "Makefile"], [["clangd"]], "see clangd.llvm.org"),
+}
+
+WHERE = {
+    "file": {"type": "string", "description": "The file the name is in, from the chat's folder."},
+    "name": {"type": "string", "description": "The name to ask about, as it is written there."},
+    "line": {"type": "integer", "description": "Its line, counted from 1. Default: the first line that has it."}}
+MANIFEST = {
+    "name": "code", "display_name": "Code", "version": "0.1.0",
+    "description": "Finds definitions, uses and errors with the language servers you have",
+    "protocol": "1.0", "commands": [], "hooks": [], "capabilities": [],
+    "tools": [
+        {"name": "code_uses", "label": "Found uses of", "preview": "name",
+         "description": "Every place a function, type or variable is used, by meaning and not by text. "
+                        "Use it before renaming or changing something. For Rust, Python, TypeScript, "
+                        "JavaScript, Go, C and C++.",
+         "parameters": {"type": "object", "required": ["file", "name"], "properties": WHERE}},
+        {"name": "code_definition", "label": "Looked up", "preview": "name",
+         "description": "Where a name is defined, with its type and documentation, also inside libraries.",
+         "parameters": {"type": "object", "required": ["file", "name"], "properties": WHERE}},
+        {"name": "code_symbols", "label": "Searched symbols", "preview": "name",
+         "description": "Find functions, types and other symbols of the project by part of their name.",
+         "parameters": {"type": "object", "required": ["name", "language"], "properties": {
+             "name": {"type": "string"},
+             "language": {"type": "string", "enum": list(LANGUAGES)}}}},
+        {"name": "code_errors", "label": "Checked", "preview": "files",
+         "description": "Errors and warnings in files, without a full build. Use it after editing. "
+                        "Default: the files git shows as changed.",
+         "parameters": {"type": "object", "properties": {
+             "files": {"type": "array", "items": {"type": "string"}, "description": "At most 20."}}}},
+    ],
+}
+
+
+class Trouble(Exception):
+    pass
+
+
+class Stopped(Trouble):
+    def __init__(self):
+        super().__init__("the language server stopped. Ask again to start it anew")
+
+
+def path_of(uri):
+    return Path(url2pathname(unquote(urlparse(uri).path))) if uri.startswith("file:") else Path(uri)
+
+
+def units(text):
+    """The length of text as language servers count it."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+class Server:
+    """One language server for one project, kept running between questions."""
+
+    def __init__(self, command, root):
+        self.root, self.used, self.open, self.wrong = root, time.time(), {}, {}
+        self.answers, self.working, self.last_id, self.busy_until = {}, set(), 0, 0
+        self.news = threading.Condition()
+        self.process = subprocess.Popen(command, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL)
+        threading.Thread(target=self.listen, daemon=True).start()
+        uri = root.as_uri()
+        said = self.ask("initialize", {
+            "processId": os.getpid(), "rootUri": uri, "workspaceFolders": [{"uri": uri, "name": root.name}],
+            "capabilities": {
+                "window": {"workDoneProgress": True},
+                "workspace": {"configuration": True, "workspaceFolders": True, "symbol": {}},
+                "textDocument": {"synchronization": {"didSave": True}, "definition": {}, "references": {},
+                                 "publishDiagnostics": {"versionSupport": True},
+                                 "hover": {"contentFormat": ["plaintext", "markdown"]}},
+                "experimental": {"serverStatusNotification": True}}}, time.time() + PATIENCE)
+        self.can = said.get("capabilities") or {}
+        self.status = None  # Only rust-analyzer says when it has read the whole project.
+        self.waits = said.get("serverInfo", {}).get("name") == "rust-analyzer"
+        self.tell("initialized", {})
+        self.busy_until = time.time() + 1  # Time to say that it has started to work.
+
+    # The wire
+
+    def send(self, said):
+        body = json.dumps({"jsonrpc": "2.0", **said}).encode()
+        try:
+            self.process.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+            self.process.stdin.flush()
+        except (OSError, ValueError):
+            raise Stopped()
+
+    def tell(self, method, params):
+        self.send({"method": method, "params": params})
+
+    def ask(self, method, params, until):
+        self.last_id += 1
+        ident = self.last_id
+        self.send({"id": ident, "method": method, "params": params})
+        with self.news:
+            self.news.wait_for(lambda: ident in self.answers or self.gone(), max(until - time.time(), 0.1))
+            said = self.answers.pop(ident, None)
+        if said is None:
+            if self.gone():
+                raise Stopped()
+            self.tell("$/cancelRequest", {"id": ident})
+            raise Trouble("the language server is still reading the project. Ask again in a moment")
+        if "error" in said:
+            raise Trouble(f"the language server said: {str(said['error'].get('message'))[:300]}")
+        return said.get("result")
+
+    def gone(self):
+        return self.process.poll() is not None
+
+    def listen(self):
+        out = self.process.stdout
+        try:
+            while True:
+                size = None
+                while (row := out.readline().strip()):
+                    if row.lower().startswith(b"content-length:"):
+                        size = int(row.split(b":")[1])
+                if size is None:
+                    break
+                self.hear(json.loads(out.read(size)))
+        except (OSError, ValueError, Trouble):
+            pass
+        self.process.kill()
+        self.process.wait()
+        with self.news:
+            self.news.notify_all()
+
+    def hear(self, said):
+        method, params = said.get("method"), said.get("params") or {}
+        if method and "id" in said:
+            answer = [None] * len(params.get("items", [])) if method == "workspace/configuration" else None
+            self.send({"id": said["id"], "result": answer})
+        with self.news:
+            if not method and "id" in said:
+                self.answers[said["id"]] = said
+            elif method == "textDocument/publishDiagnostics":
+                file = str(path_of(params["uri"]))
+                shown = self.open.get(file)
+                # What it says about an older text is no news.
+                if not shown or params.get("version") in (None, shown[1]):
+                    self.wrong[file] = params.get("diagnostics", [])
+            elif method == "$/progress":
+                kind = (params.get("value") or {}).get("kind")
+                (self.working.discard if kind == "end" else self.working.add)(str(params.get("token")))
+                self.busy_until = time.time() + 0.4  # One task often starts the next.
+            elif method == "experimental/serverStatus":
+                self.status = params
+            self.news.notify_all()
+
+    def settle(self, until):
+        """Waits until the server has read the project. False when time ran out."""
+        ready = lambda: self.gone() or not self.working and time.time() >= self.busy_until and \
+            (not self.waits or bool(self.status and self.status.get("quiescent")))
+        with self.news:
+            while not ready() and time.time() < until:
+                self.news.wait(0.1)
+            return ready()
+
+    # Files
+
+    def show(self, file, language, again=False):
+        """Gives the server the file as it is on disk now."""
+        try:
+            if file.stat().st_size > BIGGEST:
+                raise Trouble(f"{file} is too large")
+            text = file.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            raise Trouble(f"{file} can't be read: {e.strerror}")
+        uri, old = file.as_uri(), self.open.get(str(file))
+        if not old:
+            self.open[str(file)] = (text, 1)
+            self.tell("textDocument/didOpen", {"textDocument": {
+                "uri": uri, "languageId": language, "version": 1, "text": text}})
+        elif old[0] != text or again:
+            self.open[str(file)] = (text, old[1] + 1)
+            self.wrong.pop(str(file), None)
+            self.tell("textDocument/didChange", {"textDocument": {"uri": uri, "version": old[1] + 1},
+                                                 "contentChanges": [{"text": text}]})
+        else:
+            return text
+        self.busy_until = time.time() + 0.4
+        return text
+
+    def refresh(self):
+        """Files this server was shown before may have changed since."""
+        for file in list(self.open):
+            path = Path(file)
+            if path.is_file():
+                self.show(path, "")
+            else:
+                self.open.pop(file)
+                self.wrong.pop(file, None)
+                self.tell("textDocument/didClose", {"textDocument": {"uri": path.as_uri()}})
+
+    def stop(self):
+        if self.gone():
+            return
+        try:
+            self.ask("shutdown", None, time.time() + 1)
+            self.tell("exit", None)
+            self.process.wait(1)
+        except (Trouble, subprocess.TimeoutExpired):
+            self.process.kill()
+
+
+SERVERS, GUARD = {}, threading.RLock()
+
+
+def rest():
+    """Stops servers nobody asked for a while: some take gigabytes."""
+    while True:
+        time.sleep(30)
+        with GUARD:
+            for key, server in list(SERVERS.items()):
+                if server.gone() or time.time() - server.used > IDLE:
+                    SERVERS.pop(key).stop()
+
+
+def language_of(file):
+    for name, (endings, *_) in LANGUAGES.items():
+        if file.suffix.lower() in endings:
+            return name, endings[file.suffix.lower()]
+    raise Trouble(f"no language server is known for {file.name}. Known: {', '.join(LANGUAGES)}")
+
+
+def root_of(start, language):
+    """The outermost folder of the project, not past its git repository."""
+    above = [start, *start.parents]
+    top = next((d for d in above if (d / ".git").exists()), None)
+    inside = above[:above.index(top) + 1] if top else above[:1 + 6]
+    marked = [d for d in inside if d != Path.home() and any((d / m).exists() for m in LANGUAGES[language][1])]
+    return marked[-1] if marked else top or start
+
+
+def server(language, root):
+    command = next(([found, *c[1:]] for c in LANGUAGES[language][2] if (found := shutil.which(c[0]))), None)
+    names = " or ".join(c[0] for c in LANGUAGES[language][2])
+    hint = f"The user can get one with: {LANGUAGES[language][3]}. Ask them before installing it"
+    if not command:
+        raise Trouble(f"{language} needs {names}, which is not installed. {hint}")
+    with GUARD:
+        key = (language, str(root))
+        running = SERVERS.get(key)
+        if running and not running.gone():
+            running.used = time.time()
+            running.refresh()
+            return running
+        SERVERS.pop(key, None)
+        while len(SERVERS) >= MOST_SERVERS:
+            SERVERS.pop(min(SERVERS, key=lambda k: SERVERS[k].used)).stop()
+        try:
+            SERVERS[key] = Server(command, root)
+        except (OSError, Stopped):  # rustup has a rust-analyzer command even where there is none.
+            raise Trouble(f"{Path(command[0]).name} is there but does not start. {hint}")
+        return SERVERS[key]
+
+
+# Questions ---------------------------------------------------------------------------
+
+
+def shown(file, cwd):
+    try:
+        return file.relative_to(cwd).as_posix()
+    except ValueError:
+        return str(file)
+
+
+def spot(args, cwd):
+    """The server and the exact place of the name the agent asked about."""
+    file, name = (cwd / str(args.get("file") or "")).resolve(), str(args.get("name") or "").strip()
+    if not file.is_file():
+        raise Trouble(f"there is no file {args.get('file')}")
+    if not name:
+        raise Trouble("say which name to look up")
+    language, ident = language_of(file)
+    at = server(language, root_of(file.parent, language))
+    rows = at.show(file, ident).split("\n")
+    # For `a::b` or `a.b` the last part is the one meant.
+    last = re.split(r"::|\.|->", name)[-1]
+    word = re.compile(r"(?<!\w)" + re.escape(last) + r"(?!\w)")
+    line = args.get("line")
+    line = line - 1 if isinstance(line, int) and 0 < line <= len(rows) else None
+    order = sorted(range(len(rows)), key=lambda n: abs(n - line)) if line is not None else range(len(rows))
+    for n in order:
+        whole = rows[n].find(name)
+        start = whole + len(name) - len(last) if whole >= 0 else 0
+        found = word.search(rows[n], start) or word.search(rows[n])
+        if found:
+            if line is not None and abs(n - line) > 5:
+                break
+            place = {"textDocument": {"uri": file.as_uri()},
+                     "position": {"line": n, "character": units(rows[n][:found.start()])}}
+            return at, place, f"{shown(file, cwd)}:{n + 1}"
+    raise Trouble(f"{name} is not in {args.get('file')}" + (f" near line {line + 1}" if line is not None else ""))
+
+
+def places(said):
+    """Locations, in any of the shapes servers use, as (file, line)."""
+    said = said if isinstance(said, list) else [said] if said else []
+    out = []
+    for one in said:
+        one = one.get("location", one)
+        uri, span = one.get("uri") or one.get("targetUri"), one.get("range") or one.get("targetSelectionRange")
+        if uri and span and (path_of(uri), span["start"]["line"]) not in out:
+            out.append((path_of(uri), span["start"]["line"]))
+    return out
+
+
+def text_at(file, line, memory={}):
+    if file not in memory or time.time() - memory[file][0] > 2:
+        try:
+            memory[file] = (time.time(), file.read_text(encoding="utf-8", errors="replace").split("\n"))
+        except OSError:
+            memory[file] = (time.time(), [])
+    rows = memory[file][1]
+    return rows[line].strip()[:200] if line < len(rows) else ""
+
+
+def late(at, until):
+    return "" if at.settle(until) else "\nThe server is still reading the project, so this may not be complete. Ask again in a moment."
+
+
+def uses(args, cwd, until):
+    at, place, here = spot(args, cwd)
+    note = late(at, until - 6)
+    found = places(at.ask("textDocument/references", {**place, "context": {"includeDeclaration": True}}, until))
+    if not found:
+        return f"Nothing uses {args['name']} ({here}).{note}"
+    found.sort(key=lambda p: (str(p[0]), p[1]))
+    files, rows, last = len({f for f, _ in found}), [], None
+    for file, line in found[:MOST_ROWS]:
+        if file != last:
+            rows.append(shown(file, cwd))
+            last = file
+        rows.append(f"  {line + 1}: {text_at(file, line)}")
+    more = [f"and {len(found) - MOST_ROWS} more"] if len(found) > MOST_ROWS else []
+    return "\n".join([f"{len(found)} places in {files} file{'s' * (files != 1)}, the definition included:", *rows, *more]) + note
+
+
+def plain(said):
+    if isinstance(said, list):
+        return "\n".join(map(plain, said))
+    return said.get("value", "") if isinstance(said, dict) else str(said or "")
+
+
+def definition(args, cwd, until):
+    at, place, here = spot(args, cwd)
+    note = late(at, until - 8)
+    found = places(at.ask("textDocument/definition", place, until))
+    about = (at.ask("textDocument/hover", place, until) or {}) if at.can.get("hoverProvider") else {}
+    rows = [f"{shown(f, cwd)}:{n + 1}: {text_at(f, n)}" for f, n in found[:10]]
+    if not rows and not about:
+        return f"The server knows nothing about {args['name']} ({here}).{note}"
+    told = plain(about.get("contents")).strip()
+    return "\n\n".join(filter(None, ["\n".join(rows), told[:3000] + ("…" if len(told) > 3000 else "")])) + note
+
+
+KINDS = dict(enumerate("file module namespace package class method property field constructor enum interface function "
+                       "variable constant string number boolean array object key null member struct event operator "
+                       "type".split(), 1))
+
+
+def symbols(args, cwd, until):
+    name, language = str(args.get("name") or "").strip(), args.get("language")
+    if language not in LANGUAGES or not name:
+        raise Trouble(f"give a name, and a language out of: {', '.join(LANGUAGES)}")
+    root = root_of(cwd, language)
+    at = server(language, root)
+    if not at.open:  # Some servers read a project only once one of its files is open.
+        endings = LANGUAGES[language][0]
+        for where, folders, names in os.walk(root):
+            folders[:] = [f for f in folders if not f.startswith(".") and f not in ("node_modules", "target", "vendor")]
+            first = next((n for n in sorted(names) if Path(n).suffix in endings), None)
+            if first:
+                at.show(Path(where, first), endings[Path(first).suffix])
+                break
+    note = late(at, until - 6)
+    found = at.ask("workspace/symbol", {"query": name}, until) or []
+    rows = []
+    for one in found:
+        for file, line in places(one):
+            inside = f" in {one['containerName']}" if one.get("containerName") else ""
+            rows.append(f"{shown(file, cwd)}:{line + 1}: {KINDS.get(one.get('kind'), 'symbol')} {one['name']}{inside}")
+    more = [f"and {len(rows) - MOST_ROWS} more; name it more exactly"] if len(rows) > MOST_ROWS else []
+    return ("\n".join(rows[:MOST_ROWS] + more) or f"No symbol has {name!r} in its name.") + note
+
+
+def changed(cwd):
+    try:
+        said = subprocess.run(["git", "status", "--porcelain", "-z", "--untracked-files=all", "--", "."], cwd=cwd,
+                              capture_output=True, text=True, timeout=5)
+        top = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=cwd, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        raise Trouble("git did not answer, so name the files to check")
+    if said.returncode or top.returncode:
+        raise Trouble("this folder is not in a git repository, so name the files to check")
+    rows, out = iter(said.stdout.split("\0")), []
+    for row in rows:
+        if row[:1] in "RC" and row:
+            next(rows, None)  # The old name of a moved file.
+        file = Path(top.stdout.strip()) / row[3:]
+        if row and "D" not in row[:2] and any(file.suffix.lower() in e for e, *_ in LANGUAGES.values()):
+            out.append(file)
+    return out
+
+
+def errors(args, cwd, until):
+    asked = args.get("files")
+    files = [(cwd / str(f)).resolve() for f in asked] if isinstance(asked, list) and asked else changed(cwd)
+    if not files:
+        return "git shows no changed file that a language server knows."
+    left, files, sides, out, bad = len(files) - 20, files[:20], {}, [], []
+    for file in files:
+        try:
+            if not file.is_file():
+                raise Trouble(f"there is no file {shown(file, cwd)}")
+            language, ident = language_of(file)
+            at = server(language, root_of(file.parent, language))
+            at.show(file, ident, again=True)
+            sides.setdefault(id(at), (at, []))[1].append(file)
+        except Trouble as e:
+            if str(e) not in bad:
+                bad.append(str(e))
+    count, told = 0, set()
+    for at, some in sides.values():
+        for file in some:
+            at.tell("textDocument/didSave", {"textDocument": {"uri": file.as_uri()}})
+        at.busy_until = time.time() + 0.6  # Saving can start a check of its own, as `cargo check` is.
+        whole = at.settle(until)
+        with at.news:
+            at.news.wait_for(lambda: at.gone() or all(str(f) in at.wrong for f in some),
+                             max(min(until - time.time(), 8), 0.1))
+        for file in some:
+            if str(file) not in at.wrong and not whole:
+                bad.append(f"{shown(file, cwd)} is not checked yet. Ask again in a moment")
+            for one in sorted(at.wrong.get(str(file), []), key=lambda d: (d.get("severity", 1), d["range"]["start"]["line"])):
+                # Rust's server tells what `cargo check` found beside what it found itself.
+                same = (file, one["range"]["start"]["line"], str(one.get("message")).split("\n")[0].strip())
+                if one.get("severity", 1) > 2 or same in told:
+                    continue
+                told.add(same)
+                count += 1
+                if count <= MOST_ROWS:
+                    kind = "error" if one.get("severity", 1) == 1 else "warning"
+                    said = "\n    ".join(str(one.get("message")).strip().splitlines()[:6])
+                    out.append(f"{shown(file, cwd)}:{one['range']['start']['line'] + 1}: {kind}: {said}")
+        if not whole:
+            bad.append("the server is still at work, so more can follow")
+    if count > MOST_ROWS:
+        out.append(f"and {count - MOST_ROWS} more")
+    if left > 0:
+        bad.append(f"{left} more changed files were not checked")
+    if not out and sides:
+        out.append(f"No errors or warnings in {', '.join(shown(f, cwd) for _, some in sides.values() for f in some)}."
+                   if not bad else "Nothing found in what could be checked.")
+    return "\n".join(out + [f"Note: {b}." for b in bad])
+
+
+def answer(ask, until):
+    params = ask.get("params") or {}
+    if ask["method"] == "plugin/manifest":
+        return {"result": MANIFEST}
+    if ask["method"] != "tool/call":
+        return {"error": {"code": -32601, "message": "unknown method"}}
+    cwd = Path((params.get("session") or {}).get("cwd") or os.getcwd()).resolve()
+    todo = {"code_uses": uses, "code_definition": definition, "code_symbols": symbols, "code_errors": errors}
+    try:
+        with GUARD:
+            said = todo[params["name"]](params.get("args") or {}, cwd, until)
+        return {"result": {"content": said}}
+    except (Trouble, OSError, ValueError, KeyError, TypeError) as e:
+        return {"result": {"content": str(e) or type(e).__name__, "is_error": True}}
+
+
+def main(words):
+    if words == ["manifest"]:
+        print(json.dumps(MANIFEST))
+        return
+    if words:
+        sys.exit("usage: gray-code [manifest]")
+    atexit.register(lambda: [s.stop() for s in SERVERS.values()])
+    threading.Thread(target=rest, daemon=True).start()
+    saying = threading.Lock()
+
+    def reply(ask, until):
+        said = json.dumps({"id": ask["id"], **answer(ask, until)})
+        with saying:
+            print(said, flush=True)
+
+    for said in sys.stdin:
+        ask = json.loads(said)
+        if ask.get("method") == "plugin/shutdown":
+            break
+        if "id" in ask:
+            threading.Thread(target=reply, args=(ask, time.time() + PATIENCE), daemon=True).start()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
