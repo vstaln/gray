@@ -7,6 +7,8 @@ pub struct PluginPage {
     pub parts: HashMap<String, Vec<plugins::Part>>,
     pub offers: Vec<plugins::Offer>,
     pub confirm: Option<(&'static str, String)>,
+    pub details: Option<plugins::Details>,
+    pub scroll: ScrollHandle,
     pub finder: Entity<InputState>,
 }
 

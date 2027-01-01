@@ -14,6 +14,7 @@ use crate::look::theme::ink;
 
 pub const CARD: [u32; 2] = [480, 360];
 pub const LEAD: [u32; 2] = [1040, 520];
+pub const PAGE: [u32; 2] = [1176, 444];
 pub const SMALL: [u32; 2] = [152, 114];
 
 const EDITION: u32 = 1;

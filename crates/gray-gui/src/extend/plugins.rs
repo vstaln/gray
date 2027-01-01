@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 
 use crate::agents::follow::last_line;
 use crate::chat::model::text_of;
+use crate::config::actions::texts;
 use crate::config::prefs::{gray_home, read_object, write_object};
 use crate::system::engine;
 
@@ -73,6 +74,37 @@ pub struct Offer {
     pub summary: String,
     pub category: String,
     pub trusted: bool,
+}
+
+pub struct Details {
+    pub name: String,
+    pub version: String,
+    pub official: bool,
+    pub source: Option<String>,
+    pub needs: Vec<String>,
+    pub commands: Vec<String>,
+    pub parts: Vec<(String, String)>,
+}
+
+pub fn details(name: &str) -> Details {
+    let entry = index()[name].take();
+    let parts = entry["parts"].as_array().into_iter().flatten();
+    let source = entry["source"]["url"].as_str();
+    let source = source.and_then(|url| url.split_once("/releases/"));
+    Details {
+        name: name.to_string(),
+        version: text_of(&entry, "version"),
+        official: entry["official"] == true,
+        source: source.map(|(repo, _)| repo.to_string()),
+        needs: texts(&entry["requires_plugins"])
+            .iter()
+            .map(|n| titled(n))
+            .collect(),
+        commands: texts(&entry["commands"]),
+        parts: parts
+            .map(|p| (readable(&text_of(p, "name")), text_of(p, "description")))
+            .collect(),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
