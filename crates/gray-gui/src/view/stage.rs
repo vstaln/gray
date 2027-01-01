@@ -309,7 +309,7 @@ impl Gray {
                     .flex_none()
                     .justify_center()
                     .px(px(20.))
-                    .pb(px(2.))
+                    .pb(px(if self.plain(side) { 16. } else { 2. }))
                     .child(dock),
             )
             .children(prompts)
