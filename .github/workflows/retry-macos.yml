@@ -11,15 +11,33 @@ permissions:
 
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 4
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 10
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       RUN: ${{ github.event.workflow_run.id }}
+      HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
-      - name: run jobs again that never got a macOS machine
+      - name: run jobs again that never got a working macOS machine
         run: |
+          # A newer push to main builds and deploys itself. Running the older one
+          # again would put the older build back on the beta channel.
+          if [ "$HEAD_BRANCH" = main ]; then
+            # On its own line so a failed lookup stops the step with an error.
+            newest=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+            if [ "$newest" != "$HEAD_SHA" ]; then
+              echo "main has moved on, so its newest run is the one that counts."
+              exit 0
+            fi
+          fi
+          # The Mac started but lost its network before any of our code ran.
+          setup=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "failure" and (.labels | index("macos-latest"))) | select(any(.steps[]; .conclusion == "failure" and (.name | test("^(Set up job|Run actions/checkout@|Run dtolnay/rust-toolchain@)")))) | .id')
+          if [ -n "$setup" ]; then
+            gh run rerun "$RUN" --failed
+            exit 0
+          fi
           jobs=$(gh api "repos/$GH_REPO/actions/runs/$RUN/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0 and (.labels | index("macos-latest"))) | .id')
           for job in $jobs; do
             if gh api "repos/$GH_REPO/check-runs/$job/annotations" --jq '.[].message' | grep -q 'not acquired by Runner'; then
@@ -27,4 +45,4 @@ jobs:
               exit 0
             fi
           done
-          echo "No job was waiting for a macOS machine."
+          echo "No job was missing a working macOS machine."

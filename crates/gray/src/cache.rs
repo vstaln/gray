@@ -124,7 +124,7 @@ fn log_request(
     miss: Option<&CacheMiss>,
 ) {
     use std::io::Write;
-    let Some(dir) = crate::session_store::default_root()
+    let Some(dir) = gray_sessions::session_store::default_root()
         .and_then(|root| root.parent().map(|home| home.join("logs")))
     else {
         return;

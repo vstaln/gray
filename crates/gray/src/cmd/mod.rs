@@ -11,8 +11,8 @@ use crate::CmdVerb;
 use crate::config::Config;
 use crate::repl::commands::{CmdSurface, resolve};
 use crate::repl::handlers;
-use crate::session_store::{JsonlSessionStore, SessionId};
 use crate::setup::variants::{Parts, RowShape};
+use gray_sessions::session_store::{JsonlSessionStore, SessionId};
 
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -166,7 +166,7 @@ fn pointed_session(home: &Path) -> Option<SessionId> {
                 .and_then(Value::as_str)
                 .map(str::to_string)
         })
-        .filter(|s| crate::session_store::valid_session_id(s))
+        .filter(|s| gray_sessions::session_store::valid_session_id(s))
         .map(SessionId::new)
 }
 

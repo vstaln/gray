@@ -97,7 +97,9 @@ pub(crate) async fn handle_sys(
 }
 
 pub(crate) fn undo_cut(messages: &[Message]) -> Option<usize> {
-    messages.iter().rposition(crate::snapshot::is_prompt)
+    messages
+        .iter()
+        .rposition(gray_sessions::snapshot::is_prompt)
 }
 
 fn file_summary(files: &[String]) -> String {
@@ -122,7 +124,7 @@ pub(crate) async fn rewind_to(
     agent: &mut Option<Agent>,
     session_state: &Option<SessionState>,
     pending_history: &mut std::sync::Arc<Vec<Message>>,
-) -> anyhow::Result<crate::snapshot::Undo> {
+) -> anyhow::Result<gray_sessions::snapshot::Undo> {
     if let Some(state) = session_state {
         state.store.rewind(&state.session_id, cut).await?;
     }
@@ -133,7 +135,7 @@ pub(crate) async fn rewind_to(
     let sid = session_state
         .as_ref()
         .map(|s| s.session_id.as_str().to_string());
-    Ok(crate::snapshot::undo(sid.as_deref(), cut, messages, files, draft).await)
+    Ok(gray_sessions::snapshot::undo(sid.as_deref(), cut, messages, files, draft).await)
 }
 
 pub(crate) async fn handle_undo(
@@ -204,7 +206,7 @@ pub(crate) async fn handle_undo_pick(
         .iter()
         .enumerate()
         .rev()
-        .filter(|(_, m)| crate::snapshot::is_prompt(m))
+        .filter(|(_, m)| gray_sessions::snapshot::is_prompt(m))
         .map(|(at, m)| (at, turn_label(m)))
         .collect();
     if items.is_empty() {
@@ -392,7 +394,7 @@ pub(crate) async fn handle_redo(
     let sid = session_state
         .as_ref()
         .map(|s| s.session_id.as_str().to_string());
-    let Some(redo) = crate::snapshot::redo(sid.as_deref(), messages.len()).await else {
+    let Some(redo) = gray_sessions::snapshot::redo(sid.as_deref(), messages.len()).await else {
         say(
             tui,
             "nothing to redo (/redo only works after /undo, before your next message)",

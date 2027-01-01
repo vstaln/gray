@@ -17,10 +17,9 @@ mod margins;
 pub(crate) mod rows;
 
 pub(crate) use crate::tui::strip_ansi;
-pub(crate) use boxes::{
-    is_media_stub_text, media_stub_saved_path, redraw_tables, render_markdown_lines,
-};
+pub(crate) use boxes::{media_stub_saved_path, redraw_tables, render_markdown_lines};
 pub(crate) use cards::{format_tool_box_lines, format_tool_box_lines_multi, one_row_title};
+pub(crate) use gray_sessions::transcript::is_media_stub_text;
 pub(crate) use rows::{
     GUTTER, format_user_prompt_lines, left_pad, prose_width, thinking_block_rows,
     thinking_fragment_rows, thinking_label, thinking_paint_text, thinking_run_rows, thinking_style,
@@ -648,9 +647,7 @@ impl Tui {
     }
 }
 
-pub(crate) const BG_NOTICE_MARKER: &str = "[Background task notification]";
-
-pub(crate) const CRON_DELIVERY_MARKER: &str = "[Cron delivery: ";
+pub(crate) use gray_sessions::transcript::{BG_NOTICE_MARKER, CRON_DELIVERY_MARKER};
 
 fn is_notice_marker(line: &str) -> bool {
     line.starts_with(BG_NOTICE_MARKER)
@@ -669,7 +666,7 @@ pub(crate) fn command_prompt(line: &str, prompt: &str) -> String {
     )
 }
 
-pub(crate) const WAKE_MARKER: &str = "[Wake] ";
+pub(crate) use gray_sessions::transcript::WAKE_MARKER;
 
 pub(crate) fn wake_prompt(card: &str, prompt: String) -> String {
     let head = prompt.trim_start();
@@ -699,9 +696,7 @@ pub(crate) fn is_command_prompt(text: &str) -> bool {
 
 pub(crate) const BG_JOBS_MARKER: &str = "[Background jobs still running]";
 
-pub(crate) const CONTEXT_UPDATE_MARKER: &str = "[Context update]";
-
-pub(crate) const SUBAGENT_DONE_MARKER: &str = "Subagent finished";
+pub(crate) use gray_sessions::transcript::{CONTEXT_UPDATE_MARKER, SUBAGENT_DONE_MARKER};
 
 const NUDGE_LINE_PREFIXES: &[&str] = &["Continue the pending user request"];
 
@@ -712,7 +707,7 @@ pub(crate) enum SyntheticNotice {
     Monitor(MonitorCard),
 }
 
-pub(crate) const MONITOR_OPEN: &str = "<monitor-event ";
+pub(crate) use gray_sessions::transcript::MONITOR_OPEN;
 const MONITOR_CLOSE: &str = "</monitor-event>";
 const MONITOR_NOTE: &str = "This is output from the command you are monitoring";
 const MONITOR_WAKE: &str = "monitor \u{b7} ";

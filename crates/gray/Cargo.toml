@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 shlex = "2"
 gray-core = { workspace = true }
+gray-sessions = { workspace = true }
 gray-plugin = { workspace = true }
 gray-pkg = { workspace = true }
 gray-provider = { workspace = true }

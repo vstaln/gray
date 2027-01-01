@@ -56,8 +56,8 @@ async fn gray_main() -> anyhow::Result<()> {
     let result = Box::pin(run()).await;
 
     if let Err(e) = &result
-        && let Some(gray::session_store::SessionError::Locked { id, pid }) =
-            e.downcast_ref::<gray::session_store::SessionError>()
+        && let Some(gray_sessions::session_store::SessionError::Locked { id, pid }) =
+            e.downcast_ref::<gray_sessions::session_store::SessionError>()
     {
         eprintln!("{}", gray::resume::locked_session_card(id, *pid));
         std::process::exit(1);
@@ -67,7 +67,7 @@ async fn gray_main() -> anyhow::Result<()> {
 
 async fn run() -> anyhow::Result<()> {
     gray::turn_caps::init_process_start();
-    gray::session_store::capture_inherited_session_env();
+    gray_sessions::session_store::capture_inherited_session_env();
     gray::logging::init();
     install_panic_hook();
     let _ = crossterm::terminal::disable_raw_mode();
@@ -462,8 +462,8 @@ fn exit_after_print(result: anyhow::Result<()>) -> ! {
     let code = match result {
         Ok(()) => 0,
         Err(error) => {
-            if let Some(gray::session_store::SessionError::Locked { id, pid }) =
-                error.downcast_ref::<gray::session_store::SessionError>()
+            if let Some(gray_sessions::session_store::SessionError::Locked { id, pid }) =
+                error.downcast_ref::<gray_sessions::session_store::SessionError>()
             {
                 eprintln!("{}", gray::resume::locked_session_card(id, *pid));
             } else if error.is::<gray::print::SavedPrintFailure>() {
@@ -486,7 +486,7 @@ async fn run_resume_subcommand(
     last: bool,
     all: bool,
 ) -> anyhow::Result<()> {
-    use gray::session_store::{JsonlSessionStore, default_root};
+    use gray_sessions::session_store::{JsonlSessionStore, default_root};
     let Some(root) = default_root() else {
         anyhow::bail!("cannot resolve home");
     };
@@ -701,9 +701,9 @@ async fn run_plugin_inner(cmd: gray::PluginCmd) -> anyhow::Result<()> {
 async fn run_sessions(cmd: gray::SessionsCmd) -> anyhow::Result<()> {
     match cmd {
         gray::SessionsCmd::List { all, limit } => {
-            let root = gray::session_store::default_root()
+            let root = gray_sessions::session_store::default_root()
                 .ok_or_else(|| anyhow::anyhow!("cannot resolve home"))?;
-            let store = gray::session_store::JsonlSessionStore::new(root);
+            let store = gray_sessions::session_store::JsonlSessionStore::new(root);
             let cwd = if all {
                 None
             } else {
@@ -740,9 +740,9 @@ async fn run_sessions(cmd: gray::SessionsCmd) -> anyhow::Result<()> {
             Ok(())
         }
         gray::SessionsCmd::Prune { older_than_days } => {
-            let root = gray::session_store::default_root()
+            let root = gray_sessions::session_store::default_root()
                 .ok_or_else(|| anyhow::anyhow!("cannot resolve home"))?;
-            let store = gray::session_store::JsonlSessionStore::new(root);
+            let store = gray_sessions::session_store::JsonlSessionStore::new(root);
             let cutoff_ms = chrono::Utc::now()
                 .timestamp_millis()
                 .saturating_sub((older_than_days as i64).saturating_mul(86_400_000))

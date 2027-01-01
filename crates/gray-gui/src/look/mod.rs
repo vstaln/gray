@@ -1,0 +1,13 @@
+pub mod fade;
+pub mod film;
+pub mod gallery;
+pub mod hexart;
+pub mod openvsx;
+pub mod palette;
+pub mod pictures;
+pub mod recipe;
+pub mod studio;
+pub mod theme;
+pub mod vscode;
+pub mod wall;
+pub mod wallpaper;

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::session_store::{
+use gray_sessions::session_store::{
     JsonlSessionStore, SessionEnd, SessionId, SessionScanEvent, SessionSummary,
 };
 
@@ -91,7 +91,8 @@ pub(crate) fn system_tag(s: &SessionSummary) -> Option<String> {
     match s.origin.as_deref() {
         Some("print") => None,
         Some(origin) => Some(origin.to_string()),
-        None => crate::session_store::opener_tag(s.first_user_text.as_deref()?).map(str::to_string),
+        None => gray_sessions::session_store::opener_tag(s.first_user_text.as_deref()?)
+            .map(str::to_string),
     }
 }
 
@@ -414,7 +415,12 @@ pub async fn resolve_session_strict(
     }
     match store.load(&SessionId::new(raw)).await {
         Ok(_) => Ok(SessionId::new(raw)),
-        Err(e) if matches!(e, crate::session_store::SessionError::Corrupt { .. }) => {
+        Err(e)
+            if matches!(
+                e,
+                gray_sessions::session_store::SessionError::Corrupt { .. }
+            ) =>
+        {
             if let Some(q) = quarantined_file_name(store.root_dir(), raw) {
                 anyhow::bail!("session '{raw}' is corrupt (moved to {q}): {e}");
             }
@@ -434,13 +440,18 @@ pub async fn load_session_strict(
     raw: &str,
 ) -> anyhow::Result<(
     SessionId,
-    crate::session_store::SessionMeta,
-    Vec<crate::session_store::SessionEntry>,
+    gray_sessions::session_store::SessionMeta,
+    Vec<gray_sessions::session_store::SessionEntry>,
 )> {
     let id = resolve_session_strict(store, raw, false).await?;
     match store.load(&id).await {
         Ok((meta, entries)) => Ok((id, meta, entries)),
-        Err(e) if matches!(e, crate::session_store::SessionError::Corrupt { .. }) => {
+        Err(e)
+            if matches!(
+                e,
+                gray_sessions::session_store::SessionError::Corrupt { .. }
+            ) =>
+        {
             if let Some(q) = quarantined_file_name(store.root_dir(), id.as_str()) {
                 anyhow::bail!("session '{id}' is corrupt (moved to {q}): {e}");
             }
@@ -489,7 +500,7 @@ pub async fn resumed_session_line(
 
 pub fn locked_session_card(id: &SessionId, pid: Option<u32>) -> String {
     use std::io::IsTerminal as _;
-    let notice = crate::session_store::SessionError::locked_notice(id, pid);
+    let notice = gray_sessions::session_store::SessionError::locked_notice(id, pid);
     let mut lines = notice.lines();
     let head = lines.next().unwrap_or_default();
     let mut out = format!("{} {head}", crate::tui::glyph("\u{2b22}", "#"));
@@ -510,7 +521,7 @@ pub async fn run_resume_picker(
     bg: Option<&crate::setup::BackgroundSnapshot>,
     current: Option<SessionId>,
 ) -> anyhow::Result<Option<SessionId>> {
-    let root = crate::session_store::default_root()
+    let root = gray_sessions::session_store::default_root()
         .ok_or_else(|| anyhow::anyhow!("cannot resolve home"))?;
     let store = JsonlSessionStore::new(root);
 
@@ -992,8 +1003,9 @@ fn run_picker_sync(
                     KeyCode::Esc => rename = None,
                     KeyCode::Enter => {
                         if let Some((id, text)) = rename.take()
-                            && let Some(root) = crate::session_store::default_root()
-                            && let Ok(stored) = crate::session_store::write_title(&root, &id, &text)
+                            && let Some(root) = gray_sessions::session_store::default_root()
+                            && let Ok(stored) =
+                                gray_sessions::session_store::write_title(&root, &id, &text)
                             && let Some(s) = summaries.iter_mut().find(|s| s.id == id)
                         {
                             s.title = stored;
@@ -1064,8 +1076,8 @@ fn run_picker_sync(
                             .filter(|s| session_state(s, &running) == SessionState::Interrupted)
                             .map(|s| (s.id.clone(), s.last_message_at));
                         if let (Some((id, at)), Some(root)) =
-                            (target, crate::session_store::default_root())
-                            && crate::session_store::write_dismissal(&root, &id, at).is_ok()
+                            (target, gray_sessions::session_store::default_root())
+                            && gray_sessions::session_store::write_dismissal(&root, &id, at).is_ok()
                             && let Some(s) = summaries.iter_mut().find(|s| s.id == id)
                         {
                             s.dismissed_at = Some(at);

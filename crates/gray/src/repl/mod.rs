@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 
-use crate::session_store::{JsonlSessionStore, SessionId, SessionMeta, default_root};
 use gray_core::agent::{Agent, CommandOutcome, PluginHooks, ToolContext};
 use gray_core::error::CoreError;
 use gray_core::event::AgentEvent;
 use gray_core::message::Message;
+use gray_sessions::session_store::{JsonlSessionStore, SessionId, SessionMeta, default_root};
 
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
@@ -227,10 +227,10 @@ pub(crate) type TuiOpt = Option<(
 
 pub(crate) struct SessionState {
     pub(crate) full_save_pending: bool,
-    pub(crate) store: crate::session_store::JsonlSessionStore,
-    pub(crate) session_id: crate::session_store::SessionId,
+    pub(crate) store: gray_sessions::session_store::JsonlSessionStore,
+    pub(crate) session_id: gray_sessions::session_store::SessionId,
 
-    pub(crate) _open_guard: Option<crate::session_store::SessionOpenGuard>,
+    pub(crate) _open_guard: Option<gray_sessions::session_store::SessionOpenGuard>,
 }
 
 pub(crate) fn say_lines(
@@ -746,8 +746,8 @@ pub async fn run_repl_mode(
 
     type Resumed = (
         SessionId,
-        crate::session_store::SessionMeta,
-        Vec<crate::session_store::SessionEntry>,
+        gray_sessions::session_store::SessionMeta,
+        Vec<gray_sessions::session_store::SessionEntry>,
         JsonlSessionStore,
     );
     let mut loaded: Option<Resumed> = None;
@@ -775,8 +775,8 @@ pub async fn run_repl_mode(
 
         type Best = (
             SessionId,
-            crate::session_store::SessionMeta,
-            Vec<crate::session_store::SessionEntry>,
+            gray_sessions::session_store::SessionMeta,
+            Vec<gray_sessions::session_store::SessionEntry>,
         );
         let mut recalled: Option<Best> = None;
         if let Some(c) = cwd_now.as_deref()

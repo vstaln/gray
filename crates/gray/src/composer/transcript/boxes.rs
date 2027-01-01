@@ -380,7 +380,7 @@ impl Tui {
             .and_then(|cut| {
                 history[..=cut]
                     .iter()
-                    .rposition(|m| crate::session_store::real_user_text(m).is_some())
+                    .rposition(|m| gray_sessions::session_store::real_user_text(m).is_some())
             })
             .unwrap_or(0);
         if start > 0 {
@@ -727,11 +727,6 @@ pub(crate) fn media_stub_saved_path(text: &str) -> Option<std::path::PathBuf> {
     let rest = t.split("Saved to ").nth(1)?;
     let path = rest.split("; read it to re-view]").next()?.trim();
     (!path.is_empty()).then(|| std::path::PathBuf::from(path))
-}
-
-pub(crate) fn is_media_stub_text(text: &str) -> bool {
-    let t = text.trim();
-    t.starts_with('[') && t.ends_with(']') && t.contains(" elided from context (")
 }
 
 struct ReplayResult<'a> {

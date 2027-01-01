@@ -9,19 +9,8 @@ pub fn atomic_write_json(path: &Path, value: &impl serde::Serialize) -> anyhow::
     Ok(())
 }
 
-fn parent_dir(path: &Path) -> &Path {
-    path.parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-}
-
-pub fn replace_file(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let mut tmp = tempfile::NamedTempFile::new_in(parent_dir(path))?;
-    tmp.write_all(bytes.as_ref())?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(path).map(|_| ()).map_err(|e| e.error)
-}
+pub(crate) use gray_sessions::fs::parent_dir;
+pub use gray_sessions::fs::{replace_file, write_private};
 
 pub(crate) fn swap_json(path: &Path, value: &impl serde::Serialize) -> anyhow::Result<()> {
     use std::io::Write as _;
@@ -31,17 +20,6 @@ pub(crate) fn swap_json(path: &Path, value: &impl serde::Serialize) -> anyhow::R
     tmp.write_all(&body)?;
     tmp.persist(path)?;
     Ok(())
-}
-
-pub fn write_private(dir: &Path, name: &str, body: &str) -> anyhow::Result<()> {
-    if !dir.is_dir() {
-        let mut builder = std::fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(dir)?;
-    }
-    Ok(replace_file(&dir.join(name), body)?)
 }
 
 pub(crate) fn spread<T: Sync, R: Send>(items: &[T], read: impl Fn(&T) -> R + Sync) -> Vec<R> {

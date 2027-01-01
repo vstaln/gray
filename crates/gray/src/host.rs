@@ -502,7 +502,7 @@ fn session_kind(origin: Option<&str>) -> &'static str {
 }
 
 async fn list_sessions(params: &serde_json::Value) -> serde_json::Value {
-    let Some(root) = crate::session_store::default_root() else {
+    let Some(root) = gray_sessions::session_store::default_root() else {
         return serde_json::json!({"sessions": []});
     };
     let limit = params
@@ -515,11 +515,12 @@ async fn list_sessions(params: &serde_json::Value) -> serde_json::Value {
         .and_then(|v| v.as_str())
         .map(PathBuf::from);
     let scan_root = root.clone();
-    let live =
-        tokio::task::spawn_blocking(move || crate::session_store::running_sessions(&scan_root))
-            .await
-            .unwrap_or_default();
-    let store = crate::session_store::JsonlSessionStore::new(root);
+    let live = tokio::task::spawn_blocking(move || {
+        gray_sessions::session_store::running_sessions(&scan_root)
+    })
+    .await
+    .unwrap_or_default();
+    let store = gray_sessions::session_store::JsonlSessionStore::new(root);
     let mut summaries = match &cwd_filter {
         Some(c) => store.list_in(c).await,
         None => store.list().await,
@@ -664,12 +665,12 @@ async fn transcript(params: &serde_json::Value) -> serde_json::Value {
     let Some(sid) = current_session() else {
         return serde_json::json!({"error": "host/transcript: no active session"});
     };
-    let Some(root) = crate::session_store::default_root() else {
+    let Some(root) = gray_sessions::session_store::default_root() else {
         return serde_json::json!({"error": "host/transcript: no session store"});
     };
-    let store = crate::session_store::JsonlSessionStore::new(root);
+    let store = gray_sessions::session_store::JsonlSessionStore::new(root);
     let entries = match store
-        .load(&crate::session_store::SessionId::new(sid.clone()))
+        .load(&gray_sessions::session_store::SessionId::new(sid.clone()))
         .await
     {
         Ok((_, entries)) => entries,
@@ -732,17 +733,20 @@ async fn complete(params: &serde_json::Value) -> serde_json::Value {
 
 fn session_title(params: &serde_json::Value) -> serde_json::Value {
     let title = str_param(params, "title").trim();
-    let (Some(sid), Some(root)) = (current_session(), crate::session_store::default_root()) else {
+    let (Some(sid), Some(root)) = (
+        current_session(),
+        gray_sessions::session_store::default_root(),
+    ) else {
         return serde_json::json!({"ok": false});
     };
     if title.is_empty() {
         return serde_json::json!({"ok": false});
     }
-    let id = crate::session_store::SessionId::new(sid);
-    if !crate::session_store::claim_auto_title(&root, &id) {
+    let id = gray_sessions::session_store::SessionId::new(sid);
+    if !gray_sessions::session_store::claim_auto_title(&root, &id) {
         return serde_json::json!({"ok": false});
     }
-    let ok = crate::session_store::set_auto_title(&root, &id, title).unwrap_or(false);
+    let ok = gray_sessions::session_store::set_auto_title(&root, &id, title).unwrap_or(false);
     serde_json::json!({"ok": ok})
 }
 
