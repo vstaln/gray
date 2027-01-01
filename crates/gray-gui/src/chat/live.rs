@@ -28,10 +28,91 @@ pub enum Fate {
     Gone,
 }
 
+/// One scheduled wake of a chat, as the gateway keeps it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wake {
+    pub id: String,
+    pub name: String,
+    pub prompt: String,
+    pub repeats: Option<String>,
+    pub next: Option<i64>,
+    pub paused: bool,
+    pub trouble: Option<String>,
+}
+
+impl Wake {
+    fn read(job: &Value) -> Option<(String, Self)> {
+        let paused = match job["state"].as_str() {
+            None | Some("active") => job["enabled"] == false,
+            Some("paused") => true,
+            _ => return None,
+        };
+        let origin = &job["origin"];
+        if job["deliver"] != "origin" || origin["platform"] != "repl" {
+            return None;
+        }
+        let text = |key: &str| job[key].as_str().unwrap_or_default().trim().to_string();
+        let trouble = match job["last_status"].as_str() {
+            None | Some("ok") => None,
+            _ => Some(text("last_error"))
+                .filter(|said| !said.is_empty())
+                .or_else(|| Some("The last run failed".into())),
+        };
+        let wake = Self {
+            id: job["id"].as_str()?.into(),
+            name: text("name"),
+            prompt: text("prompt"),
+            repeats: repeats(&job["schedule"]),
+            next: job["next_run_at"].as_i64().filter(|_| !paused),
+            paused,
+            trouble,
+        };
+        (paused || wake.next.is_some()).then_some((origin["chat"].as_str()?.into(), wake))
+    }
+
+    pub fn when(&self) -> String {
+        match self.next {
+            Some(at) => due(at),
+            None => "paused".into(),
+        }
+    }
+}
+
+fn repeats(schedule: &Value) -> Option<String> {
+    if let Some(secs) = schedule["Interval"]["secs"].as_i64() {
+        return Some(match secs {
+            3_600 => "every hour".into(),
+            86_400 => "every day".into(),
+            604_800 => "every week".into(),
+            _ => format!("every {}", until(secs)),
+        });
+    }
+    schedule["Cron"]["expr"].as_str().map(str::to_string)
+}
+
+fn due(at: i64) -> String {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |now| now.as_secs() as i64);
+    match at - now {
+        ..=0 => "now".to_string(),
+        left => format!("in {}", until(left)),
+    }
+}
+
+/// Whether the gateway runs in the background, which is what keeps wakes going
+/// once no window has the chat open.
+pub fn gateway_runs() -> bool {
+    #[cfg(unix)]
+    return std::os::unix::net::UnixStream::connect(gray_home().join("gateway.sock")).is_ok();
+    #[cfg(not(unix))]
+    false
+}
+
 #[derive(Default)]
 pub struct Wakes {
     changed: Option<SystemTime>,
-    due: HashMap<String, Vec<i64>>,
+    due: HashMap<String, Vec<Wake>>,
 }
 
 impl Wakes {
@@ -42,35 +123,41 @@ impl Wakes {
             return;
         }
         self.changed = changed;
-        self.due.clear();
         let jobs = std::fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok());
-        for job in jobs.into_iter().flatten() {
-            let on =
-                job["enabled"] != false && matches!(job["state"].as_str(), None | Some("active"));
-            let here = job["deliver"] == "origin" && job["origin"]["platform"] == "repl";
-            let chat = job["origin"]["chat"].as_str().filter(|_| on && here);
-            if let Some((chat, at)) = chat.zip(job["next_run_at"].as_i64()) {
-                self.due.entry(chat.into()).or_default().push(at);
-            }
+        self.keep(&jobs.unwrap_or_default());
+    }
+
+    fn keep(&mut self, jobs: &[Value]) {
+        self.due.clear();
+        for (chat, wake) in jobs.iter().filter_map(Wake::read) {
+            self.due.entry(chat).or_default().push(wake);
+        }
+        for wakes in self.due.values_mut() {
+            wakes.sort_by_key(|w| (w.next.is_none(), w.next));
         }
     }
 
-    pub fn next(&self, id: &str) -> Option<String> {
-        let due = self.due.get(id)?;
-        let now = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .ok()?;
-        let when = match due.iter().min()? - now.as_secs() as i64 {
-            ..=0 => "now".to_string(),
-            left => format!("in {}", until(left)),
-        };
-        Some(match due.len() {
-            1 => format!("wake {when}"),
-            n => format!("{n} wakes, next {when}"),
-        })
+    pub fn of(&self, id: &str) -> Vec<Wake> {
+        self.due.get(id).cloned().unwrap_or_default()
     }
+}
+
+/// The line under the message box: how many wakes wait, and when the next is.
+pub fn wakes_line(wakes: &[Wake]) -> Option<String> {
+    let Some(at) = wakes.iter().filter_map(|w| w.next).min() else {
+        return match wakes.len() {
+            0 => None,
+            1 => Some("wake paused".into()),
+            n => Some(format!("{n} wakes paused")),
+        };
+    };
+    let when = due(at);
+    Some(match wakes.iter().filter(|w| !w.paused).count() {
+        1 => format!("wake {when}"),
+        n => format!("{n} wakes, next {when}"),
+    })
 }
 
 fn until(secs: i64) -> String {

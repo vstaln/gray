@@ -648,3 +648,90 @@ fn the_slash_menu_opens_short_with_the_most_used_first() {
     gui.key("slash");
     gui.wait("the used command on top", |s| items(s)[0] == "/zeta");
 }
+
+/// A gateway plugin that keeps the store the way the real one does for the
+/// three words the list of wakes sends it.
+const GATEWAY: &str = r#"#!/usr/bin/env python3
+import json, os, sys
+store = os.path.join(os.environ["GRAY_HOME"], "cron", "jobs.json")
+cron, verb, which = sys.argv[1:]
+jobs = json.load(open(store))
+for job in jobs:
+    if job["id"] == which and verb in ("pause", "resume"):
+        job["state"] = "paused" if verb == "pause" else "active"
+jobs = [j for j in jobs if verb != "remove" or j["id"] != which]
+open(store + ".tmp", "w").write(json.dumps(jobs))
+os.replace(store + ".tmp", store)
+"#;
+
+#[test]
+fn the_line_of_wakes_opens_a_list_that_can_pause_them() {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let (stub, gateway) = (tmp.join("gray-wakes"), tmp.join("gray-wakes-gateway"));
+    for (path, text) in [(&stub, TALKER), (&gateway, GATEWAY)] {
+        fs::write(path, text).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let gui = Gui::start("wakes", 9, &stub, r#"{"lasting_chats": false}"#, &[]);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let job = |id: &str, name: &str, prompt: &str, schedule: Value, due: u64| {
+        serde_json::json!({
+            "id": id, "name": name, "prompt": prompt, "schedule": schedule, "enabled": true,
+            "state": "active", "next_run_at": now + due, "last_status": "ok", "deliver": "origin",
+            "origin": {"platform": "repl", "chat": "stub-session"},
+        })
+    };
+    let jobs = serde_json::json!([
+        job(
+            "b",
+            "Weekly tidy",
+            "Close stale branches and say which ones.",
+            serde_json::json!({"Interval": {"secs": 604_800}}),
+            190_000
+        ),
+        job(
+            "a",
+            "Check the deploy",
+            "Look at the last deploy and tell me if anything broke.",
+            serde_json::json!({"Interval": {"secs": 86_400}}),
+            66_600
+        ),
+    ]);
+    let home = gui.root.join("gray");
+    fs::create_dir_all(home.join("cron")).unwrap();
+    fs::create_dir_all(home.join("plugins")).unwrap();
+    fs::write(home.join("cron/jobs.json"), jobs.to_string()).unwrap();
+    let lock = serde_json::json!({"plugins": {"gateway": {"argv": [gateway], "enabled": true}}});
+    fs::write(home.join("plugins/lock.json"), lock.to_string()).unwrap();
+
+    gui.send("hello");
+    let said = |s: &Value| s["wake"].as_str().unwrap_or_default().to_string();
+    gui.wait("both wakes", |s| {
+        said(s).starts_with("2 wakes, next in 18h")
+    });
+    gui.wait("the soonest first", |s| {
+        s["wakes"][0][0] == "Check the deploy"
+    });
+    let found = gui.xdo(&["search", "--onlyvisible", "--class", "gray-gui"]);
+    let window = found.lines().next().expect("a window").to_string();
+    let click = |x: &str, y: &str| {
+        gui.xdo(&["mousemove", "--window", &window, x, y]);
+        gui.xdo(&["click", "1"]);
+        sleep(Duration::from_millis(500));
+    };
+    gui.shot("line");
+    click(CHIP.0, CHIP.1);
+    gui.shot("list");
+    click(PAUSE.0, PAUSE.1);
+    gui.wait("one wake left to run", |s| {
+        said(s).starts_with("wake in 2d")
+    });
+    gui.shot("paused");
+}
+
+// Where the line of wakes and the first row's Pause are drawn in the test window.
+const CHIP: (&str, &str) = ("937", "807");
+const PAUSE: (&str, &str) = ("702", "658");
