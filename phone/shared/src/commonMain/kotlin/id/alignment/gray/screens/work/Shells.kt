@@ -165,6 +165,7 @@ class Term(private val wire: Wire, val cwd: String, private var typed: String?) 
         wire.unlisten(term)
         wire.tell("term_close") { put("term", term) }
         Shells.forget(wire, term)
+        Shells.drop(wire, this)
     }
 
     fun holds(term: String) = id == term
