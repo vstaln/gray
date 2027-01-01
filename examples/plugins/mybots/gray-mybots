@@ -652,10 +652,12 @@ def model(said):
         return False
 
     # How much of the room each face sees: corners and hollows come out darker.
+    def plane(face):
+        return (*(round(a, 2) for a in face[1]), round(dot(face[1], face[0][0]), 1), face[3])
+
     groups = {}
     for face in faces:
-        key = (*(round(a, 2) for a in face[1]), round(dot(face[1], face[0][0]), 1), face[3])
-        groups.setdefault(key, []).append(face[0])
+        groups.setdefault(plane(face), []).append(face[0])
     open_ = {}
     for key, those in groups.items():
         n = key[:3]
@@ -673,12 +675,13 @@ def model(said):
                     shut += 1 - far / 50
                     break
         open_[key] = 1 - shut / 9 * 0.8
+    # Kept with the face, because sorting cuts faces in two and moves their corners a hair.
+    faces = [(*face[:3], open_[plane(face)]) for face in faces]
     pick = random.Random(4)
 
     def dressed(face):
         """With the marks of the boards it was cast in, and the holes that air left."""
-        points, n, paint, hollow = face
-        key = (*(round(a, 2) for a in n), round(dot(n, points[0]), 1), hollow)
+        points, n, paint, clear = face
         boards, pits = [], []
         if paint == "body" and abs(n[2]) < 0.9:
             low, high = min(p[2] for p in points), max(p[2] for p in points)
@@ -696,7 +699,7 @@ def model(said):
                 whole = sum(part_) or 1
                 pits.append((tuple(sum(p[i] * w for p, w in zip(points, part_)) / whole for i in range(3)),
                              pick.uniform(0.15, 0.65)))
-        return points, n, paint, open_[key], boards, pits
+        return points, n, paint, clear, boards, pits
 
     def finish(tree):
         # After the sorting, which cuts faces in two.
