@@ -266,7 +266,12 @@ await scene("two profiles", async () => {
   const errors = [my("delete", "home")]; console.log(errors);
   ok("an open profile can't be deleted", /Close the window/.test(errors[0]), errors[0]);
 });
-const quit = async () => { sh(`pkill -TERM -f '[u]ser-data-dir=/tmp/gray home' || true`); await sleep(3500); };
+const mains = () => sh("pgrep -af '[u]ser-data-dir=/tmp/gray home' || true").trim().split("\n").filter((l) => l && !/--type=|^\d+ (sh|\/bin\/sh) /.test(l) && !/crashpad/.test(l)).map((l) => l.split(" ")[0]);
+const quit = async () => {
+  const ids = mains(); console.log("closing", ids.join(" ")); if (ids.length) sh(`kill -TERM ${ids.join(" ")} || true`);
+  if (!await until("the browser to close", () => !mains().length, 15000)) console.log(sh("pgrep -af '[u]ser-data-dir=/tmp/gray home' | cut -c1-250"));
+  await sleep(1000);
+};
 await scene("a bot", async () => {
   await quit();
   fs.writeFileSync("/tmp/fake-gray", `#!/usr/bin/env python3\nimport subprocess,sys\nsys.exit(subprocess.run([${JSON.stringify(plugin)}]).returncode)\n`, {mode: 0o755});
@@ -281,7 +286,7 @@ await scene("a bot", async () => {
   r = await bot.run("open", {url: "http://shop.test/lamp"}); r = await bot.run("click", {ref: num(r, 'button "Buy now"')});
   ok("a bot can't buy", r.is_error && /needs the person/.test(r.content) && !log.some((l) => l.includes("bought")), r.content);
   ok("nobody was asked anything", !bot.asked.length); bot.close(); await sleep(3000);
-  ok("the browser closes after a bot", !sh("pgrep -f '[u]ser-data-dir=/tmp/gray home/mybrowser/profiles/work' || true").trim());
+  ok("the browser closes after a bot", await until("closing", () => !mains().length), !sh("pgrep -f '[u]ser-data-dir=/tmp/gray home/mybrowser/profiles/work' || true").trim());
 });
 await scene("opened by the person", async () => {
   my("open", "work"); await sleep(5000); shot("opened-by-person");
