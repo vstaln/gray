@@ -16,6 +16,7 @@
 - **The slash menu in the desktop app opens short:** four commands from plugins and four of Gray's own, the ones you run most first, and a row for all of them. Typing still searches every command.
 
 ### Fixed
+- **Long Codex chats compact again instead of stopping with `Context exhausted`.** When the chat had grown past what Codex takes in one message, Gray did not see that as too long and gave up. It now clips long outputs and tries the summary again.
 - **Replies glide up in the desktop app:** a long reply slides to its next line instead of jumping there, up to three lines at a time. It stays still when the system asks for less motion.
 
 ## [0.3.0] - 2026-12-31

@@ -508,6 +508,9 @@ pub(super) fn stream_failure(event: &Value, detail: String) -> ProviderError {
             }),
         };
     }
+    if gray_core::overflow::is_context_overflow_message(&detail) {
+        return ProviderError::ContextOverflow(detail);
+    }
     ProviderError::Stream(detail)
 }
 
