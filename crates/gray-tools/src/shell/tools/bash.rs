@@ -972,7 +972,7 @@ async fn settle_command(
             "their later output is not captured; redirect it to a file to keep it".to_string()
         } else {
             format!(
-                "output truncated: pump drain timed out after {}s",
+                "output still open {}s after the command ended, probably held by a background process \u{b7} anything it prints later is not captured; redirect it to a file to keep it",
                 drain_timeout.as_secs()
             )
         };
