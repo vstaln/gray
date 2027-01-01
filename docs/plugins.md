@@ -467,7 +467,8 @@ opacity to those with `accent:0.4`. Prefer them, so that the page fits every the
 Events are `{"mouse": "down" | "up" | "move" | "wheel", "x", "y"}` and
 `{"key": "a", "down": true, "held": false, "text": "a", "shift": false}`. Keys and
 the wheel arrive only after the page is clicked, or at once on a sidebar page, and
-Escape gives the keyboard back. Shortcuts with Ctrl, Alt or Cmd stay with the app.
+Escape gives the keyboard back. Shortcuts with Ctrl, Alt or Cmd stay with the app,
+except that pasting text arrives as `{"paste": "the text"}`.
 When `still` is true the person has turned animation off.
 
 Add `"open": "<session id>"` to an answer to open that chat. It works only in the

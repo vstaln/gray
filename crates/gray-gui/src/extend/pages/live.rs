@@ -480,6 +480,13 @@ impl Live {
 
     fn key(&self, key: &Keystroke, down: bool, held: bool, cx: &mut App) {
         let mods = key.modifiers;
+        if down && mods.secondary() && key.key == "v" {
+            if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                self.tell(json!({"paste": text}));
+                cx.stop_propagation();
+            }
+            return;
+        }
         if down && (mods.control || mods.alt || mods.platform) {
             return;
         }
