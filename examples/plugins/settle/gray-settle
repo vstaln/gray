@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+import fcntl, json, os, sys
+from pathlib import Path
+
+MANIFEST = {
+    "name": "settle", "display_name": "Settle", "version": "0.1.0",
+    "description": "Put finished chats aside and archive them together",
+    "protocol": "1.0", "tools": [], "commands": [], "hooks": [], "capabilities": [],
+    "pages": [{"id": "settled", "title": "Settle chats", "icon": "check",
+               "description": "Put finished chats aside and archive them together",
+               "place": "chats", "argv": ["page"]}],
+}
+HOME = Path(os.environ.get("GRAY_HOME") or Path.home() / ".gray")
+KEPT = HOME / "settled.json"
+
+
+def read():
+    try:
+        return json.loads(KEPT.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def wrote(chat):
+    try:
+        return (HOME / "sessions" / f"{chat}.jsonl").stat().st_size
+    except OSError:
+        return None
+
+
+def settle(chat, on):
+    with open(KEPT.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        settled = {c: size for c, size in read().items() if wrote(c) == size and c != chat}
+        if on:
+            settled[chat] = wrote(chat)
+        new = KEPT.with_suffix(".new")
+        new.write_text(json.dumps(settled))
+        os.replace(new, KEPT)
+
+
+def page():
+    chats = [chat for chat, size in read().items() if wrote(chat) == size]
+    return {
+        "version": 1,
+        "buttons": [{"label": "Settle", "icon": "check", "argv": ["settle"]}],
+        "groups": [{
+            "id": "settled", "title": "Settled", "chats": chats,
+            "buttons": [{"label": "Bring back", "icon": "undo", "argv": ["back"]}],
+            "actions": [{"label": "Archive all", "icon": "archive",
+                         "archive": chats, "confirm": "Archive them all?"}],
+        }],
+    }
+
+
+def serve():
+    for line in sys.stdin:
+        ask = json.loads(line)
+        if ask.get("method") == "plugin/shutdown":
+            break
+        if "id" in ask:
+            known = ask["method"] == "plugin/manifest"
+            answer = {"result": MANIFEST} if known else {
+                "error": {"code": -32601, "message": "unknown method"}}
+            print(json.dumps({"id": ask["id"], **answer}), flush=True)
+
+
+match sys.argv[1:]:
+    case ["manifest"]:
+        print(json.dumps(MANIFEST))
+    case ["page"]:
+        print(json.dumps(page()))
+    case ["settle", chat]:
+        settle(chat, True)
+    case ["back", chat]:
+        settle(chat, False)
+    case _:
+        serve()
