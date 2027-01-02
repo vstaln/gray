@@ -394,6 +394,7 @@ same JSON.
 | `settings` | inside the plugin on the Plugins page | none, home folder |
 | `settings:general`, `settings:layout`, `settings:appearance`, `settings:accounts` | at the end of that tab of Settings, under the plugin's name | none, home folder |
 | `sidebar` | a folded section under the chat list | none, home folder |
+| `chats` | buttons on chats in the list, and groups under it | none, home folder |
 | `pane` | a tab in the side panel | those of the chat |
 | `welcome` | under the message box of an empty chat | those of the chat |
 | `window` | a small window of its own | none, home folder |
@@ -411,6 +412,22 @@ A `window` page opens by itself when it answers `"show": true` and closes when i
 answers without it. It is asked every 3 seconds while open and every 10 seconds
 otherwise. If the person closes the window, it stays closed until the page has
 stopped showing and starts again. It closes with the app.
+
+A `chats` page adds to the chat list and answers:
+
+```json
+{"version": 1,
+ "buttons": [{"label": "Settle", "icon": "check", "argv": ["settle"]}],
+ "groups": [{"id": "settled", "title": "Settled", "chats": ["a-chat-id"],
+   "buttons": [{"label": "Bring back", "icon": "undo", "argv": ["back"]}],
+   "actions": [{"label": "Archive all", "icon": "archive", "archive": ["a-chat-id"],
+                "confirm": "Archive them all?"}]}]}
+```
+
+`buttons` show when a chat is pointed at, and get its id as their last argument.
+A chat in a group leaves the list for a folded row under it, and shows that
+group's `buttons`. `archive` archives those chats and offers to undo it. Chats
+that are pinned, running or waiting for an answer stay where they are.
 
 `"message": 3` on a row or an action jumps to your third message in the chat.
 

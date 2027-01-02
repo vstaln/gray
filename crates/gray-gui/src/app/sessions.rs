@@ -1138,18 +1138,21 @@ impl Gray {
         }
     }
 
+    pub fn in_list(&self, i: usize) -> bool {
+        let id = &self.sessions[i].id;
+        self.prefs.shows("machines")
+            && self.machines.shows(&self.sessions[i].cwd)
+            && !self.sidebar_view.pinned.contains(id)
+            && (self.main.as_ref() != Some(id) || !self.prefs.items().iter().any(|i| i == "main"))
+            && self.archived.contains(id) == self.sidebar_view.show_archived
+            && self.snoozed.contains_key(id) == self.sidebar_view.show_snoozed
+    }
+
     pub fn listed(&self) -> Vec<usize> {
+        let shelves = self.chat_shelves();
+        let shelved = |i: &usize| shelves.iter().any(|s| s.chats.contains(i));
         let mut rest: Vec<usize> = (0..self.sessions.len())
-            .filter(|i| {
-                let id = &self.sessions[*i].id;
-                self.prefs.shows("machines")
-                    && self.machines.shows(&self.sessions[*i].cwd)
-                    && !self.sidebar_view.pinned.contains(id)
-                    && (self.main.as_ref() != Some(id)
-                        || !self.prefs.items().iter().any(|i| i == "main"))
-                    && self.archived.contains(id) == self.sidebar_view.show_archived
-                    && self.snoozed.contains_key(id) == self.sidebar_view.show_snoozed
-            })
+            .filter(|i| self.in_list(*i) && !shelved(i))
             .collect();
         if self.sidebar_view.show_snoozed {
             rest.sort_by_key(|i| self.snoozed.get(&self.sessions[*i].id).map(|n| n.until));
@@ -1204,6 +1207,12 @@ impl Gray {
             }
             side.push(Side::Session(i));
         }
+        for shelf in self.chat_shelves() {
+            let open = self.shelf_open(&shelf);
+            let chats = shelf.chats.clone().into_iter().filter(|_| open);
+            side.push(Side::Shelf(shelf));
+            side.extend(chats.map(Side::Session));
+        }
         if side.is_empty() {
             let why = self
                 .prefs
@@ -1224,8 +1233,7 @@ impl Gray {
                 });
             side.push(Side::Label(why));
         }
-        let alike =
-            |(a, b): &(&Side, &Side)| matches!(a, Side::Label(_)) == matches!(b, Side::Label(_));
+        let alike = |(a, b): &(&Side, &Side)| discriminant(*a) == discriminant(*b);
         let head = self.side.iter().zip(&side).take_while(alike).count();
         let room = self.side.len().min(side.len()) - head;
         let tail = self

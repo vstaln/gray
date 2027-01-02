@@ -298,6 +298,7 @@ impl Gray {
     pub fn side_row(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
         match self.side.get(ix) {
             Some(Side::Session(i)) => self.session_row(*i, cx).into_any_element(),
+            Some(Side::Shelf(shelf)) => self.shelf_row(shelf, cx),
             Some(Side::Label(label)) => {
                 let ink = ink(cx);
                 div()
@@ -524,6 +525,7 @@ impl Gray {
                 s.invisible().group_hover("session", |s| s.visible())
             })
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(self.chat_buttons(id, cx))
             .child(archive)
             .child(
                 Button::new(SharedString::from(format!("more-{id}")))

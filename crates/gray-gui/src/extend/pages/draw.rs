@@ -105,7 +105,8 @@ impl Gray {
         cx: &mut Context<Self>,
     ) -> Option<Button> {
         let label = action["label"].as_str()?;
-        let argv = actions::texts(&action["argv"]);
+        let archive = action["archive"].is_array();
+        let argv = actions::texts(&action[if archive { "archive" } else { "argv" }]);
         let key = argv.join(" ");
         let field = |argv: &[String]| {
             let key = (page.to_string(), argv.to_vec());
@@ -127,6 +128,8 @@ impl Gray {
             Act::PageEdit(page.into(), argv, text.into(), hint)
         } else if let (Some(chat), Some(line)) = (run["chat"].as_str(), run["line"].as_str()) {
             Act::PageRun(chat.into(), line.into())
+        } else if archive {
+            Act::PageArchive(argv, asks.is_none())
         } else if let Some(line) = action["terminal"].as_str() {
             if line.contains(char::is_control) {
                 return None;
@@ -159,8 +162,12 @@ impl Gray {
         let button = Button::new(SharedString::from(format!("{at}-{label}")))
             .small()
             .disabled(off)
-            .on_click(cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)));
-        let button = match action["icon"].as_str().and_then(GIcon::named) {
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.act(act.clone(), window, cx)
+            }));
+        let icon = action["icon"].as_str().and_then(GIcon::named);
+        let button = match icon.filter(|_| asking.is_none()) {
             Some(icon) => button
                 .child(Icon::new(icon).size(px(14.)))
                 .tooltip(label.to_string()),

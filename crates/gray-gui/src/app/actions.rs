@@ -25,6 +25,7 @@ pub enum Act {
     PagePick(String, Vec<String>, bool),
     PageRun(String, String),
     PageTerminal(String),
+    PageArchive(Vec<String>, bool),
     PageFold(String),
     PageAgain(String),
     Draft(String),
@@ -451,6 +452,7 @@ impl Gray {
             Act::PagePick(id, argv, folder) => self.page_pick(id, argv, folder, window, cx),
             Act::PageRun(chat, line) => self.page_run_in(chat, line, window, cx),
             Act::PageFold(id) => self.page_fold(id, cx),
+            Act::PageArchive(ids, sure) => self.page_archive(ids, sure, window, cx),
             Act::PageAgain(id) => self.page_again(id, cx),
             Act::Draft(text) => {
                 self.act(Act::New, window, cx);
