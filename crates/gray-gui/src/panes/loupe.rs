@@ -5,8 +5,9 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{ContextMenu, ContextMenuExt, PopupMenuItem};
-use gpui_kit::component::{Icon, h_flex, v_flex};
+use gpui_kit::component::{Icon, Sizable, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -226,6 +227,38 @@ fn save_picture(path: PathBuf, window: &mut Window, cx: &mut Context<Gray>) {
         });
     })
     .detach();
+}
+
+pub fn picture_buttons(group: SharedString, path: &Path, ink: &Ink, cx: &mut Context<Gray>) -> Div {
+    let button = |name: &'static str,
+                  icon: GIcon,
+                  what: fn(PathBuf, &mut Window, &mut Context<Gray>),
+                  cx: &mut Context<Gray>| {
+        let path = path.to_path_buf();
+        Button::new(SharedString::from(format!("{group}-{name}")))
+            .ghost()
+            .xsmall()
+            .child(Icon::new(icon).size(px(14.)).text_color(ink.text))
+            .tooltip(name)
+            .on_click(cx.listener(move |_, _, window, cx| {
+                cx.stop_propagation();
+                what(path.clone(), window, cx)
+            }))
+    };
+    let copy = button("Copy image", GIcon::Copy, copy_picture, cx);
+    let save = button("Save image", GIcon::Download, save_picture, cx);
+    h_flex()
+        .absolute()
+        .top(px(6.))
+        .right(px(6.))
+        .gap(px(2.))
+        .p(px(2.))
+        .rounded(ink.round)
+        .bg(ink.frame)
+        .invisible()
+        .group_hover(group, |s| s.visible())
+        .child(copy)
+        .child(save)
 }
 
 pub fn picture_menu<E: ParentElement + InteractiveElement + IntoElement + Styled + 'static>(

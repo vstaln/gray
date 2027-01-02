@@ -62,6 +62,7 @@ icons! {
     Copy "copy",
     Corner "corner",
     Database "database",
+    Download "download",
     Effort "effort",
     Expand "expand",
     ExternalLink "external-link",

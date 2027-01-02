@@ -15,7 +15,7 @@ use crate::art::icons::GIcon;
 use crate::chat::model::Picture;
 use crate::look::theme::{Ink, ink, px};
 use crate::panes::float::{Panel, Showing};
-use crate::panes::loupe::{Loupe, Tracks, magnified, picture_menu};
+use crate::panes::loupe::{Loupe, Tracks, magnified, picture_buttons, picture_menu};
 use crate::system::remote;
 
 const NEAREST: f32 = 12.;
@@ -521,9 +521,14 @@ impl Gray {
                 false => (tile, tile, ObjectFit::Cover),
             };
             let all = pictures.clone();
+            let id = SharedString::from(format!("{name}-{n}"));
+            let roomy = across >= 72. && down >= 40.;
+            let buttons = roomy.then(|| picture_buttons(id.clone(), path, ink, cx));
             out = out.child(picture_menu(
                 div()
-                    .id(SharedString::from(format!("{name}-{n}")))
+                    .id(id.clone())
+                    .group(id)
+                    .relative()
                     .flex_none()
                     .max_w_full()
                     .overflow_hidden()
@@ -541,7 +546,8 @@ impl Gray {
                             .when(!alone, |s| s.aspect_square())
                             .object_fit(how)
                             .rounded(ink.round),
-                    ),
+                    )
+                    .children(buttons),
                 path.clone(),
                 cx,
             ));

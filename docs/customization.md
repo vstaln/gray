@@ -377,7 +377,7 @@ An SVG at `~/.gray/gui/icons/<name>.svg` replaces the built-in icon of that
 name. Only its shape is used; the color comes from the theme. A broken file
 falls back to the built-in icon. Names: `arrow-down`, `arrow-up`, `bot`,
 `chart`, `check`, `chevron-down`, `chevron-left`, `chevron-right`, `circle-x`,
-`clip`, `clock`, `close`, `columns`, `compose`, `copy`, `effort`, `external-link`,
+`clip`, `clock`, `close`, `columns`, `compose`, `copy`, `download`, `effort`, `external-link`,
 `file`, `file-text`, `folder`, `folder-open`, `gateway`, `inbox`, `panel-left`, `pin`,
 `plug`, `plus`, `search`, `settings`, `square`, `square-terminal`, `theme`,
 `undo`, `working`.
