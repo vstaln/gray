@@ -141,7 +141,16 @@ pub(super) async fn subagents(hub: &Hub, asked: &Value) -> anyhow::Result<Value>
     if asked["stamp"] == stamp && asked["busy"] != true {
         return Ok(json!({"stamp": stamp}));
     }
-    if !crate::plugin_cli::installed_names(&home).contains(PLUGIN) {
+    let in_essentials = || {
+        let plugins = crate::plugin_cli::list_managed(&home).unwrap_or_default();
+        plugins
+            .iter()
+            .any(|p| p.name == "essentials" && p.entry.enabled)
+            && crate::plugin_cli::parts_of(&home, "essentials")
+                .iter()
+                .any(|part| part.name == PLUGIN && part.enabled)
+    };
+    if !crate::plugin_cli::installed_names(&home).contains(PLUGIN) && !in_essentials() {
         return Ok(json!({"stamp": stamp, "entries": []}));
     }
     let said = plugin(&hub.program, &home, None, &["entries", "--all"]).await?;

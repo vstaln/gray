@@ -154,9 +154,25 @@ fn owned_list() -> Vec<(Owner, bool)> {
                     },
                 },
             };
-            (owner, on)
+            let in_essentials = || subagents_in_essentials(&dir, &lock, &overrides);
+            (owner, on || (owner == Owner::Subagents && in_essentials()))
         })
         .collect()
+}
+
+fn subagents_in_essentials(dir: &Path, lock: &Value, overrides: &Value) -> bool {
+    let entry = &lock["plugins"]["essentials"];
+    let manifest = object(&dir.join("essentials-manifest.json"));
+    let mut parts = manifest["parts"].as_array().into_iter().flatten();
+    parts.find(|p| p["name"] == "subagents").is_some_and(|p| {
+        let said = &overrides["essentials"]["subagents"];
+        entry.is_object()
+            && entry["enabled"] != false
+            && [said, &p["enabled"], &p["default"]]
+                .into_iter()
+                .find_map(Value::as_bool)
+                .unwrap_or(true)
+    })
 }
 
 pub fn refresh_owned() {
@@ -451,8 +467,12 @@ fn argv(name: &str, cwd: &Path) -> Option<Vec<String>> {
     let dir = gray_home().join("plugins");
     let lock = object(&dir.join("lock.json"));
     let here = object(&cwd.join(".gray").join("plugins.json"));
-    let entry = lock["plugins"].get(name)?;
-    if entry["enabled"] == false || here["plugins"][name]["enabled"] == false {
+    let as_part = lock["plugins"].get(name).is_none()
+        && name == Owner::Subagents.plugin()
+        && subagents_in_essentials(&dir, &lock, &object(&dir.join("parts.json")));
+    let plugin = if as_part { "essentials" } else { name };
+    let entry = lock["plugins"].get(plugin)?;
+    if entry["enabled"] == false || here["plugins"][plugin]["enabled"] == false {
         return None;
     }
     entry["cli_argv"]
@@ -460,6 +480,7 @@ fn argv(name: &str, cwd: &Path) -> Option<Vec<String>> {
         .or(entry["argv"].as_array())?
         .iter()
         .map(|a| a.as_str().map(String::from))
+        .chain(as_part.then(|| Some(name.to_string())))
         .collect()
 }
 
