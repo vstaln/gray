@@ -11,7 +11,7 @@ use crate::agents::subagents::counted;
 use crate::app::{Act, Conv, Gray, Kinds};
 use crate::art::icons::GIcon;
 use crate::art::motion;
-use crate::chat::model::{Kind, text_of};
+use crate::chat::model::{Kind, Tool, text_of};
 use crate::look::theme::{Ink, ink, px};
 use crate::panes::float::{Panel, Showing};
 use crate::system::remote;
@@ -114,6 +114,14 @@ impl Jobs {
 }
 
 impl Conv {
+    fn invoked_subagents(&self) -> impl Iterator<Item = &Tool> {
+        self.turns
+            .last()
+            .filter(|t| self.running && t.running)
+            .into_iter()
+            .flat_map(|t| t.invoked_subagents())
+    }
+
     pub fn ask_jobs(&mut self) {
         if !self.jobs.refused {
             self.post("jobs", json!({"type": "jobs"}));
@@ -180,11 +188,18 @@ impl Gray {
         let conv = self.conv_at(side);
         let jobs = &conv.jobs.list;
         let showing = self.pane_view.pane == Some("jobs") && !self.home && self.settings.is_none();
-        let working = self.at_work(conv);
-        let quiet = jobs.is_empty() && working.is_empty();
+        let working = self.at_work(conv).len();
+        let invoked = conv.invoked_subagents().count();
+        let quiet = jobs.is_empty() && working + invoked == 0;
         if quiet || showing && self.pane_view.jobs_side == side {
             return None;
         }
+        let label = match (invoked, jobs.len()) {
+            (0, _) => "Running in background".into(),
+            (_, 0) => counted(working + invoked),
+            (_, 1) => format!("{} · 1 job", counted(working + invoked)),
+            (_, n) => format!("{} · {n} jobs", counted(working + invoked)),
+        };
         let line = h_flex()
             .id(("jobs-line", side))
             .flex_none()
@@ -196,7 +211,7 @@ impl Gray {
                 this.act(Act::Pane("jobs"), window, cx)
             }))
             .child(view::spinner(ink.mute))
-            .child(div().min_w_0().truncate().child("Running in background"))
+            .child(div().min_w_0().truncate().child(label))
             .child(Icon::new(GIcon::ChevronRight).size(px(12.)).flex_none());
         Some(motion::risen(("jobs-line-in", side), line, ink.moves).into_any_element())
     }
@@ -288,7 +303,49 @@ impl Gray {
         let shown = self.grid.slots().any(|s| s == self.pane_view.jobs_side);
         let side = if shown { self.pane_view.jobs_side } else { 0 };
         let jobs = &self.conv_at(side).jobs;
-        let agents = self.working_rows(side, ink, cx);
+        let mut agents = self.working_rows(side, ink, cx);
+        for tool in self.conv_at(side).invoked_subagents() {
+            let field = |name: &str| tool.args[name].as_str().filter(|s| !s.is_empty());
+            let name = field("Role")
+                .or_else(|| field("role"))
+                .unwrap_or("Subagent");
+            let task = field("Prompt")
+                .or_else(|| field("prompt"))
+                .map(view::first_line);
+            let state = if tool.done { "Invoked" } else { "Starting" };
+            let row = h_flex()
+                .flex_none()
+                .gap(px(10.))
+                .px(px(12.))
+                .py(ink.gap(10.))
+                .bg(ink.code)
+                .rounded(ink.round)
+                .child(
+                    Icon::new(GIcon::Subagents)
+                        .size(px(14.))
+                        .text_color(ink.mute),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            h_flex()
+                                .gap(px(10.))
+                                .child(div().min_w_0().truncate().child(name.to_owned()))
+                                .child(div().flex_none().text_color(ink.mute).child(state)),
+                        )
+                        .children(task.map(|text| {
+                            div()
+                                .text_size(ink.size(13.))
+                                .text_color(ink.mute)
+                                .line_clamp(2)
+                                .text_ellipsis()
+                                .child(text)
+                        })),
+                );
+            agents.push(row.into_any_element());
+        }
         let finished = self.finished(self.conv_at(side));
         let past = (finished > 0).then(|| {
             h_flex()
