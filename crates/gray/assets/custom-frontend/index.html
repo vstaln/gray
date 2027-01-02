@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Gray Custom Frontend</title>
+  <style>
+    :root {
+      --bg: #0c0e12;
+      --panel: #13161d;
+      --panel-2: #191d27;
+      --border: #252b38;
+      --text: #e6ebf5;
+      --muted: #8b95a8;
+      --accent: #6ea8fe;
+      --ok: #5dd39e;
+      --warn: #f6c177;
+      --err: #f28482;
+      --mono: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+    .app {
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      height: 100vh;
+    }
+    .sidebar {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+    .brand {
+      padding: 14px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+    }
+    .badge {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .badge.ok { color: var(--ok); border-color: rgba(93, 211, 158, 0.35); }
+    .badge.err { color: var(--err); border-color: rgba(242, 132, 130, 0.35); }
+    .sidebar-actions {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary {
+      background: rgba(110, 168, 254, 0.16);
+      border-color: rgba(110, 168, 254, 0.45);
+      color: var(--accent);
+    }
+    button.danger {
+      background: rgba(242, 132, 130, 0.12);
+      border-color: rgba(242, 132, 130, 0.4);
+      color: var(--err);
+    }
+    .sessions {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px;
+    }
+    .session {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 7px;
+      padding: 8px 10px;
+      margin-bottom: 4px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .session:hover { background: var(--panel-2); border-color: var(--border); }
+    .session.active { background: var(--panel-2); border-color: var(--accent); }
+    .session-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .session-title {
+      font-size: 13px;
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .session-meta {
+      font-size: 11px;
+      color: var(--muted);
+      font-family: var(--mono);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex: none;
+      background: var(--border);
+    }
+    .dot.live { background: var(--ok); }
+    .dot.busy { background: var(--accent); }
+    .dot.asking { background: var(--warn); }
+    .main {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      min-width: 0;
+    }
+    .topbar {
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--panel);
+    }
+    .topbar-meta {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: var(--mono);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 18px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .msg {
+      max-width: 860px;
+      border-radius: 8px;
+      padding: 10px 14px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg.user {
+      align-self: flex-end;
+      background: rgba(110, 168, 254, 0.12);
+      border-color: rgba(110, 168, 254, 0.3);
+    }
+    .msg.tool {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      background: #101319;
+    }
+    .msg.thinking {
+      font-size: 12px;
+      color: var(--muted);
+      border-style: dashed;
+    }
+    .msg.say {
+      border-color: rgba(246, 193, 119, 0.35);
+      color: var(--warn);
+    }
+    .ask-card {
+      max-width: 860px;
+      border-radius: 8px;
+      padding: 14px;
+      border: 1px solid rgba(246, 193, 119, 0.45);
+      background: rgba(246, 193, 119, 0.06);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .ask-options {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .composer {
+      padding: 12px 18px;
+      border-top: 1px solid var(--border);
+      background: var(--panel);
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+    }
+    textarea {
+      flex: 1;
+      resize: none;
+      min-height: 44px;
+      max-height: 180px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-family: var(--sans);
+      font-size: 14px;
+      outline: none;
+    }
+    textarea:focus { border-color: var(--accent); }
+    .guide {
+      max-width: 760px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+    }
+    .guide pre {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 12px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <h1>Gray Custom Frontend</h1>
+        <span id="status" class="badge">Connecting</span>
+      </div>
+      <div class="sidebar-actions">
+        <button id="new-chat" class="primary">New chat</button>
+        <button id="refresh">Refresh</button>
+      </div>
+      <div id="sessions" class="sessions"></div>
+    </aside>
+    <main class="main">
+      <div class="topbar">
+        <div id="chat-meta" class="topbar-meta">Select a chat or start a new one</div>
+        <div>
+          <button id="stop-btn" class="danger" style="display:none">Stop</button>
+        </div>
+      </div>
+      <div id="feed" class="feed">
+        <div class="guide">
+          <h3>Connected to Gray Serve</h3>
+          <p>
+            This starter talks live to your running Gray daemon over WebSocket alongside the desktop app and terminal.
+            Build any custom HTML, React, Vite, or Three.js frontend and pass its folder or dev server URL to
+            <code>gray serve web</code>.
+          </p>
+          <pre>import { connectGray } from "/gray/client.js";
+
+const gray = await connectGray();
+const { sessions, open } = await gray.sessions();
+const chat = gray.attach({ cwd: gray.greeting.home });
+await chat.ready;
+chat.on("text", ({ delta }) =&gt; console.log(delta));
+await chat.prompt("Hello from my custom frontend");</pre>
+        </div>
+      </div>
+      <form id="composer" class="composer">
+        <textarea id="input" rows="1" placeholder="Send a message to Gray (Enter to send, Shift+Enter for newline)"></textarea>
+        <button type="submit" class="primary">Send</button>
+      </form>
+    </main>
+  </div>
+  <script type="module">
+    import { connectGray } from "/gray/client.js";
+
+    const statusEl = document.getElementById("status");
+    const sessionsEl = document.getElementById("sessions");
+    const feedEl = document.getElementById("feed");
+    const metaEl = document.getElementById("chat-meta");
+    const stopBtn = document.getElementById("stop-btn");
+    const formEl = document.getElementById("composer");
+    const inputEl = document.getElementById("input");
+
+    let gray = null;
+    let activeChat = null;
+    let activeSessionId = null;
+    let streamEl = null;
+    let thinkingEl = null;
+    let askContainer = null;
+
+    function addBlock(cls, text) {
+      const div = document.createElement("div");
+      div.className = `msg ${cls}`;
+      div.textContent = text;
+      feedEl.appendChild(div);
+      feedEl.scrollTop = feedEl.scrollHeight;
+      return div;
+    }
+
+    function renderAsks() {
+      if (askContainer) {
+        askContainer.remove();
+        askContainer = null;
+      }
+      if (!activeChat || activeChat.asks.size === 0) return;
+      askContainer = document.createElement("div");
+      for (const [askId, questions] of activeChat.asks.entries()) {
+        const card = document.createElement("div");
+        card.className = "ask-card";
+        const list = Array.isArray(questions) ? questions : [];
+        for (const q of list) {
+          const title = document.createElement("div");
+          title.textContent = q.question || q.prompt || "Approval needed";
+          card.appendChild(title);
+          const opts = document.createElement("div");
+          opts.className = "ask-options";
+          const choices = Array.isArray(q.options) ? q.options : [];
+          for (const opt of choices) {
+            const label = typeof opt === "string" ? opt : opt.label || String(opt);
+            const btn = document.createElement("button");
+            btn.className = "primary";
+            btn.textContent = label;
+            btn.onclick = () => {
+              const qid = q.id || "0";
+              activeChat.approve(askId, { [qid]: [label] }).catch(() => {});
+            };
+            opts.appendChild(btn);
+          }
+          card.appendChild(opts);
+        }
+        askContainer.appendChild(card);
+      }
+      feedEl.appendChild(askContainer);
+      feedEl.scrollTop = feedEl.scrollHeight;
+    }
+
+    function updateMeta() {
+      if (!activeChat) return;
+      const model = activeChat.hello?.model || "default";
+      const running = activeChat.running ? " · running" : "";
+      metaEl.textContent = `${activeChat.cwd} · ${model}${running}`;
+      stopBtn.style.display = activeChat.running ? "" : "none";
+    }
+
+    function renderHistory(items) {
+      feedEl.innerHTML = "";
+      streamEl = null;
+      thinkingEl = null;
+      for (const item of items) {
+        if (item.kind === "user" && item.text) {
+          addBlock("user", item.text);
+        } else if (item.kind === "text" && item.text) {
+          addBlock("assistant", item.text);
+        } else if (item.kind === "thinking" && item.text) {
+          addBlock("thinking", item.text);
+        } else if (item.kind === "tool") {
+          addBlock("tool", `${item.name || "tool"}: ${(item.output || "").slice(0, 400)}`);
+        }
+      }
+      renderAsks();
+    }
+
+    async function openChat(opts) {
+      if (activeChat) {
+        activeChat.close();
+      }
+      feedEl.innerHTML = "";
+      streamEl = null;
+      thinkingEl = null;
+      activeSessionId = opts.session || null;
+      activeChat = gray.attach(opts);
+      activeChat.on("snapshot", (row) => {
+        renderHistory(Array.isArray(row.items) ? row.items : []);
+        updateMeta();
+      });
+      activeChat.on("hello", () => updateMeta());
+      activeChat.on("turn_start", (row) => {
+        streamEl = null;
+        thinkingEl = null;
+        if (row.prompt) addBlock("user", row.prompt);
+        updateMeta();
+      });
+      activeChat.on("thinking", (row) => {
+        if (!thinkingEl) thinkingEl = addBlock("thinking", "");
+        thinkingEl.textContent += row.delta || "";
+        feedEl.scrollTop = feedEl.scrollHeight;
+      });
+      activeChat.on("text", (row) => {
+        thinkingEl = null;
+        if (!streamEl) streamEl = addBlock("assistant", "");
+        streamEl.textContent += row.delta || "";
+        feedEl.scrollTop = feedEl.scrollHeight;
+      });
+      activeChat.on("tool_call", (row) => {
+        streamEl = null;
+        addBlock("tool", `tool ${row.name}: ${JSON.stringify(row.args || {}).slice(0, 300)}`);
+      });
+      activeChat.on("tool_result", (row) => {
+        addBlock("tool", `result ${row.name}: ${String(row.output || "").slice(0, 400)}`);
+      });
+      activeChat.on("say", (row) => {
+        if (row.text) addBlock("say", row.text);
+      });
+      activeChat.on("ask", () => renderAsks());
+      activeChat.on("answered", () => renderAsks());
+      activeChat.on("turn_end", () => {
+        streamEl = null;
+        thinkingEl = null;
+        renderAsks();
+        updateMeta();
+        refreshSessions();
+      });
+      await activeChat.ready;
+      updateMeta();
+    }
+
+    function renderSessions(data) {
+      const openMap = data.open || {};
+      const asking = new Set(data.asking || []);
+      const list = Array.isArray(data.sessions) ? data.sessions : [];
+      sessionsEl.innerHTML = "";
+      for (const s of list) {
+        const btn = document.createElement("button");
+        btn.className = "session" + (s.id === activeSessionId ? " active" : "");
+        const dotClass = asking.has(s.id)
+          ? "dot asking"
+          : openMap[s.id] === true
+            ? "dot busy"
+            : s.id in openMap
+              ? "dot live"
+              : "dot";
+        const top = document.createElement("div");
+        top.className = "session-top";
+        const title = document.createElement("span");
+        title.className = "session-title";
+        title.textContent = s.title || s.id;
+        const dot = document.createElement("span");
+        dot.className = dotClass;
+        top.appendChild(title);
+        top.appendChild(dot);
+        const meta = document.createElement("div");
+        meta.className = "session-meta";
+        meta.textContent = s.cwd || "";
+        btn.appendChild(top);
+        btn.appendChild(meta);
+        btn.onclick = () => {
+          openChat({ session: s.id, cwd: s.cwd || gray.greeting.home });
+          renderSessions(data);
+        };
+        sessionsEl.appendChild(btn);
+      }
+    }
+
+    async function refreshSessions() {
+      if (!gray) return;
+      try {
+        const data = await gray.sessions(100);
+        renderSessions(data);
+      } catch {}
+    }
+
+    document.getElementById("new-chat").onclick = () => {
+      if (!gray) return;
+      openChat({ cwd: gray.greeting.home || "." });
+    };
+    document.getElementById("refresh").onclick = () => refreshSessions();
+    stopBtn.onclick = () => {
+      if (activeChat) activeChat.interrupt().catch(() => {});
+    };
+
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        formEl.requestSubmit();
+      }
+    });
+
+    formEl.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = inputEl.value.trim();
+      if (!text || !gray) return;
+      inputEl.value = "";
+      if (!activeChat) {
+        await openChat({ cwd: gray.greeting.home || "." });
+      }
+      if (activeChat.running) {
+        activeChat.steer(text).catch((err) => addBlock("say", err.message));
+      } else {
+        activeChat.prompt(text).catch((err) => addBlock("say", err.message));
+      }
+    });
+
+    try {
+      gray = await connectGray();
+      statusEl.textContent = `v${gray.greeting.version}`;
+      statusEl.className = "badge ok";
+      gray.watchSessions(4000, renderSessions);
+    } catch (err) {
+      statusEl.textContent = "Offline";
+      statusEl.className = "badge err";
+      addBlock("say", `Connection failed: ${err.message}. Open the launch URL printed by "gray serve web".`);
+    }
+  </script>
+</body>
+</html>

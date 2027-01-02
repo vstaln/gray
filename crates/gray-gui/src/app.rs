@@ -542,6 +542,7 @@ pub struct Gray {
     pub easel: Option<crate::panes::lens::Easel>,
     pub float: crate::panes::float::Float,
     pub awake: awake::Hold,
+    pub frontend: crate::system::frontend::FrontendBridge,
     pub asked: Option<named::Asked>,
     pub carrying: bool,
     pub branch: Option<String>,
@@ -821,6 +822,7 @@ impl Gray {
                     browser.update(cx, |browser, _| browser.stop());
                 }
                 let _ = this.keep_now();
+                this.frontend.stop();
                 this.awake.stop();
                 for running in this.convs.iter().filter_map(|c| c.setup.as_ref()) {
                     running.kill();
@@ -1019,6 +1021,7 @@ impl Gray {
             detail: None,
             limits: None,
             awake: awake::Hold::default(),
+            frontend: crate::system::frontend::FrontendBridge::default(),
             lens: None,
             easel: None,
             float: Default::default(),

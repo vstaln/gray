@@ -12,6 +12,24 @@ use super::{door, folder};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 
+pub(super) struct Connected {
+    pub stream: UnixStream,
+    pub buffered: Vec<u8>,
+    pub greeting: String,
+}
+
+pub(super) fn connect() -> anyhow::Result<Connected> {
+    let dir = folder()?;
+    let (stream, reader, greeting) = arrive(&dir)?;
+    let buffered = reader.buffer().to_vec();
+    drop(reader);
+    Ok(Connected {
+        stream,
+        buffered,
+        greeting,
+    })
+}
+
 pub(super) fn run() -> anyhow::Result<()> {
     let dir = folder()?;
     let (stream, mut reader, greeting) = arrive(&dir)?;

@@ -4,6 +4,7 @@ pub mod chime;
 #[cfg(unix)]
 pub mod door;
 pub mod engine;
+pub mod frontend;
 pub mod link;
 pub mod machines;
 pub mod mend;

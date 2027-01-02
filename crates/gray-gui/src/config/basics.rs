@@ -289,6 +289,7 @@ impl Gray {
                     ink,
                 )
             }))
+            .child(self.custom_frontend_rows(ink, cx))
             .when(self.prefs.shows("machines"), |s| {
                 s.child(self.machine_rows(ink, cx))
             })

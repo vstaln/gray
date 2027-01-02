@@ -215,6 +215,15 @@ impl Gray {
             "add-folder" => Act::Pick(Kinds::Extra),
             "move-chat" if !self.home && self.settings.is_none() => Act::Pick(Kinds::Move),
             "setup" => return self.ask_setup(self.conv().cwd.clone(), window, cx),
+            "custom-frontend" => return self.ask_custom_frontend(window, cx),
+            "open-custom-frontend" => {
+                return self.launch_custom_frontend(
+                    self.prefs.custom_frontend(),
+                    false,
+                    window,
+                    cx,
+                );
+            }
             "usage" => {
                 self.detail = self.conv().usage.known().then_some(self.at);
                 return cx.notify();
@@ -736,7 +745,7 @@ impl Gray {
         }
     }
 
-    fn visit_url(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn visit_url(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         self.home = false;
         self.settings = None;
         self.pane_view.pane = Some("browser");
