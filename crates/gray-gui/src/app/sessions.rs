@@ -1060,8 +1060,13 @@ impl Gray {
     }
 
     pub fn step_session(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let order: Vec<String> = self
-            .listed()
+        let mut shown = self.listed();
+        for shelf in self.chat_shelves() {
+            if self.shelf_open(&shelf) {
+                shown.extend(shelf.chats);
+            }
+        }
+        let order: Vec<String> = shown
             .into_iter()
             .map(|i| self.sessions[i].id.clone())
             .collect();
