@@ -717,9 +717,15 @@ pub(super) async fn stream(
     let seen = json!({"type": "attached", "chat": chat.id, "seen": hub.seen(client)});
     write.write_all(&line(&seen)).await?;
     let mut cursor = asked["after"].as_u64().filter(|_| known);
-    if chat.session().is_none() || (chat.env.is_some() && chat.untouched()) {
+    if chat.session().is_none() {
         chat.start();
         cursor = cursor.or(Some(0));
+    } else if chat.env.is_some() && chat.untouched() {
+        chat.start();
+        news.wait_for(|&n| n > 0).await?;
+        if !lock(&chat.state).ready {
+            cursor = Some(0);
+        }
     }
     loop {
         let found = cursor.and_then(|at| chat.since(at, client));
