@@ -75,6 +75,7 @@ pub enum Act {
     CloseOtherTabs(usize),
     Jump(usize),
     Rename(String),
+    RenameTab(String),
     Renamed,
     Finish(String),
     Archive(String),
@@ -419,6 +420,7 @@ impl Gray {
                 | Act::Pin(_)
                 | Act::Pick(_)
                 | Act::Rename(_)
+                | Act::RenameTab(_)
                 | Act::Renamed
                 | Act::Finish(_)
                 | Act::Archive(_)
@@ -590,7 +592,8 @@ impl Gray {
                     self.scroll_row(item_ix);
                 }
             }
-            Act::Rename(id) => self.begin_rename(id, window, cx),
+            Act::Rename(id) => self.begin_rename(id, false, window, cx),
+            Act::RenameTab(id) => self.begin_rename(id, true, window, cx),
             Act::Renamed => self.finish_rename(window, cx),
             Act::Finish(id) => self.mark_finished(&id, window, cx),
             Act::Aside(job, id) => return self.aside(id, job, window, cx),
@@ -1016,9 +1019,21 @@ impl Gray {
         self.sync(cx);
     }
 
-    fn begin_rename(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn begin_rename(
+        &mut self,
+        id: String,
+        in_tab: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let title = self.sessions.iter().find(|s| s.id == id);
-        let title = title.map(|s| s.title.clone()).unwrap_or_default();
+        let title = title
+            .map(|s| s.title.clone())
+            .or_else(|| {
+                self.of_session(&id)
+                    .map(|conv| self.title_of(conv).to_string())
+            })
+            .unwrap_or_default();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
         let heard = cx.subscribe_in(
             &input,
@@ -1030,6 +1045,7 @@ impl Gray {
             },
         );
         self.sidebar_view.renaming = Some((id, input.clone(), heard));
+        self.sidebar_view.renaming_tab = in_tab;
         cx.spawn_in(window, async move |_, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(60))

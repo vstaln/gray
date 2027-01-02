@@ -1014,6 +1014,7 @@ impl Gray {
                 show_snoozed: false,
                 pinned: strings(&saved["pinned"]),
                 renaming: None,
+                renaming_tab: false,
                 menu: None,
                 opened: None,
             },
