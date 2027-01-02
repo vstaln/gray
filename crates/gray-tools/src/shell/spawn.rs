@@ -167,6 +167,7 @@ fn shell_env(
     let mut env: Vec<(&str, &str)> = vec![
         ("DEBIAN_FRONTEND", "noninteractive"),
         ("GIT_TERMINAL_PROMPT", "0"),
+        ("GIT_EDITOR", "false"),
         ("SUDO_ASKPASS", "/bin/false"),
         ("TERM", "dumb"),
         ("NO_COLOR", "1"),
