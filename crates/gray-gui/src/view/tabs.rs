@@ -265,7 +265,7 @@ impl Gray {
             .when(front && (counted || self.prefs.shows("panel")), |s| {
                 let (added, removed) = self.files_view.stats;
                 let open = self.pane_view.pane.is_some();
-                let pane = self.pane_view.pane.unwrap_or("changes");
+                let show = self.first_tab();
                 s.child(
                     Button::new("panel")
                         .ghost()
@@ -281,7 +281,7 @@ impl Gray {
                             }
                         })
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            let act = if open { Act::Unpane } else { Act::Pane(pane) };
+                            let act = if open { Act::Unpane } else { show.clone() };
                             this.act(act, window, cx)
                         }))
                         .child(
