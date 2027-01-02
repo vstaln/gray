@@ -1,0 +1,582 @@
+#!/usr/bin/env python3
+"""Keeps copies of what you made in Gray, and brings it back."""
+import contextlib, gzip, hashlib, json, os, re, shlex, shutil, subprocess, sys, tempfile, time
+from datetime import datetime
+from pathlib import Path
+
+HOME = Path(os.environ.get("GRAY_HOME") or Path.home() / ".gray")
+MINE = HOME / "backup"  # This plugin's own settings. The copies live somewhere else.
+QUIET = json.dumps({"wakeAgent": False})  # The gateway starts no turn after this line.
+LATEST = 20 * 3600  # A copy younger than this is today's.
+TELL_AFTER = 3 * 86400
+BEFORE = "-before"  # In the name of a copy made just before something was brought back.
+BIGGEST = 500_000_000
+
+# What you made. Everything else is left out and named on the page, because a new
+# folder may hold a key.
+SAVED = [
+    "AGENTS.md", "autocommit", "config.json", "cron/jobs.json", "goals",
+    "gui/icons", "gui/looks", "gui/settings.json", "gui/wallpapers", "kanban", "keybindings.json",
+    "life", "loop", "main-chat.json", "memory", "mybots", "pi/extensions", "places.json", "plan",
+    "plugin-settings", "plugins/lock.json", "plugins/parts.json", "projects.json", "prompt",
+    "prompts", "sessions", "sessions-archive", "skills", "spend.jsonl", "themes", "todos",
+    "wallpapers", "watch",
+]
+KEYS = ("auth.json", "custom_endpoints.json", "gateway", "mcp", "mcp.json", "registry-token.json",
+        "secrets")
+PASSING = re.compile(r"(\.open|\.lock|\.pid|\.sock|\.tmp)$|^\.(?!gray)|^worker-scratch$")
+SECRET = re.compile(r"key|token|secret|password|credential", re.I)
+
+MANIFEST = {
+    "name": "backup", "display_name": "Backup", "version": "0.1.0",
+    "description": "Daily copies of your chats, memory, bots and settings",
+    "protocol": "1.0", "commands": [], "hooks": [], "capabilities": [],
+    "tools": [
+        {"name": "backup_now", "label": "Backed up",
+         "description": "Copy the user's Gray chats, memory, bots, skills and settings now. With "
+                        "`daily` it also turns the daily copy on or off.",
+         "parameters": {"type": "object", "properties": {
+             "daily": {"type": "boolean", "description": "true or false to turn the daily copy "
+                                                         "on or off. Leave out to keep it as is."}}}},
+        {"name": "backup_list", "label": "Backups", "preview": "path",
+         "description": "List the copies. With `path`, list the versions of the files whose path "
+                        "contains it, such as memory/ or a chat's id.",
+         "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}},
+        {"name": "backup_restore", "label": "Restored", "preview": "path",
+         "description": "Bring back one file or folder as it was in a copy. It replaces what is "
+                        "there now, which is copied first. Only when the user asks for it.",
+         "parameters": {"type": "object", "required": ["path", "copy"], "properties": {
+             "path": {"type": "string", "description": "Exactly as backup_list shows it, or a "
+                                                       "folder such as memory."},
+             "copy": {"type": "string", "description": "The copy's name from backup_list."}}}},
+    ],
+    "pages": [{"id": "backup", "title": "Backup", "icon": "archive", "place": "settings",
+               "argv": ["page"]}],
+}
+
+
+class Trouble(Exception):
+    pass
+
+
+def read(file, other):
+    try:
+        return json.loads(Path(file).read_text())
+    except (OSError, ValueError):
+        return other
+
+
+def put(file, data, mode=0o600):
+    """Writes a file in one step, so nobody finds half of it."""
+    file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.NamedTemporaryFile(dir=file.parent, delete=False) as new:
+        try:
+            new.write(data)
+            new.flush()
+            os.fsync(new.fileno())
+        except OSError:
+            os.unlink(new.name)
+            raise
+    os.chmod(new.name, mode)
+    os.replace(new.name, file)
+
+
+def settings():
+    return read(MINE / "settings.json", {})
+
+
+def keep(**changes):
+    MINE.mkdir(parents=True, exist_ok=True)
+    put(MINE / "settings.json", json.dumps(settings() | changes, indent=1).encode())
+
+
+def folder():
+    return Path(settings().get("folder") or Path.home() / "gray-backups")
+
+
+def size(amount):
+    for unit in ("B", "kB", "MB", "GB"):
+        if amount < 1000 or unit == "GB":
+            return f"{amount:.3g} {unit}" if amount < 100 else f"{amount:.0f} {unit}"
+        amount /= 1000
+
+
+# Copies ------------------------------------------------------------------------------
+
+
+def files():
+    """Every file worth keeping, as (path inside Gray's folder, file)."""
+    for top in SAVED:
+        start = HOME / top
+        if start.is_file():
+            yield top, start
+            continue
+        for where, folders, names in os.walk(start):
+            folders[:] = sorted(f for f in folders if not PASSING.search(f))
+            for name in sorted(names):
+                file = Path(where) / name
+                if not PASSING.search(name) and file.is_file():
+                    yield file.relative_to(HOME).as_posix(), file
+
+
+def without_keys(said):
+    if isinstance(said, dict):
+        return {k: without_keys(v) for k, v in said.items() if not SECRET.search(k)}
+    return [without_keys(v) for v in said] if isinstance(said, list) else said
+
+
+def contents(path, file):
+    data = file.read_bytes()
+    if path == "config.json":
+        return json.dumps(without_keys(json.loads(data)), indent=2).encode()
+    if path.endswith(".jsonl"):  # A chat may be in the middle of its last line.
+        return data[:data.rfind(b"\n") + 1]
+    return data
+
+
+def copies():
+    """The names of all copies, newest first."""
+    return sorted((f.stem for f in folder().glob("copies/*.json")), reverse=True)
+
+
+def asked_for():
+    """Without the ones made just before something was brought back: those hold what the person
+    wanted to get rid of, so they are never the latest copy, only a way to undo."""
+    return [name for name in copies() if BEFORE not in name]
+
+
+def copy(name):
+    if name == "latest" and asked_for():
+        name = asked_for()[0]
+    said = read(folder() / "copies" / f"{name}.json", None) if re.fullmatch(r"[\w-]+", str(name)) else None
+    if not said:
+        raise Trouble(f"there is no copy named {name!r}")
+    return said
+
+
+def blob(digest):
+    return folder() / "files" / digest[:2] / f"{digest}.gz"
+
+
+def when(name):
+    return datetime.strptime(name[:17], "%Y-%m-%d-%H%M%S")
+
+
+@contextlib.contextmanager
+def alone():
+    """One copy at a time. The system lets go of the lock if this program dies."""
+    MINE.mkdir(parents=True, exist_ok=True)
+    with open(MINE / "running.lock", "w") as held:
+        try:
+            import fcntl
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except ImportError:
+            pass
+        except OSError:
+            raise Trouble("a copy is being made right now")
+        yield
+
+
+def back_up(why):
+    """Copies what changed. Files that are the same are kept once."""
+    with alone():
+        done = copy_all(why)
+        keep(last=time.time())
+        tidy()
+        return done
+
+
+def write_copy(why, rows, end=""):
+    name = datetime.now().strftime("%Y-%m-%d-%H%M%S") + end
+    while (folder() / "copies" / f"{name}.json").exists():
+        name += "-2"
+    put(folder() / "copies" / f"{name}.json",
+        json.dumps({"version": 1, "name": name, "why": why, "files": rows}).encode())
+    return name
+
+
+def copy_all(why, end=""):
+    if settings().get("folder") and not folder().is_dir():
+        raise Trouble(f"{folder()} is not there. Is its disk connected?")
+    last = copies()
+    before = copy(last[0])["files"] if last else {}
+    kept, skipped, added = {}, [], 0
+    for path, file in files():
+        try:
+            about = file.stat()
+            old = before.get(path)
+            if old and [old["size"], old["changed"]] == [about.st_size, about.st_mtime_ns] \
+                    and blob(old["sha"]).is_file():
+                kept[path] = old
+                continue
+            if about.st_size > BIGGEST:
+                skipped.append(path)
+                continue
+            data = contents(path, file)
+        except (OSError, ValueError):
+            skipped.append(path)  # Gone or broken since it was listed.
+            continue
+        digest = hashlib.sha256(data).hexdigest()
+        if not blob(digest).is_file():
+            packed = gzip.compress(data, 6, mtime=0)
+            put(blob(digest), packed)
+            added += len(packed)
+        kept[path] = {"sha": digest, "size": about.st_size, "changed": about.st_mtime_ns,
+                      "mode": about.st_mode & 0o777}
+    if not kept:
+        raise Trouble(f"there is nothing to copy in {HOME}")
+    shas = lambda some: {path: row["sha"] for path, row in some.items()}
+    if not end and asked_for() and shas(copy("latest")["files"]) == shas(kept):
+        return None, skipped, 0
+    return write_copy(why, kept, end), skipped, added
+
+
+def tidy():
+    """Keeps all of the last two days, then one a day for two weeks, one a week for three
+    months and one a month after that. What was there before something was brought back goes after
+    two weeks, and never takes the place of another copy."""
+    now, seen, drop = datetime.now(), set(), []
+    for name in copies():
+        age = (now - when(name)).days
+        if BEFORE in name:
+            if age >= 14:
+                drop.append(name)
+            continue
+        slot = name if age < 2 else when(name).strftime(
+            "%Y-%m-%d" if age < 14 else "%G-week-%V" if age < 92 else "%Y-%m")
+        if slot in seen:
+            drop.append(name)
+        seen.add(slot)
+    if not drop:
+        return
+    for name in drop:
+        (folder() / "copies" / f"{name}.json").unlink(missing_ok=True)
+    used = set()
+    for name in copies():
+        used.update(row["sha"] for row in copy(name)["files"].values())
+    for file in folder().glob("files/*/*.gz"):
+        if file.name[:-3] not in used:
+            file.unlink(missing_ok=True)
+
+
+# Bringing back -----------------------------------------------------------------------
+
+
+def in_use(path):
+    """Whether a chat is open somewhere. Gray holds a lock on <chat>.open."""
+    found = re.match(r"sessions/([^/.]+)", path)
+    file = HOME / "sessions" / f"{found[1]}.open" if found else None
+    if not file or not file.exists():
+        return False
+    try:
+        import fcntl
+    except ImportError:
+        return True
+    with open(file, "r+") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+    return False
+
+
+def safe(path):
+    parts = path.split("/")
+    return not any(p in ("", ".", "..") or "\\" in p or ":" in p for p in parts) and \
+        any(path == top or path.startswith(top + "/") for top in SAVED)
+
+
+def unpack(path, row):
+    try:
+        data = gzip.decompress(blob(row["sha"]).read_bytes())
+    except (OSError, EOFError) as e:
+        raise Trouble(f"the copy of {path} can't be read, so nothing was changed: {e}")
+    if hashlib.sha256(data).hexdigest() != row["sha"]:
+        raise Trouble(f"the copy of {path} is damaged, so nothing was changed")
+    return data
+
+
+def restore(name, wanted=None):
+    with alone():
+        return bring_back(name, wanted)
+
+
+def bring_back(name, wanted):
+    said = copy(name)
+    wanted = wanted.strip("/") if wanted else None
+    rows = {p: r for p, r in said["files"].items()
+            if safe(p) and (not wanted or p == wanted or p.startswith(wanted + "/"))}
+    if not rows:
+        raise Trouble(f"{wanted or 'Gray'} is not in the copy {said['name']}")
+    # The list of installed plugins points at programs that may not be here.
+    plugins = "plugins/lock.json" in rows and wanted != "plugins/lock.json" and rows.pop("plugins/lock.json")
+    for path, row in rows.items():
+        unpack(path, row)
+    undo = None
+    if next(files(), None):  # A new computer has nothing to lose yet.
+        undo = copy_all("before bringing something back", BEFORE)[0]
+    done, busy = 0, []
+    for path, row in rows.items():
+        target, body = HOME / path, unpack(path, row)
+        if target.is_file() and contents_now(path, target) == body:
+            continue
+        if in_use(path):
+            busy.append(path)
+            continue
+        if path == "config.json":
+            now = read(target, {})
+            body = json.dumps(json.loads(body) | {k: v for k, v in now.items() if SECRET.search(k)},
+                              indent=2).encode()
+        put(Path(os.path.realpath(target)), body, row.get("mode", 0o600))
+        done += 1
+    # From now on the latest copy has these files as they were just brought back. So doing it again
+    # with "latest" changes nothing, also when an older copy than that was the good one.
+    latest = copy("latest")["files"] if asked_for() else {}
+    good = {path: row for path, row in rows.items() if path not in busy}
+    if any(latest.get(path, {}).get("sha") != row["sha"] for path, row in good.items()):
+        write_copy(f"after bringing back {wanted or 'everything'}", latest | good)
+    if undo and not done:
+        (folder() / "copies" / f"{undo}.json").unlink(missing_ok=True)
+    out = [f"Brought back {done} file{'s' * (done != 1)} from {said['name']}."
+           + (f" What was there before is in {undo}." if undo else "")] if done else ["Nothing was different."]
+    if busy:
+        out.append("Left alone, because these chats are open: " + ", ".join(busy[:10]))
+    if plugins and not wanted:
+        names = json.loads(unpack("plugins/lock.json", plugins)).get("plugins") or {}
+        here = read(HOME / "plugins" / "lock.json", {}).get("plugins") or {}
+        missing = [n for n in names if n not in here]
+        if missing:
+            out.append("Plugins are not copied. Install these again: " + ", ".join(sorted(missing)))
+        out.append("Keys and sign-ins are not copied either, so sign in again where needed.")
+    return "\n".join(out)
+
+
+def contents_now(path, file):
+    try:
+        return contents(path, file)
+    except (OSError, ValueError):
+        return None
+
+
+def apart(words, patience):
+    """Runs this program beside itself: a first copy can take longer than Gray waits."""
+    MINE.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile("w+") as told:
+        work = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *words], stdout=told,
+                                stderr=told, stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            failed = work.wait(patience)
+        except subprocess.TimeoutExpired:
+            return "It is still at work, and goes on by itself. Look at the list of copies in a while."
+        told.seek(0)
+        said = told.read().strip()
+    if failed:
+        raise Trouble(said or "it stopped without saying why")
+    return said
+
+
+# Every day ---------------------------------------------------------------------------
+
+
+def gray(*args):
+    try:
+        done = subprocess.run([os.environ.get("GRAY_BIN") or "gray", *args], capture_output=True,
+                              text=True, timeout=25, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Trouble(f"gray did not answer: {e}")
+    if done.returncode:
+        raise Trouble((done.stderr or done.stdout).strip()[:300])
+    return done.stdout
+
+
+def daily(on):
+    """The gateway asks every six hours, so a computer that sleeps at night is fine."""
+    job = settings().get("job")
+    if job:
+        try:
+            gray("cron", "remove", job)
+        except Trouble as e:
+            if "unknown cron job" not in str(e):
+                raise
+        keep(job=None)
+    if not on:
+        return "The daily copy is off."
+    if sys.platform == "win32":
+        raise Trouble("Gray does not run scheduled work on Windows itself yet; use WSL")
+    plugin, script = Path(__file__).resolve(), MINE / "daily"
+    env = {"PATH": os.environ.get("PATH", ""), "GRAY_HOME": str(HOME.resolve()),
+           "GRAY_BIN": os.environ.get("GRAY_BIN") or shutil.which("gray") or "gray"}
+    lines = ["#!/bin/sh", *(f"export {k}={shlex.quote(v)}" for k, v in env.items()),
+             f"[ -f {shlex.quote(str(plugin))} ] || {{ echo 'The Backup plugin was moved or removed, "
+             "so nothing is copied any more.'; exit 0; }",
+             f"exec {shlex.quote(sys.executable)} {shlex.quote(str(plugin))} daily"]
+    put(script, ("\n".join(lines) + "\n").encode(), 0o700)
+    try:
+        said = gray("cron", "add", "every 6h", "Tell the user what script-output says about their backups.",
+                    "--name", "backup", "--script", str(script), "--in", str(HOME.resolve()),
+                    "--deliver", "local")
+    except Trouble as e:
+        raise Trouble(f"the daily copy needs the gateway plugin, version 0.4 or newer: {e}")
+    found = re.match(r"added (\S+)", said)
+    if not found:
+        raise Trouble(f"the daily copy could not be set: {said.strip()[:200]}")
+    keep(job=found[1], since=time.time())
+    if not copies():
+        said += apart(["now"], 10)
+    return "\n".join(["A copy is made every day."] + said.strip().splitlines()[1:])
+
+
+def today():
+    """One visit by the gateway. Trouble that lasts is told, once."""
+    now, said = time.time(), settings()
+    if now - (said.get("last") or 0) < LATEST:
+        return
+    try:
+        back_up("daily")
+        keep(trouble=None)
+    except (Trouble, OSError) as e:
+        since = max(said.get("last") or 0, said.get("since") or 0)
+        told = (said.get("trouble") or {}).get("told")
+        if now - since > TELL_AFTER and not told:
+            gray("gateway", "wake", f"The user's Gray backup has not worked for {int((now - since) / 86400)} days: "
+                 f"{e}. Tell them, and that the copies go to {folder()}.")
+            told = True
+        keep(trouble={"said": str(e)[:300], "told": told})
+
+
+def now_said():
+    name, skipped, added = back_up("by hand")
+    if name:
+        about = copy(name)["files"]
+        said = f"Copied {len(about)} files as {name} to {folder()} ({size(added)} new)."
+    else:
+        said = "Nothing changed since the last copy."
+    if skipped:
+        said += "\nLeft out, because they could not be read or are over 500 MB: " + ", ".join(skipped[:10])
+    return said
+
+
+def move(path):
+    where = Path(path).expanduser()
+    if not where.is_absolute():
+        raise Trouble("give the whole path of the folder")
+    if HOME.resolve() in [where.resolve(), *where.resolve().parents]:
+        raise Trouble("the copies can't live inside Gray's own folder")
+    where.mkdir(parents=True, exist_ok=True)
+    keep(folder=str(where), last=0)
+    return f"Copies go to {where} from now on. Older ones stay where they were."
+
+
+# What people see ---------------------------------------------------------------------
+
+
+def listing(path=None):
+    if not copies():
+        return "There is no copy yet."
+    if not path:
+        return "\n".join(f"{name}: {len(copy(name)['files'])} files, {copy(name)['why']}" for name in copies()[:60])
+    versions = {}
+    for name in reversed(copies()):  # Each version under the first copy that has it.
+        for file, row in copy(name)["files"].items():
+            if path.strip("/") in file:
+                versions.setdefault((file, row["sha"]), (name, row["size"]))
+    rows = sorted(((file, name, bytes_) for (file, _), (name, bytes_) in versions.items()),
+                  key=lambda row: (row[0], row[1]), reverse=True)
+    more = [f"and {len(rows) - 60} more; name the path more exactly"] if len(rows) > 60 else []
+    return "\n".join([f"{f} in {n} ({size(b)})" for f, n, b in rows[:60]] + more) or f"No copy has {path!r}."
+
+
+def left_out():
+    tops = {top.split("/")[0] for top in SAVED} | {"backup", "cache", "logs", "plugins", "gui", "cron"}
+    if not HOME.is_dir():
+        return [], []
+    names = sorted(p.name for p in HOME.iterdir() if p.name not in tops and not PASSING.search(p.name))
+    return [n for n in names if n in KEYS], [n for n in names if n not in KEYS]
+
+
+def page():
+    said, names = settings(), copies()
+    ago = int(time.time() - (said.get("last") or 0)) // 3600
+    last = "No copy yet" if not names else "Less than an hour ago" if not ago else \
+        f"{ago} hour{'s' * (ago != 1)} ago" if ago < 48 else f"{ago // 24} days ago"
+    stale = bool(said.get("trouble")) or bool(said.get("job")) and ago >= 48
+    top = {"id": "last", "title": "Last copy", "detail": last, "text": (said.get("trouble") or {}).get("said", ""),
+           "actions": [{"label": "Copy now", "argv": ["soon"]}]}
+    used = sum(f.stat().st_size for f in folder().glob("files/*/*.gz")) if names else 0
+    keys, others = left_out()
+    rows = [{"id": n, "title": when(n).strftime("%-d %B, %H:%M" if os.name != "nt" else "%d %B, %H:%M"),
+             "detail": f"{len(copy(n)['files'])} files, {copy(n)['why']}"} for n in names[:10]]
+    return {"version": 1, "about": "Your chats, memory, bots, skills and settings. They are not encrypted.",
+            "sections": [
+                {"title": "Copies", "rows": [
+                    top | ({"tone": "warn"} if stale else {}),
+                    {"id": "daily", "title": "Copy every day", "on": bool(said.get("job")),
+                     "toggle": ["off" if said.get("job") else "on"]},
+                    {"id": "folder", "title": "Folder", "detail": f"{folder()}, {size(used)}",
+                     "actions": [{"label": "Change", "argv": ["folder"], "edit": str(folder())}]}]},
+                {"title": "To go back to", "rows": rows, "empty": "Nothing yet.", "fold": True},
+                {"title": "Not copied", "fold": True, "rows": [
+                    {"id": "keys", "title": "Keys and sign-ins", "detail": ", ".join(keys) or "none here"},
+                    {"id": "others", "title": "Everything else", "detail": ", ".join(others) or "nothing"}]}]}
+
+
+def answer(ask):
+    params = ask.get("params") or {}
+    if ask["method"] == "plugin/manifest":
+        return {"result": MANIFEST}
+    if ask["method"] != "tool/call":
+        return {"error": {"code": -32601, "message": "unknown method"}}
+    args = params.get("args") or {}
+
+    def now():
+        told = [daily(args["daily"])] if isinstance(args.get("daily"), bool) else []
+        return "\n".join(told if args.get("daily") is False else [apart(["now"], 20), *told])
+
+    try:
+        said = {"backup_now": now, "backup_list": lambda: listing(args.get("path")),
+                "backup_restore": lambda: apart(["restore", str(args["copy"]), str(args["path"])], 20)}[params["name"]]()
+        return {"result": {"content": said}}
+    except (Trouble, OSError, ValueError, KeyError) as e:
+        return {"result": {"content": str(e), "is_error": True}}
+
+
+USE = """usage: gray backup now              copy what changed
+       gray backup on | off        copy every day, or stop
+       gray backup list [PATH]     the copies, or the versions of a file
+       gray backup restore COPY [PATH]   bring back everything, or one file or folder
+       gray backup folder PATH     where the copies go"""
+
+
+def main(words):
+    todo = {"now": (0, now_said), "soon": (0, lambda: apart(["now"], 15)), "on": (0, lambda: daily(True)), "off": (0, lambda: daily(False)),
+            "folder": (1, move), "today": (0, today), "list": (1, listing), "restore": (2, restore)}
+    if words == ["manifest"]:
+        print(json.dumps(MANIFEST))
+    elif words == ["page"]:
+        print(json.dumps(page()))
+    elif words == ["daily"]:
+        try:
+            print(apart(["today"], 280), file=sys.stderr)
+        except Trouble as e:
+            print(e, file=sys.stderr)
+        print(QUIET)
+    elif not words:
+        for said in sys.stdin:
+            ask = json.loads(said)
+            if ask.get("method") == "plugin/shutdown":
+                break
+            if "id" in ask:
+                print(json.dumps({"id": ask["id"], **answer(ask)}), flush=True)
+    elif words[0] in todo and len(words) - 1 <= todo[words[0]][0]:
+        try:
+            print(todo[words[0]][1](*words[1:]))
+        except (Trouble, OSError) as e:
+            sys.exit(str(e))
+        except TypeError:
+            sys.exit(USE)
+    else:
+        sys.exit(USE)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
