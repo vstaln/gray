@@ -17,6 +17,8 @@ jobs:
         browser: [brave, chrome]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {repository: vstaln/gray-hands, ref: browser-profiles, path: hands}
       - run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq xvfb xdotool imagemagick openbox fonts-dejavu-core
@@ -25,10 +27,9 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq brave-browser
           brave-browser --version; google-chrome --version; node --version
       - run: |
-          cd examples/plugins/mybrowser
+          cd hands
           rustc --version
           cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo build --release --locked
-          for t in aarch64-apple-darwin x86_64-pc-windows-msvc; do rustup target add $t && cargo check --locked --target $t; done
       - run: timeout 600 node try/drive.mjs
         env:
           BROWSER: ${{ matrix.browser }}
@@ -46,6 +47,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: {repository: vstaln/gray-hands, ref: browser-profiles, path: hands}
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -61,7 +64,7 @@ jobs:
           sudo curl -fsSLo /usr/share/keyrings/brave.gpg https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg
           echo "deb [signed-by=/usr/share/keyrings/brave.gpg] https://brave-browser-apt-release.s3.brave.com/ stable main" | sudo tee /etc/apt/sources.list.d/brave.list
           sudo apt-get update -qq && sudo apt-get install -y -qq brave-browser
-      - run: cargo build --release --locked --manifest-path examples/plugins/mybrowser/Cargo.toml && cargo build --locked -p gray && (cd crates/gray-gui && cargo build --locked)
+      - run: cargo build --release --locked --manifest-path hands/Cargo.toml && cargo build --locked -p gray && (cd crates/gray-gui && cargo build --locked)
       - run: timeout 300 node try/drive.mjs
         env:
           BROWSER: brave

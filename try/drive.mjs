@@ -6,7 +6,7 @@ import {log} from "./site.mjs";
 const which = process.env.BROWSER ?? "brave";
 const NAME = {brave: "Brave", chrome: "Chrome"}[which];
 const command = {brave: "brave-browser", chrome: "google-chrome-stable"}[which];
-const plugin = fs.realpathSync("examples/plugins/mybrowser/target/release/gray-mybrowser");
+const plugin = fs.realpathSync("hands/target/release/gray-hands");
 const APP = process.env.SCENE === "app";
 const OUT = "/tmp/out", HOME = "/tmp/gray home";
 fs.mkdirSync(OUT, {recursive: true});
@@ -14,9 +14,10 @@ fs.mkdirSync(HOME, {recursive: true});
 fs.mkdirSync("/tmp/shim", {recursive: true});
 fs.writeFileSync(`/tmp/shim/${command}`, `#!/bin/sh\nexec /usr/bin/${command} --remote-debugging-port=9333 "--host-resolver-rules=MAP *.test 127.0.0.1:8000" --disable-features=HttpsUpgrades,HttpsFirstBalancedModeAutoEnable "$@"\n`, {mode: 0o755});
 const env = {...process.env, GRAY_HOME: HOME, DISPLAY: ":77", PATH: `/tmp/shim:${process.env.PATH}`};
+if (!APP) { fs.mkdirSync(`${HOME}/plugins`, {recursive: true}); fs.writeFileSync(`${HOME}/plugins/parts.json`, '{"hands": {"browser-profiles": true}}'); }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sh = (c) => execSync(c, {env, encoding: "utf8"});
-const my = (...a) => { try { return execFileSync(plugin, a, {env, encoding: "utf8"}); } catch (e) { return e.stderr; } };
+const my = (...a) => { try { return execFileSync(plugin, ["profiles", ...a], {env, encoding: "utf8"}); } catch (e) { return e.stderr; } };
 let shots = 0;
 const shot = (name) => { try { sh(`import -window root ${OUT}/${String(++shots).padStart(2, "0")}-${name}.png`); } catch {} };
 let bad = 0;
@@ -115,7 +116,7 @@ if (APP) {
   await import("./model.mjs");
   const root = process.cwd();
   fs.writeFileSync(`${HOME}/config.json`, "{}");
-  sh(`'${root}/target/debug/gray' plugin install --yes '${plugin}'; mkdir -p /tmp/project /tmp/guihome /tmp/xdg`);
+  sh(`'${root}/target/debug/gray' plugin install --yes '${plugin}' && '${root}/target/debug/gray' plugin enable hands/browser-profiles; mkdir -p /tmp/project /tmp/guihome /tmp/xdg`);
   const gui = spawn(`${root}/crates/gray-gui/target/debug/gray-gui`, ["/tmp/project"], {env: {...env, VK_ICD_FILENAMES: "/nonexistent.json", XDG_RUNTIME_DIR: "/tmp/xdg",
     GRAY_GUI_HOME: "/tmp/guihome", GRAY_GUI_STATE: "/tmp/state.json", GRAY_GUI_GRAY_BIN: `${root}/target/debug/gray`,
     GRAY_BASE_URL: "http://127.0.0.1:8123/v1", GRAY_API_KEY: "k", GRAY_MODEL: "mock"}, stdio: ["ignore", "ignore", fs.openSync(`${OUT}/app.log`, "w")]});
@@ -150,7 +151,7 @@ if (APP) {
 const SITE = "http://shop.test/", YES = "Allow in this chat", NO = "Don't allow";
 let r, t;
 console.log(my("page"));
-ok("the browser is found and a profile is made", !my("add", which, "Work") && my("profiles").includes(`work: Work in ${NAME}`), my("profiles"));
+ok("the browser is found and a profile is made", !my("add", which, "Work") && my().includes(`work: Work in ${NAME}`), my());
 const a = new Chat("lamps");
 await scene("sites", async () => {
   r = await a.run("open", {url: "http://evil.test/"}, NO);
@@ -248,7 +249,7 @@ await scene("other chats and stop", async () => {
   c.close();
 });
 await scene("always", async () => {
-  ok("an always allowed site is kept with the profile", my("profiles").includes("http://shop.test"), my("profiles"));
+  ok("an always allowed site is kept with the profile", my().includes("http://shop.test"), my());
   const d = new Chat("next day");
   r = await d.run("open", {url: SITE}, YES);
   ok("a new chat still needs one yes", d.asked.length === 1 && !/Always/.test(d.asked[0]) && /Little shop/.test(r.content), d.asked + r.content);
@@ -291,7 +292,7 @@ await scene("a bot", async () => {
   r = await bot.run("open", {url: "http://shop.test/lamp"}); r = await bot.run("click", {ref: num(r, 'button "Buy now"')});
   ok("a bot can't buy", r.is_error && /needs the person/.test(r.content) && !log.some((l) => l.includes("bought")), r.content);
   ok("nobody was asked anything", !bot.asked.length); bot.close(); await sleep(3000);
-  ok("the browser closes after a bot", await until("closing", () => !mains().length), !sh("pgrep -f '[u]ser-data-dir=/tmp/gray home/mybrowser/profiles/work' || true").trim());
+  ok("the browser closes after a bot", await until("closing", () => !mains().length), !sh("pgrep -f '[u]ser-data-dir=/tmp/gray home/hands/profiles/work' || true").trim());
 });
 await scene("opened by the person", async () => {
   my("open", "work"); await sleep(5000); shot("opened-by-person");
@@ -307,7 +308,7 @@ await scene("opened by the person", async () => {
   r = await e.run("open", {url: "http://shop.test/account", profile: "Home"}, YES); ok("what the person signs in to in an ordinary window, Gray finds signed in", /Hello Ana/.test(r.content), r.content);
   await quit();
   r = await e.run("look"); ok("a closed browser is said plainly", r.is_error && /browser was closed/.test(r.content), r.content); e.close();
-  ok("deleting a profile leaves nothing", !my("delete", "home").trim() && !my("delete", "work").trim() && !fs.readdirSync(`${HOME}/mybrowser/profiles`).length, my("profiles"));
+  ok("deleting a profile leaves nothing", !my("delete", "home").trim() && !my("delete", "work").trim() && !fs.readdirSync(`${HOME}/hands/profiles`).length, my());
 });
 console.log(log.join("\n"));
 console.log(bad ? `${bad} FAILED` : "all ok");
