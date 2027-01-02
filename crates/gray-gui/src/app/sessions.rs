@@ -670,6 +670,7 @@ impl Gray {
                         .as_ref()
                         .is_some_and(|id| held.iter().any(|(known, _)| known == id))
                 {
+                    conv.loading = true;
                     this.join_chat(key, cx);
                     return;
                 }
