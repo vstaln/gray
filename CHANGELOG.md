@@ -20,6 +20,7 @@
 - **Plugins can clear old command output from what the model is sent** with the `context/trim` hook. The saved chat keeps the full text.
 
 ### Changed
+- **Answer a question your own way** in the desktop app. The question now sits on top of the message box as one piece, so you can pick an option, write your own answer, or do both, with pictures on each question. You can go back, skip a question or close them all. What you send names each question beside its answer.
 - **Step labels in the desktop app stay up for at least a second,** so you can read what an agent does. Steps that are over sooner are skipped, and `Thinking` appears only when the thinking lasts.
 - `/reload` also reloads plugins.
 - **Cursor and Grok are one entry, Grok Build,** the name Cursor took in November. It uses your Grok or Cursor plan and shows how much of the limit is left.

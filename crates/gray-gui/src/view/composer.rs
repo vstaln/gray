@@ -860,7 +860,8 @@ impl Gray {
     pub fn composer(&self, side: usize, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let conv = self.conv_at(side);
-        let empty = self.typed_in(side, cx).trim().is_empty() && conv.bare();
+        let empty =
+            self.typed_in(side, cx).trim().is_empty() && conv.bare() && !self.picked_answer(side);
         let sub = self.subagent(conv);
         if sub.is_some_and(|s| !s.managed) {
             return div()
@@ -1162,6 +1163,7 @@ impl Gray {
                     .border_color(ink.line)
                     .rounded(ink.round)
                     .bg(ink.code)
+                    .children(self.answers_card(side, &ink, cx))
                     .children(self.page_strips(side, &ink, cx))
                     .children(self.chill(side, &ink, cx))
                     .when_some(conv.btw.as_deref(), |s, text| {

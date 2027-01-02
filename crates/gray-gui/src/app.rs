@@ -62,6 +62,7 @@ use crate::system::remote::{self, Cure};
 use crate::system::update;
 use crate::view::Carried;
 
+mod answers;
 #[path = "app/actions.rs"]
 mod app_actions;
 mod asks;
@@ -273,7 +274,7 @@ pub struct Talk {
     pub place: Option<ListOffset>,
     pub drawn: bool,
     pub seen: usize,
-    pub offered: Option<String>,
+    pub hint: String,
 }
 
 impl Talk {
@@ -355,7 +356,7 @@ pub struct Conv {
     pub statuses: Vec<(String, String)>,
     pub wake: Option<String>,
     pub ask: Option<Ask>,
-    pub offer_picks: (usize, Vec<String>),
+    answers: answers::Answers,
     pub files: Vec<PathBuf>,
     pub notes: Vec<Note>,
     pub tree: Option<String>,
@@ -801,7 +802,7 @@ impl Gray {
                         .submit_on_enter(true)
                         .placeholder(ASK)
                 }),
-                offered: None,
+                hint: ASK.to_string(),
                 rows: Vec::new(),
                 list,
             }

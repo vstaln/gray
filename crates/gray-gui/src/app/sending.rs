@@ -260,66 +260,6 @@ impl Gray {
         talk.list.scroll_to_end();
     }
 
-    pub fn choose(&mut self, side: usize, said: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.at = side;
-        self.conv_mut().offer_picks = (0, Vec::new());
-        let draft = self.typed_in(side, cx);
-        if draft.trim().is_empty() {
-            self.fill(said, window, cx);
-            return self.submit(window, cx);
-        }
-        let files = std::mem::take(&mut self.conv_mut().files);
-        self.fill(said, window, cx);
-        self.submit(window, cx);
-        if self.typed_in(side, cx).is_empty() {
-            self.conv_mut().files = files;
-            self.fill(&draft, window, cx);
-            return self.sync(cx);
-        }
-        self.stash_away(draft, files, window, cx);
-    }
-
-    pub fn pick_offer(
-        &mut self,
-        side: usize,
-        total: usize,
-        said: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if total <= 1 {
-            return self.choose(side, said, window, cx);
-        }
-        self.at = side;
-        let conv = self.conv_mut();
-        let turn_count = conv.turns.len();
-        if conv.offer_picks.0 != turn_count {
-            conv.offer_picks = (turn_count, Vec::new());
-        }
-        conv.offer_picks.1.push(said.to_string());
-        if conv.offer_picks.1.len() < total {
-            return self.sync(cx);
-        }
-        let combined = conv
-            .offer_picks
-            .1
-            .iter()
-            .enumerate()
-            .map(|(i, answer)| format!("{}. {answer}", i + 1))
-            .collect::<Vec<_>>()
-            .join("\n");
-        self.choose(side, &combined, window, cx);
-    }
-
-    pub fn offer_back(&mut self, side: usize, cx: &mut Context<Self>) {
-        self.at = side;
-        let conv = self.conv_mut();
-        if conv.offer_picks.0 == conv.turns.len() {
-            conv.offer_picks.1.pop();
-        }
-        self.sync(cx);
-    }
-
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.finish_job(true, cx) {
             return;
@@ -335,6 +275,9 @@ impl Gray {
                 && !(p.slash_cmd.is_some() && arg_empty && p.at == 0)
         };
         if self.picking.picker.as_ref().is_some_and(choosing) && self.accept(window, cx) {
+            return;
+        }
+        if self.holds_answer(&typed, window, cx) {
             return;
         }
         let text = self.talks[self.at]
@@ -877,15 +820,16 @@ impl Gray {
             let ghost = self
                 .known(self.talks[side].key)
                 .and_then(|c| c.ghost.clone());
+            let hint = match (self.answer_hint(side), &ghost) {
+                (Some(hint), _) => hint.to_string(),
+                (None, Some(text)) => format!("{text}  (Tab)"),
+                (None, None) => ASK.to_string(),
+            };
             let talk = &mut self.talks[side];
-            if talk.offered == ghost {
+            if talk.hint == hint {
                 continue;
             }
-            let hint = match &ghost {
-                Some(text) => format!("{text}  (Tab)"),
-                None => ASK.to_string(),
-            };
-            talk.offered = ghost;
+            talk.hint = hint.clone();
             talk.composer.clone().update(cx, |c, cx| {
                 c.set_placeholder(hint, window, cx);
             });
@@ -899,6 +843,9 @@ impl Gray {
             return false;
         }
         let key = talk.key;
+        if self.offer(self.at).is_some() {
+            return false;
+        }
         let Some(text) = self.by_key(key).and_then(|c| c.ghost.take()) else {
             return false;
         };

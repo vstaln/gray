@@ -268,6 +268,9 @@ impl Gray {
         if conv.running || conv.loading || conv.ask.is_some() || !conv.queued.is_empty() {
             return None;
         }
+        if conv.answered() {
+            return None;
+        }
         conv.turns.last()?.offer()
     }
 
@@ -309,116 +312,131 @@ impl Gray {
             }))
     }
 
-    pub fn answers_row(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
+    pub fn answers_card(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
         let offer = self.offer(side)?;
         let count = offer.questions.len();
-        let conv = self.conv_at(side);
-        let step = if count > 1 && conv.offer_picks.0 == conv.turns.len() {
-            conv.offer_picks.1.len().min(count - 1)
-        } else {
-            0
+        let (at, picked) = self.conv_at(side).answering();
+        let at = at.min(count - 1);
+        let current = &offer.questions[at];
+        let told = match count {
+            1 => "Pick an answer".to_string(),
+            _ => format!("Question {} of {count}", at + 1),
         };
-        let current = &offer.questions[step];
-        let short = current
-            .choices
-            .iter()
-            .all(|said| crate::chat::model::option_parts(said).0.chars().count() < 56);
-        let list = match short {
-            true => h_flex().flex_wrap().gap(px(8.)),
-            false => v_flex().gap(px(6.)),
+        let quiet = |id: &'static str, label: &'static str| {
+            Button::new((id, side))
+                .ghost()
+                .xsmall()
+                .label(label)
+                .text_color(ink.mute)
         };
-        let options = list.children(current.choices.iter().enumerate().map(|(i, raw)| {
-            let (clean, recommended) = crate::chat::model::option_parts(raw);
-            let label = clean.to_string();
-            let send = clean.to_string();
+        let rows = current.choices.iter().enumerate().map(|(i, raw)| {
+            let (label, recommended) = crate::chat::model::option_parts(raw);
+            let label = label.to_string();
+            let choice = label.clone();
+            let on = picked == Some(label.as_str());
             h_flex()
-                .id(("choice", (side * 100 + step * 10 + i)))
-                .when(!short, |s| s.w_full().items_start())
-                .min_h(ink.row(32.))
-                .px(px(12.))
-                .py(px(if short { 6. } else { 8. }))
-                .gap(px(10.))
+                .id(SharedString::from(format!("choice-{side}-{at}-{i}")))
+                .w_full()
+                .items_start()
+                .min_h(ink.row(34.))
+                .px(px(10.))
+                .py(px(7.))
+                .gap(px(8.))
                 .rounded(ink.round)
-                .border(ink.edge)
-                .border_color(ink.line)
                 .cursor_pointer()
-                .bg(ink.frame)
-                .hover(|s| s.bg(ink.hover))
+                .bg(if on { ink.pick } else { ink.frame })
+                .when(!on, |s| s.hover(|s| s.bg(ink.hover)))
+                .text_size(ink.size(14.))
+                .line_height(ink.size(20.))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.pick_offer(side, count, &send, window, cx)
+                    this.pick_answer(side, &choice, window, cx)
                 }))
-                .when(!short, |s| {
-                    s.child(
-                        div()
-                            .flex_none()
-                            .text_size(ink.size(12.5))
-                            .line_height(ink.size(20.))
-                            .text_color(ink.mute)
-                            .child(format!("{}.", i + 1)),
-                    )
-                })
                 .child(
                     div()
-                        .when(!short, |s| s.flex_1())
-                        .min_w_0()
-                        .text_size(ink.size(13.5))
-                        .line_height(ink.size(20.))
-                        .text_color(ink.text)
-                        .child(label),
+                        .flex_none()
+                        .w(ink.size(16.))
+                        .text_color(ink.mute)
+                        .child((i + 1).to_string()),
                 )
+                .child(div().flex_1().min_w_0().text_color(ink.text).child(label))
                 .when(recommended, |s| {
                     s.child(
                         div()
                             .flex_none()
-                            .text_size(ink.size(12.))
-                            .line_height(ink.size(20.))
+                            .text_size(ink.size(12.5))
                             .text_color(ink.mute)
                             .child("Recommended"),
                     )
                 })
-        }));
-        if count == 1 {
-            return Some(options);
-        }
+                .when(on, |s| {
+                    s.child(
+                        h_flex()
+                            .flex_none()
+                            .h(ink.size(20.))
+                            .child(Icon::new(GIcon::Check).size(px(14.)).text_color(ink.text)),
+                    )
+                })
+        });
+        let rows = v_flex()
+            .id(SharedString::from(format!("choices-{side}-{at}")))
+            .w_full()
+            .gap(px(3.))
+            .max_h(px((self.tall * 0.4).max(160.)))
+            .overflow_y_scroll()
+            .children(rows);
         Some(
             v_flex()
                 .w_full()
-                .border(ink.edge)
+                .px(px(16.))
+                .pt(px(10.))
+                .pb(px(14.))
+                .gap(px(8.))
+                .border_b_1()
                 .border_color(ink.line)
-                .rounded(ink.round)
-                .bg(ink.code)
-                .p(px(14.))
-                .gap(px(10.))
                 .child(
                     h_flex()
-                        .h(ink.size(20.))
-                        .justify_between()
-                        .text_size(ink.size(12.5))
-                        .text_color(ink.mute)
-                        .child(format!("Question {} of {count}", step + 1))
-                        .when(step > 0, |s| {
-                            s.child(
-                                Button::new(("offer-back", side))
-                                    .ghost()
-                                    .xsmall()
-                                    .label("Back")
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.offer_back(side, cx)
-                                        }),
-                                    ),
-                            )
-                        }),
+                        .min_h(ink.row(24.))
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(ink.size(12.5))
+                                .text_color(ink.mute)
+                                .child(told),
+                        )
+                        .when(at > 0, |s| {
+                            s.child(quiet("answer-back", "Back").on_click(cx.listener(
+                                move |this, _, window, cx| this.answer_back(side, window, cx),
+                            )))
+                        })
+                        .when(count > 1, |s| {
+                            s.child(quiet("answer-skip", "Skip").on_click(cx.listener(
+                                move |this, _, window, cx| this.skip_answer(side, window, cx),
+                            )))
+                        })
+                        .child(
+                            Button::new(("answer-close", side))
+                                .ghost()
+                                .xsmall()
+                                .icon(Icon::new(GIcon::Close).text_color(ink.mute))
+                                .tooltip("Close and write a normal message")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.close_answers(side, window, cx)
+                                })),
+                        ),
                 )
-                .child(
-                    div()
-                        .text_size(ink.size(15.))
-                        .line_height(ink.size(22.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(ink.text)
-                        .child(current.prompt.clone()),
-                )
-                .child(options),
+                .when(count > 1, |s| {
+                    s.child(
+                        div()
+                            .text_size(ink.size(15.))
+                            .line_height(ink.size(22.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(ink.text)
+                            .child(current.prompt.clone()),
+                    )
+                })
+                .child(rows),
         )
     }
 
