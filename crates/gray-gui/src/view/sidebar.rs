@@ -595,6 +595,7 @@ impl Gray {
             conv.and_then(|c| c.turns.last())
                 .map(|t| t.headline())
                 .filter(|s| !s.is_empty())
+                .or_else(|| Some("Working".into()))
         } else if running_far {
             self.previews
                 .get(id)
@@ -641,7 +642,7 @@ impl Gray {
             let line = div().min_w_0().truncate().child(swept(said, &ink));
             line.into_any_element()
         };
-        let mut when = match (busy, live_act.clone()) {
+        let when = match (busy, live_act.clone()) {
             (Some(said), _) => Some(shining(said)),
             (None, Some(said)) => Some(shining(said)),
             (None, None) => when.map(|when| {
@@ -654,12 +655,6 @@ impl Gray {
                     .into_any_element()
             }),
         };
-        let brief = match (asked, live) {
-            _ if whole => None,
-            (Some(said), _) => Some(div().min_w_0().truncate().child(said).into_any_element()),
-            (None, true) => when.take(),
-            (None, false) => None,
-        };
         let (model, from) = conv
             .filter(|c| !c.model.is_empty())
             .map_or((&*session.model, ""), |c| (&*c.model, &*c.provider));
@@ -671,23 +666,20 @@ impl Gray {
             }
         });
         let place = match model.is_empty() {
-            true if live => div(),
             true => div().min_w_0().truncate().children(folder),
-            false if live => {
-                let name = self.model_called(model, from);
-                let logo = brands::logo(brands::serving(model, &name, from), 12., &ink);
-                div().flex_none().opacity(0.7).child(logo)
-            }
             false => {
                 let name = self.model_called(model, from);
                 let logo = brands::logo(brands::serving(model, &name, from), 12., &ink);
                 h_flex()
-                    .flex_1()
+                    .map(|s| match live {
+                        true => s.flex_none().max_w(relative(0.55)),
+                        false => s.flex_1(),
+                    })
                     .min_w_0()
                     .gap(px(5.))
                     .child(div().flex_none().opacity(0.7).child(logo))
                     .child(div().min_w_0().truncate().child(name))
-                    .children(folder.map(|folder| {
+                    .children(folder.filter(|_| !live).map(|folder| {
                         whole_only(ink.size(18.))
                             .flex_1()
                             .child(div().flex_none().pl(px(5.)).child(folder))
@@ -856,24 +848,25 @@ impl Gray {
                     }))
                     .when(naming.is_none(), |s| s.child(dots)),
             )
-            .children(brief.map(|said| {
+            .children(asked.filter(|_| !whole).map(|said| {
                 div()
                     .w_full()
                     .min_w_0()
-                    .overflow_hidden()
+                    .truncate()
                     .text_size(ink.size(12.))
                     .text_color(ink.mute)
                     .child(said)
             }))
-            .when(whole, |s| {
+            .when(whole || live, |s| {
                 s.child(
                     h_flex()
                         .w_full()
                         .justify_between()
-                        .gap(px(8.))
+                        .gap(px(if live { 5. } else { 8. }))
                         .text_size(ink.size(12.))
                         .text_color(ink.mute)
-                        .child(place)
+                        .when(!live || !model.is_empty(), |s| s.child(place))
+                        .when(live && !model.is_empty(), |s| s.child("·"))
                         .children(when.map(|when| {
                             div()
                                 .map(|s| match live {
