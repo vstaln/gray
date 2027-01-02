@@ -327,6 +327,14 @@ const fn fixed(id: &'static str, title: &'static str) -> Part {
     }
 }
 
+const fn tab(id: &'static str, title: &'static str, show: &'static str) -> Part {
+    Part {
+        id,
+        title,
+        switch: Some(["show", show]),
+    }
+}
+
 pub const GAP: &str = "gap";
 
 pub const MESSAGE_BOX: [Part; 8] = [
@@ -353,10 +361,10 @@ pub const AROUND: [Part; 5] = [
 ];
 
 pub const PANE: [Part; 6] = [
-    fixed("changes", "Changes"),
-    fixed("live", "Live"),
+    tab("changes", "Changes", "changes_tab"),
+    tab("live", "Live", "live_tab"),
     fixed("file", "File"),
-    fixed("browser", "Browser"),
+    tab("browser", "Browser", "browser_tab"),
     fixed("jobs", "Background"),
     fixed("widget", "Plugin widget"),
 ];
@@ -645,7 +653,7 @@ impl Prefs {
     }
 
     pub fn follows(&self) -> bool {
-        self.flag(&["pane", "follow"], true)
+        self.flag(&["pane", "follow"], true) && self.shows("live_tab")
     }
 
     pub fn pane_right(&self) -> bool {

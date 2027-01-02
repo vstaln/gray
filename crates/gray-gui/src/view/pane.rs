@@ -1,6 +1,68 @@
 use super::*;
 
 impl Gray {
+    pub fn first_tab(&self) -> Act {
+        let added = self.parts("pane");
+        let shown = |tab: String| match tab.as_str() {
+            _ if added.iter().any(|p| p.id == tab) => Some(Act::PagePane(tab)),
+            _ if !self.prefs.shows(&format!("{tab}_tab")) => None,
+            "changes" => Some(Act::Pane("changes")),
+            "live" => Some(Act::Pane("live")),
+            "browser" => Some(Act::Pane("browser")),
+            _ => None,
+        };
+        let mut tabs = self.prefs.order("pane", &TABS).into_iter();
+        tabs.find_map(shown).unwrap_or(Act::Pane("changes"))
+    }
+
+    pub fn pick_tab(&mut self, key: String, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let open = match self.pane_view.pane {
+            Some("plugin") => self.pages.pane.clone(),
+            Some(tab) => Some(format!("{tab}_tab")),
+            None => None,
+        };
+        self.act(Act::Shown(key.clone(), on), window, cx);
+        if !on && open == Some(key) {
+            match self.first_tab() {
+                Act::Pane(tab) if self.pane_view.pane == Some(tab) => {}
+                next => self.act(next, window, cx),
+            }
+        }
+    }
+
+    fn tabs_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let ink = ink(cx);
+        let me = cx.weak_entity();
+        let added = crate::extend::pages::added("pane");
+        let named = |id: String| {
+            let part = TABS.iter().find(|p| p.id == id);
+            let (key, title) = match part {
+                Some(part) => (part.switch?[1].to_string(), part.title.to_string()),
+                None => added.iter().find(|a| a.0 == id).cloned()?,
+            };
+            let on = self.prefs.shows(&key);
+            Some((key, title, on))
+        };
+        let order = self.prefs.order("pane", &TABS).into_iter();
+        let mut tabs: Vec<_> = order.filter_map(named).collect();
+        tabs.push(("split".into(), "Chat".into(), self.prefs.shows("split")));
+        Button::new("pane-tabs-pick")
+            .ghost()
+            .flex_none()
+            .size(px(22.))
+            .p_0()
+            .child(Self::dots(&ink))
+            .tooltip("Choose tabs")
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let menu = tabs.iter().fold(menu, |menu, (key, title, on)| {
+                    let act = Act::PickTab(key.clone(), !on);
+                    menu.item(choice(&me, title.clone(), act).checked(*on))
+                });
+                menu.separator()
+                    .item(choice(&me, "Arrange", Act::Tab(app::Tab::Layout)))
+            })
+    }
+
     pub fn pane(
         &mut self,
         id: &'static str,
@@ -199,6 +261,9 @@ impl Gray {
             .overflow_x_scroll();
         let added = self.parts("pane");
         for tab in self.prefs.order("pane", &TABS) {
+            if id != tab && !self.prefs.shows(&format!("{tab}_tab")) {
+                continue;
+            }
             let (own, label) = match tab.as_str() {
                 "changes" => ("changes", "Changes"),
                 "live" => ("live", "Live"),
@@ -225,7 +290,13 @@ impl Gray {
         }
         let title = h_flex()
             .gap(px(12.))
-            .child(tabs)
+            .child(
+                h_flex()
+                    .min_w_0()
+                    .gap(px(2.))
+                    .child(tabs)
+                    .child(self.tabs_menu(cx)),
+            )
             .child(title.flex_1().min_w_0().overflow_hidden());
         v_flex()
             .size_full()

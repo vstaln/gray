@@ -88,6 +88,7 @@ pub enum Act {
     Fallback(Fallback),
     Set(Vec<&'static str>, Option<Value>),
     Shown(String, bool),
+    PickTab(String, bool),
     Job(String, usize, Option<String>),
     PagePane(String),
     PageJump(usize),
@@ -440,6 +441,7 @@ impl Gray {
             }
             Act::PageJump(n) => self.page_jump(n, cx),
             Act::Job(id, side, text) => self.start_job(&id, side, text, window, cx),
+            Act::PickTab(key, on) => self.pick_tab(key, on, window, cx),
             Act::Shown(id, on) => {
                 let off = (!on).then(|| json!(false));
                 self.save(&["show", &id], off, window, cx)

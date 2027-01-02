@@ -216,6 +216,7 @@ each one.
 | `new_tab`, `zen` | the buttons at the end of the tabs |
 | `panel` | the button at the far right that opens the side panel |
 | `split` | the Chat tab in the side panel, which opens a second chat beside the first |
+| `changes_tab`, `live_tab`, `browser_tab` | those tabs of the side panel; each still opens from its command. Without the Live tab, the panel does not open by itself when Gray writes code |
 | `changed_lines` | the count of added and removed lines on the button that opens the side panel |
 | `bookmark` | the star under a reply |
 | `answer_buttons` | the answer buttons under a reply that offers choices; off shows the choices as a list in the reply |
@@ -252,7 +253,8 @@ a part, use `show`.
 What plugins add has its own lists: `order.sidebar`, `order.welcome`,
 `order.reply`, `order.message` and `order.command` hold ids like
 `plugin.voice.dictate`. `order.pane` holds those together with the tabs
-`changes`, `live`, `file`, `browser`, `jobs` and `widget`. `"show": {"plugin.voice.dictate": false}`
+`changes`, `live`, `file`, `browser`, `jobs` and `widget`, and its button opens
+the first one. `"show": {"plugin.voice.dictate": false}`
 hides one.
 
 ### Colors
