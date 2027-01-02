@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+import json, subprocess, sys
+
+MANIFEST = {
+    "name": "subchats", "display_name": "Subchat tree", "version": "0.1.0",
+    "description": "See a chat's subagents under it in the list",
+    "protocol": "1.0", "tools": [], "commands": [], "hooks": [], "capabilities": [],
+    "pages": [{"id": "tree", "title": "Subchat tree", "icon": "subagents",
+               "description": "See a chat's subagents under it in the list",
+               "place": "chats", "argv": ["page"]}],
+}
+MOST = 5
+BROKEN = ("failed", "stalled", "timeout", "lost")
+
+
+def page():
+    said = subprocess.run(["gray", "subagents", "entries", "--all"], timeout=15,
+                          capture_output=True, text=True)
+    if said.returncode:
+        sys.exit(said.stderr)
+    rows = {}
+    for run in json.loads(said.stdout)["entries"]:
+        under = rows.setdefault(run["owner"], [])
+        if run["owner"] and len(under) < MOST:
+            row = {"title": run["name"], "subagent": run["target"],
+                   "session": run["session"], "working": run["running"]}
+            under.append(row | ({"tone": "warn"} if run["status"] in BROKEN else {}))
+    return {"version": 1, "rows": rows}
+
+
+def serve():
+    for line in sys.stdin:
+        ask = json.loads(line)
+        if ask.get("method") == "plugin/shutdown":
+            break
+        if "id" in ask:
+            known = ask["method"] == "plugin/manifest"
+            answer = {"result": MANIFEST} if known else {
+                "error": {"code": -32601, "message": "unknown method"}}
+            print(json.dumps({"id": ask["id"], **answer}), flush=True)
+
+
+match sys.argv[1:]:
+    case ["manifest"]:
+        print(json.dumps(MANIFEST))
+    case ["page"]:
+        print(json.dumps(page()))
+    case _:
+        serve()
