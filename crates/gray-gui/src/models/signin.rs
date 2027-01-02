@@ -64,7 +64,7 @@ impl Install {
     }
 }
 
-const INSTALLS: [Install; 6] = [
+const INSTALLS: [Install; 5] = [
     Install {
         tool: "claude",
         name: "Claude Code",
@@ -82,15 +82,6 @@ const INSTALLS: [Install; 6] = [
         unix: "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
         windows: "powershell -ExecutionPolicy ByPass -c \"irm https://chatgpt.com/codex/install.ps1 | iex\"",
         page: "https://learn.chatgpt.com/docs/codex/cli",
-    },
-    Install {
-        tool: "cursor-agent",
-        name: "Cursor CLI",
-        vendor: "Cursor",
-        keys: &["cursor-agent", "cursor"],
-        unix: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
-        windows: "irm https://x.ai/cli/unified/install.ps1 | iex",
-        page: "https://cursor.com/cli",
     },
     Install {
         tool: "agy",
@@ -112,9 +103,9 @@ const INSTALLS: [Install; 6] = [
     },
     Install {
         tool: "grok",
-        name: "Grok CLI",
+        name: "Grok Build",
         vendor: "xAI",
-        keys: &["grok"],
+        keys: &["grok", "cursor"],
         unix: "curl -fsSL https://x.ai/cli/unified/install.sh | bash",
         windows: "irm https://x.ai/cli/unified/install.ps1 | iex",
         page: "https://docs.grok.com/build/overview",
@@ -123,7 +114,7 @@ const INSTALLS: [Install; 6] = [
 
 fn tool_names(tool: &str) -> Vec<&str> {
     match tool {
-        "cursor-agent" => vec!["cursor-agent", "agent"],
+        "grok" => vec!["grok", "cursor-agent"],
         other => vec![other],
     }
 }

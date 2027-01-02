@@ -20,6 +20,7 @@
 ### Changed
 - **Step labels in the desktop app stay up for at least a second,** so you can read what an agent does. Steps that are over sooner are skipped, and `Thinking` appears only when the thinking lasts.
 - `/reload` also reloads plugins.
+- **Cursor and Grok are one entry, Grok Build,** the name Cursor took in November. It uses your Grok or Cursor plan and shows how much of the limit is left.
 - **The slash menu in the desktop app opens short:** four commands from plugins and four of Gray's own, the ones you run most first, and a row for all of them. Typing still searches every command.
 
 ### Fixed

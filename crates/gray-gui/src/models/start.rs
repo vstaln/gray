@@ -15,13 +15,12 @@ use crate::models::connect::OFFERS;
 use crate::system::engine::query;
 use crate::view::spinner;
 
-const PLANS: [(&str, &str); 6] = [
+const PLANS: [(&str, &str); 5] = [
     ("claude", "Claude"),
     ("codex", "ChatGPT"),
-    ("cursor", "Cursor"),
+    ("cursor", "Grok Build"),
     ("antigravity", "Antigravity"),
     ("devin", "Devin"),
-    ("grok", "Grok"),
 ];
 
 fn from(id: &str, name: &str) -> bool {
@@ -95,7 +94,6 @@ impl Gray {
         match name {
             "claude" => "claude",
             "codex" => "codex",
-            "cursor" => "cursor-agent",
             "antigravity" => "agy",
             "devin" => "devin",
             _ => "grok",
