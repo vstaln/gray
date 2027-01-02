@@ -29,7 +29,8 @@ Read a file before changing it, change only the keys you need and keep the rest.
 | the sidebar or the side panel on the other side, other sidebar entries | `sidebar` and `pane` in `settings.json` |
 | a new sidebar page or section, a tab in the side panel, something under an empty chat or a reply, a section in Settings, a strip above the message box | a plugin: `pages` in its manifest, with a `place` |
 | a button in the message box, an entry in a message's menu or the palette, a setting | a plugin: `composer_actions` and `settings` in its manifest |
-| anything else in the window: a new kind of control, another message layout, moving the tabs | not possible from files or plugins; it means changing Gray's source, which is Rust with GPUI |
+| a completely custom web, React, Vite, or 3D Three.js/WebGPU interface running alongside Gray | `gray serve web` (or **Settings -> General -> Custom frontend** in the app); see `docs/custom-frontends.md` |
+| anything else in the native GPUI window: a new kind of control, another message layout, moving the tabs | not possible from files or plugins; it means changing Gray's source, which is Rust with GPUI |
 
 The window is not a web page, so there is no CSS, HTML or JavaScript to add. A
 plugin page is drawn by Gray from JSON made of sections, rows, buttons,

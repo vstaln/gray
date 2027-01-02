@@ -63,7 +63,7 @@ const fn command(
 
 pub const DENSITIES: [(&str, f32); 3] = [("Compact", 0.75), ("Normal", 1.), ("Roomy", 1.3)];
 
-pub const COMMANDS: [Command; 53] = [
+pub const COMMANDS: [Command; 55] = [
     command("main", "Open General chat", "", GIcon::Message),
     command("inbox", "Open Activity", "secondary-i", GIcon::Inbox),
     command("search", "Search", "secondary-k", GIcon::Search),
@@ -155,6 +155,13 @@ pub const COMMANDS: [Command; 53] = [
     command("full-screen", "Full screen", "f11", GIcon::Expand),
     command("zen", "Zen mode", "secondary-shift-z", GIcon::Zen),
     command("update", "Update Gray", "", GIcon::ArrowDown),
+    command("custom-frontend", "Use custom frontend…", "", GIcon::Globe),
+    command(
+        "open-custom-frontend",
+        "Open custom frontend",
+        "",
+        GIcon::Globe,
+    ),
     command("restart", "Restart Gray", "", GIcon::Refresh),
     command("quit", "Quit", "secondary-q", GIcon::Close),
 ];
@@ -803,6 +810,15 @@ impl Prefs {
 
     pub fn links_here(&self) -> bool {
         self.word(&["links"], &["gray", "browser"]) == "gray" && plugins::owned(Owner::Browser)
+    }
+
+    pub fn custom_frontend(&self) -> Option<String> {
+        self.own
+            .get("custom_frontend")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
     }
 
     pub fn limits_shown(&self) -> bool {

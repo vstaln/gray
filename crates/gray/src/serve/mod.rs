@@ -2,6 +2,8 @@ mod attach;
 mod chat;
 mod deeds;
 mod look;
+mod web;
+mod ws;
 
 use std::collections::{HashMap, VecDeque};
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
@@ -29,11 +31,14 @@ const REMEMBERED: usize = 4096;
 pub enum ServeCmd {
     #[command(about = "Connect stdin and stdout to the server, starting it when needed")]
     Attach,
+    #[command(about = "Expose Gray over local HTTP and WebSocket for a custom frontend")]
+    Web(web::WebArgs),
 }
 
 pub async fn run_cli(cmd: Option<&ServeCmd>) -> anyhow::Result<()> {
     match cmd {
         Some(ServeCmd::Attach) => tokio::task::spawn_blocking(attach::run).await?,
+        Some(ServeCmd::Web(args)) => web::run(args.clone()).await,
         None => serve().await,
     }
 }

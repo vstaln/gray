@@ -885,7 +885,7 @@ pub enum Commands {
     },
 
     #[cfg(unix)]
-    #[command(about = "Run chats on this machine for a Gray window on another one, over SSH")]
+    #[command(about = "Run chats on this machine for another Gray window or a custom frontend")]
     Serve {
         #[command(subcommand)]
         cmd: Option<serve::ServeCmd>,
