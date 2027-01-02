@@ -88,6 +88,58 @@ impl Gray {
         out
     }
 
+    pub fn chat_rows(&self, session: &str) -> Vec<Value> {
+        if self.conv_at(0).session.as_deref() != Some(session) {
+            return Vec::new();
+        }
+        let pages = self.chat_pages().into_iter();
+        let rows = pages.filter_map(|(_, said)| said["rows"][session].as_array());
+        rows.flatten().cloned().collect()
+    }
+
+    pub fn under_row(&self, ix: usize, said: &Value, cx: &mut Context<Self>) -> AnyElement {
+        let ink = ink(cx);
+        let ring = cx.theme().ring;
+        let text = |key: &str| said[key].as_str().map(String::from);
+        let session = text("session");
+        let open = session
+            .as_deref()
+            .is_some_and(|id| self.session_side(id).is_some());
+        let act = match text("subagent") {
+            Some(run) => Some(Act::Subagent(run)),
+            None => session.map(Act::Open),
+        };
+        let works = said["working"] == true;
+        let color = match said["tone"].as_str() {
+            _ if works => ink.mute,
+            Some("warn") => ink.warn,
+            _ => ink.text,
+        };
+        let title = div().flex_1().min_w_0().truncate().text_color(color);
+        let row = h_flex()
+            .id(("under", ix))
+            .h(ink.row(28.))
+            .pl(px(27.))
+            .pr(px(9.))
+            .rounded(ink.round)
+            .border_1()
+            .border_color(transparent_black())
+            .text_size(ink.size(13.))
+            .when(open, |s| s.bg(ink.hover))
+            .child(title.child(text("title").unwrap_or_default()))
+            .when(works, |s| s.child(spinner(ink.mute)))
+            .when_some(act, |s, act| {
+                s.tab_index(0)
+                    .cursor_pointer()
+                    .hover(|s| s.bg(ink.hover))
+                    .focus_visible(|s| s.border_color(ring))
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.act(act.clone(), window, cx)),
+                    )
+            });
+        div().w_full().px(px(8.)).child(row).into_any_element()
+    }
+
     pub fn shelf_row(&self, shelf: &Shelf, cx: &mut Context<Self>) -> AnyElement {
         let ink = ink(cx);
         let ring = cx.theme().ring;

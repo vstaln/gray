@@ -1211,6 +1211,8 @@ impl Gray {
                 last = Some(label);
             }
             side.push(Side::Session(i));
+            let under = self.chat_rows(&self.sessions[i].id);
+            side.extend(under.into_iter().map(Side::Under));
         }
         for shelf in self.chat_shelves() {
             let open = self.shelf_open(&shelf);

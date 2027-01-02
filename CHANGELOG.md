@@ -8,7 +8,7 @@
 - **Choose the tabs of the side panel** in the desktop app, from the menu beside them: Changes, Live, Browser, Chat and the ones from plugins. The side panel opens on the first one.
 - **Pictures an agent looks at no longer fill the chat** in the desktop app. They stand large under the step while the agent looks at them, then shrink to the end of its line, where a click opens them. They stay there when the turn folds.
 - **Plugins can draw live pages in the desktop app:** games, maps and instruments that move and take the mouse and keyboard. `docs/plugins.md` shows how.
-- **Plugins can add to the chat list in the desktop app:** buttons on a chat, folded groups under the list, and archiving the chats in one with an undo.
+- **Plugins can add to the chat list in the desktop app:** buttons on a chat, folded groups under the list, rows under the open chat, and archiving the chats in a group with an undo.
 - **`gray plugin docs` prints how to write a plugin,** so an agent can look it up offline.
 - **A usage tab, as an optional plugin:** plan limits, how full the chat is, memory and disk in the desktop app's side panel. Install it from `examples/plugins/usage`.
 - **Settle, as an optional plugin:** put finished chats aside with one click and archive them together. Install it from `examples/plugins/settle`.

@@ -434,6 +434,11 @@ A chat in a group leaves the list for a folded row under it, and shows that
 group's `buttons`. `archive` archives those chats and offers to undo it. Chats
 that are pinned, running or waiting for an answer stay where they are.
 
+`"rows": {"a-chat-id": [{"title": "read-the-docs", "working": true, "session":
+"another-id"}]}` shows rows under a chat while it is open. A click opens
+`session`, or the run named by `subagent` beside the chat. `"tone": "warn"` colors
+a row.
+
 `"message": 3` on a row or an action jumps to your third message in the chat.
 
 A `composer_actions` entry can have a `place` too. `"message"` puts it in the

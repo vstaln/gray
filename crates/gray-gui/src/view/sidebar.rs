@@ -299,6 +299,7 @@ impl Gray {
         match self.side.get(ix) {
             Some(Side::Session(i)) => self.session_row(*i, cx).into_any_element(),
             Some(Side::Shelf(shelf)) => self.shelf_row(shelf, cx),
+            Some(Side::Under(said)) => self.under_row(ix, said, cx),
             Some(Side::Label(label)) => {
                 let ink = ink(cx);
                 div()
@@ -582,7 +583,8 @@ impl Gray {
         let busy = conv
             .is_none_or(|c| c.ask.is_none())
             .then(|| self.busy_subagents(id))
-            .flatten();
+            .flatten()
+            .filter(|_| self.chat_rows(id).is_empty());
         let live = busy.is_some() || live_act.is_some();
         let mark = self.mark(id, &ink);
         let aside = (!whole && naming.is_none() && mark.is_none()).then(|| {
