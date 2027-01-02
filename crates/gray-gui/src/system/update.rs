@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::SystemTime;
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::system::engine;
 
@@ -89,10 +89,46 @@ pub fn check_background() {
     }
 }
 
+pub fn gui_stamp() -> Stamp {
+    stamp(crate::program().cloned())
+}
+
+pub fn can_launch() -> bool {
+    let Some(path) = crate::program() else {
+        return false;
+    };
+    let Ok(mut child) = crate::command(path)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return status.success()
+                    && child
+                        .wait_with_output()
+                        .is_ok_and(|out| out.stdout.starts_with(b"Gray "));
+            }
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
+    }
+}
+
 pub fn programs() -> Stamps {
     Stamps {
         cli: stamp(find_binary(&engine::binary())),
-        gui: stamp(crate::program().cloned()),
+        gui: gui_stamp(),
     }
 }
 
