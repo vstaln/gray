@@ -187,6 +187,11 @@ impl Turn {
         });
         let Some(tool) = tool else { return };
         let so_far = text_of(row, "args_so_far");
+        if tool.name == "invoke_subagent" {
+            tool.draft = true;
+            tool.args = serde_json::from_str(&so_far).unwrap_or_default();
+            return;
+        }
         let written = [
             "command",
             "CommandLine",
@@ -244,6 +249,20 @@ impl Turn {
                 .filter_map(|l| l.as_str().map(str::to_string))
                 .collect();
         }
+    }
+
+    pub fn invoked_subagents(&self) -> impl Iterator<Item = &Tool> {
+        self.items
+            .iter()
+            .rev()
+            .filter_map(|item| match &item.kind {
+                Kind::Tool(tool) if !tool.failed && !tool.stopped() => Some(tool),
+                _ => None,
+            })
+            .take_while(|tool| {
+                !(tool.done && tool.name == "manage_subagents" && tool.args["Action"] == "kill_all")
+            })
+            .filter(|tool| tool.name == "invoke_subagent" && tool.args.is_object())
     }
 
     pub fn busy(&self) -> impl Iterator<Item = &Tool> {
