@@ -33,6 +33,7 @@ pub use manage::{
     list_rows, remove_managed, set_managed_enabled, set_managed_global, toggle_managed,
     update_managed,
 };
+pub(crate) use native::refresh_manifest;
 pub use native::register_native;
 use native::{adopt_cli, register_native_gated};
 pub use parts::{PartInfo, part_count, parts_of, print_parts};

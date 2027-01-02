@@ -23,6 +23,33 @@ async fn cli_manifest(binary: &Path) -> anyhow::Result<Option<Value>> {
     }
 }
 
+pub(crate) fn refresh_manifest(home: &Path, name: &str) {
+    let argv = load_lock(home)
+        .ok()
+        .and_then(|lock| lock.plugins.get(name)?.cli_argv.clone());
+    let Some(binary) = argv.and_then(|argv| argv.into_iter().next()) else {
+        return;
+    };
+    let manifest = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?
+            .block_on(cli_manifest(Path::new(&binary)))
+            .ok()?
+    })
+    .join()
+    .ok()
+    .flatten();
+    let Some(manifest) = manifest.filter(|m| m["name"] == name) else {
+        return;
+    };
+    let path = gray_plugin::lazy::manifest_path(&home.join("plugins"), name);
+    if let Err(e) = gray_plugin::lazy::persist_manifest(&path, &manifest) {
+        log::debug!("could not refresh the manifest of {name:?}: {e}");
+    }
+}
+
 pub async fn register_native(
     home: &Path,
     expected: Option<&str>,
