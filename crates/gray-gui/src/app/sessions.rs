@@ -18,6 +18,7 @@ enum Standing {
     Asks,
     Runs,
     Done,
+    Cut,
     Rests,
 }
 
@@ -1156,7 +1157,8 @@ impl Gray {
             .collect()
     }
 
-    fn standing(&self, session: &str) -> Standing {
+    fn standing(&self, listed: &Session) -> Standing {
+        let session = listed.id.as_str();
         let conv = self.of_session(session);
         let open = || self.conv_at(0).session.as_deref() == Some(session);
         if conv.is_some_and(|c| c.ask.is_some()) {
@@ -1167,9 +1169,23 @@ impl Gray {
             || self.sidebar_view.opened.as_deref() == Some(session) && open()
         {
             Standing::Done
+        } else if listed.cut && matches!(model::day(listed.at), "Today" | "Yesterday") {
+            Standing::Cut
         } else {
             Standing::Rests
         }
+    }
+
+    pub fn under_unfinished(&self, session: &Session) -> bool {
+        self.prefs.group() == "status"
+            && !self.sidebar_view.show_archived
+            && !self.sidebar_view.show_snoozed
+            && !self.sidebar_view.pinned.contains(&session.id)
+            && self.standing(session) == Standing::Cut
+            && !self.chat_shelves().iter().any(|shelf| {
+                let mut chats = shelf.chats.iter();
+                chats.any(|i| self.sessions[*i].id == session.id)
+            })
     }
 
     pub fn in_list(&self, i: usize) -> bool {
@@ -1191,7 +1207,7 @@ impl Gray {
         if self.sidebar_view.show_snoozed {
             rest.sort_by_key(|i| self.snoozed.get(&self.sessions[*i].id).map(|n| n.until));
         } else if self.prefs.group() == "status" && !self.sidebar_view.show_archived {
-            rest.sort_by_cached_key(|i| self.standing(&self.sessions[*i].id));
+            rest.sort_by_cached_key(|i| self.standing(&self.sessions[*i]));
         } else if self.prefs.group() == "project" {
             let first: HashMap<PathBuf, usize> = rest
                 .iter()
@@ -1222,7 +1238,7 @@ impl Gray {
             } else {
                 let standing = match group {
                     "status" if !self.sidebar_view.show_archived => {
-                        self.standing(&self.sessions[i].id)
+                        self.standing(&self.sessions[i])
                     }
                     _ => Standing::Rests,
                 };
@@ -1230,6 +1246,7 @@ impl Gray {
                     _ if standing == Standing::Asks => "Needs you".into(),
                     _ if standing == Standing::Runs => "Running".into(),
                     _ if standing == Standing::Done => "Done".into(),
+                    _ if standing == Standing::Cut => "Unfinished".into(),
                     "project" => folder_name(&self.sessions[i].cwd),
                     "none" => "Chats".into(),
                     _ => day(self.sessions[i].at).to_string(),

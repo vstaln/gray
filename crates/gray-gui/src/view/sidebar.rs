@@ -588,7 +588,7 @@ impl Gray {
         } else {
             Some(ago(session.at))
         };
-        let cut = self.cut(session);
+        let cut = self.cut(session) && !self.under_unfinished(session);
         let busy = conv
             .is_none_or(|c| c.ask.is_none())
             .then(|| self.busy_subagents(id))
