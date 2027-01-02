@@ -997,6 +997,16 @@ impl Conv {
         self.worked = true;
         if let Some(turn) = self.turns.last_mut().filter(|t| t.running && !t.confirmed) {
             turn.confirmed = true;
+            if row["req"].is_null()
+                && let Some(Kind::User { text, files }) = turn.items.first().map(|i| &i.kind)
+            {
+                let mut prompt = Prompt::new(text.clone(), files.clone());
+                prompt.sent = true;
+                let asked = self.pending.iter().find(|(_, kind)| **kind == "prompt");
+                prompt.req = asked.map(|(id, _)| *id);
+                turn.items.remove(0);
+                self.queued.insert(0, prompt);
+            }
             turn.heard = model::now();
             return;
         }
