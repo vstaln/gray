@@ -16,7 +16,10 @@ static BEGAN: LazyLock<Instant> = LazyLock::new(Instant::now);
 static STILL: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
-struct Beats(HashSet<EntityId>);
+struct Beats {
+    due: HashSet<EntityId>,
+    second: u64,
+}
 
 impl Global for Beats {}
 
@@ -33,24 +36,46 @@ pub fn until_next(gap: Duration) -> Duration {
     Duration::from_nanos(gap - BEGAN.elapsed().as_nanos() as u64 % gap)
 }
 
-pub fn beating() -> impl IntoElement {
-    canvas(|_, window, cx| beat(window, cx), |_, _, _, _| {})
-        .absolute()
-        .size_0()
+pub fn alive(
+    child: impl IntoElement,
+    live: impl FnOnce(Bounds<ScaledPixels>) -> Live + 'static,
+) -> Div {
+    div()
+        .relative()
+        .child(
+            canvas(
+                |_, window, cx| beat(window, cx),
+                move |bounds, _, window, _| {
+                    window.set_live(Some(live(bounds.scale(window.scale_factor()))))
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(child)
+        .child(
+            canvas(|_, _, _| {}, |_, _, window, _| window.set_live(None))
+                .absolute()
+                .size_0(),
+        )
 }
 
-fn beat(window: &mut Window, cx: &mut App) {
+pub fn beat(window: &mut Window, cx: &mut App) {
     let still = cx.reduce_motion();
     STILL.store(still, Ordering::Relaxed);
-    let view = window.current_view();
-    if still || !window.is_window_active() || !cx.default_global::<Beats>().0.insert(view) {
+    let here = window.current_view();
+    let (view, inside) = crate::look::hexart::around(window, cx).unwrap_or((here, here));
+    if still || !window.is_window_active() || !cx.default_global::<Beats>().due.insert(view) {
         return;
     }
     cx.spawn(async move |cx| {
         cx.background_executor().timer(until_next(BEAT)).await;
         cx.update(|cx| {
-            cx.default_global::<Beats>().0.remove(&view);
-            cx.notify(view);
+            let second = BEGAN.elapsed().as_secs();
+            let beats = cx.default_global::<Beats>();
+            beats.due.remove(&view);
+            let turned = std::mem::replace(&mut beats.second, second) != second;
+            cx.notify(if turned { inside } else { view });
         });
     })
     .detach();

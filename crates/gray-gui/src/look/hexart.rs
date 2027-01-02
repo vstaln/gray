@@ -59,6 +59,7 @@ struct Shelves(HashMap<usize, Shelf>);
 impl Global for Shelves {}
 
 struct Screen {
+    window: Option<WindowId>,
     whole: EntityId,
     inside: EntityId,
 }
@@ -70,6 +71,7 @@ pub struct Framed<V>(Entity<V>);
 impl<V: Render> Framed<V> {
     pub fn new(inside: Entity<V>, cx: &mut Context<Self>) -> Self {
         cx.set_global(Screen {
+            window: None,
             whole: cx.entity_id(),
             inside: inside.entity_id(),
         });
@@ -78,7 +80,8 @@ impl<V: Render> Framed<V> {
 }
 
 impl<V: Render> Render for Framed<V> {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        cx.global_mut::<Screen>().window = Some(window.window_handle().window_id());
         div()
             .size_full()
             .child(
@@ -87,11 +90,25 @@ impl<V: Render> Render for Framed<V> {
                     .cached(StyleRefinement::default().size_full()),
             )
             .child(
-                canvas(|_, _, _| {}, |_, _, window, cx| keep_playing(window, cx))
-                    .absolute()
-                    .size_0(),
+                canvas(
+                    |_, _, _| {},
+                    |_, _, window, cx| {
+                        keep_playing(window, cx);
+                        if window.is_live() {
+                            crate::art::motion::beat(window, cx);
+                        }
+                    },
+                )
+                .absolute()
+                .size_0(),
             )
     }
+}
+
+pub fn around(window: &Window, cx: &App) -> Option<(EntityId, EntityId)> {
+    let screen = cx.try_global::<Screen>()?;
+    (screen.window == Some(window.window_handle().window_id()))
+        .then_some((screen.whole, screen.inside))
 }
 
 fn keep_playing(window: &Window, cx: &App) {

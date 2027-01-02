@@ -1,7 +1,8 @@
 # Usage
 
-A tab in the desktop app's side panel: how much of each plan is used and when it
-resets, how full the open chat is, and the memory and disk of the computer.
+A tab in the desktop app's side panel: how much of each plan is left and when it
+resets, how much room the open chat has, and the memory and disk of the computer.
+It looks like the limits in Settings > Accounts.
 
 It is off until you install it, from a copy of this repository:
 

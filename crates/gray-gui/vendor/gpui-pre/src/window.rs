@@ -4044,6 +4044,16 @@ impl Window {
         );
     }
 
+    #[expect(missing_docs)]
+    pub fn set_live(&mut self, live: Option<crate::Live>) {
+        self.next_frame.scene.live = live;
+    }
+
+    #[expect(missing_docs)]
+    pub fn is_live(&self) -> bool {
+        self.next_frame.scene.is_live() || self.rendered_frame.scene.is_live()
+    }
+
     pub(crate) fn paint_index(&self) -> PaintIndex {
         PaintIndex {
             scene_index: self.next_frame.scene.len(),

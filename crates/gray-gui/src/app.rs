@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::mem::discriminant;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -37,6 +38,7 @@ use crate::config::basics;
 use crate::config::prefs::{self, COMMANDS, Prefs, Shortcut, ZOOM};
 use crate::extend::leaves::Leaf;
 use crate::extend::named;
+use crate::extend::pages::chats::Shelf;
 use crate::extend::pages::{self, Pages};
 use crate::extend::plugins::{self, Field, Owner, Plugin};
 use crate::extend::views::{self, Place};
@@ -179,6 +181,8 @@ fn strings(value: &Value) -> Vec<String> {
 }
 
 pub enum Side {
+    Shelf(Shelf),
+    Under(Value),
     Label(String),
     Session(usize),
 }

@@ -126,7 +126,9 @@ fn kind() -> Boxed {
 }
 
 fn reachable(path: &Path) -> std::io::Result<PathBuf> {
-    if path.starts_with(home()) || boxed() == Boxed::No {
+    let home = home();
+    let home = home.canonicalize().unwrap_or(home);
+    if boxed() == Boxed::No || path.canonicalize()?.starts_with(home) {
         return Ok(path.to_path_buf());
     }
     let dir = git::scratch().join("shown");

@@ -184,6 +184,9 @@ impl Gray {
             self.files_view.review.branch_of = cwd.clone();
             self.branch = None;
         }
+        if !shown && !self.prefs.shows("changed_lines") {
+            return self.read_branch(round, key, cwd, cx);
+        }
         let task = cx.background_executor().spawn(async move {
             let far = remote::far(&cwd);
             let (repos, added) = match far {
@@ -195,6 +198,7 @@ impl Gray {
             };
             let own = if far { None } else { git::top(&cwd) };
             let chosen = picked.filter(|p| repos.iter().any(|r| r.top == *p));
+            let asked_for = chosen.is_some();
             let dir = match chosen.or_else(|| repos.first().map(|r| r.top.clone())) {
                 Some(top) if !turn && Some(&top) != own.as_ref() => top,
                 _ => cwd.clone(),
@@ -213,9 +217,13 @@ impl Gray {
             let shown = files
                 .iter()
                 .fold((0, 0), |(a, d), f| (a + f.additions(), d + f.deletions()));
-            let stats = match turn {
+            let worked = || edited.iter().any(|p| git::top(p).as_ref() == Some(&dir));
+            let stats = match turn || far {
                 true => shown,
-                false => git::unmerged(&dir).unwrap_or(shown),
+                false if own.is_some() || asked_for || worked() => {
+                    git::unmerged(&dir).unwrap_or(shown)
+                }
+                false => (0, 0),
             };
             let tops = [&cwd, &dir].map(|d| (d.clone(), git::top(d)));
             let found = (git::branch(&cwd), tops);
@@ -288,6 +296,32 @@ impl Gray {
                     }
                 }
                 this.snapshot(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn read_branch(&mut self, round: usize, key: usize, cwd: PathBuf, cx: &mut Context<Self>) {
+        let from = cwd.clone();
+        let task = cx
+            .background_executor()
+            .spawn(async move { git::branch(&from) });
+        cx.spawn(async move |this, cx| {
+            let branch = task.await;
+            let _ = this.update(cx, |this, cx| {
+                let conv = this.conv_at(0);
+                if (conv.key, &conv.cwd) != (key, &cwd) || round < this.files_view.review.answered {
+                    return;
+                }
+                this.files_view.review.answered = round;
+                this.branch = branch;
+                if !this.files_view.review.open() {
+                    this.files_view.changes = None;
+                    this.files_view.stats = (0, 0);
+                    this.files_view.review.seen = None;
+                    this.files_view.review.none = None;
+                }
                 cx.notify();
             });
         })

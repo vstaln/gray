@@ -25,6 +25,7 @@ pub enum Act {
     PagePick(String, Vec<String>, bool),
     PageRun(String, String),
     PageTerminal(String),
+    PageArchive(Vec<String>, bool),
     PageFold(String),
     PageAgain(String),
     Draft(String),
@@ -88,6 +89,7 @@ pub enum Act {
     Fallback(Fallback),
     Set(Vec<&'static str>, Option<Value>),
     Shown(String, bool),
+    PickTab(String, bool),
     Job(String, usize, Option<String>),
     PagePane(String),
     PageJump(usize),
@@ -420,6 +422,9 @@ impl Gray {
                 | Act::Archive(_)
                 | Act::Archived
                 | Act::Place(_)
+                | Act::PageDo(..)
+                | Act::PageFold(_)
+                | Act::PageArchive(..)
         ) {
             self.pane_view.drawer = false;
         }
@@ -440,6 +445,7 @@ impl Gray {
             }
             Act::PageJump(n) => self.page_jump(n, cx),
             Act::Job(id, side, text) => self.start_job(&id, side, text, window, cx),
+            Act::PickTab(key, on) => self.pick_tab(key, on, window, cx),
             Act::Shown(id, on) => {
                 let off = (!on).then(|| json!(false));
                 self.save(&["show", &id], off, window, cx)
@@ -451,6 +457,7 @@ impl Gray {
             Act::PagePick(id, argv, folder) => self.page_pick(id, argv, folder, window, cx),
             Act::PageRun(chat, line) => self.page_run_in(chat, line, window, cx),
             Act::PageFold(id) => self.page_fold(id, cx),
+            Act::PageArchive(ids, sure) => self.page_archive(ids, sure, window, cx),
             Act::PageAgain(id) => self.page_again(id, cx),
             Act::Draft(text) => {
                 self.act(Act::New, window, cx);

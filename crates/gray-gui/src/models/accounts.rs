@@ -220,6 +220,15 @@ const PARTS: [(&str, &str); 5] = [
     ("resets", "Time until reset"),
 ];
 
+pub struct Level {
+    pub id: SharedString,
+    pub title: String,
+    pub share: f32,
+    pub amount: String,
+    pub low: bool,
+    pub note: Option<String>,
+}
+
 #[derive(Default)]
 pub struct Limited {
     pub name: Option<String>,
@@ -275,8 +284,19 @@ impl Gray {
     }
 
     fn bar(&self, id: SharedString, window: &Value, wide: Option<f32>, ink: &Ink, cx: &App) -> Div {
-        let left = left(window);
-        let ends = match left <= 10. {
+        self.gauge(id, self.count(window).0, left(window) <= 10., wide, ink, cx)
+    }
+
+    fn gauge(
+        &self,
+        id: SharedString,
+        share: f32,
+        low: bool,
+        wide: Option<f32>,
+        ink: &Ink,
+        cx: &App,
+    ) -> Div {
+        let ends = match low {
             true => (ink.warn, ink.warn),
             false => (self.ends(ink, cx).0, self.ends(ink, cx).0),
         };
@@ -296,39 +316,46 @@ impl Gray {
                 Some(wide) => s.w(px(wide)).flex_none(),
                 None => s.flex_1(),
             })
-            .child(dither::gauge(id, self.count(window).0 / 100., paint, moves))
+            .child(dither::gauge(id, share / 100., paint, moves))
     }
 
     fn meter(&self, of: &str, window: &Value, ink: &Ink, cx: &App) -> Div {
-        let left = left(window);
         let (share, word) = self.count(window);
-        let id = format!("{of}/{}", text_of(window, "id")).into();
+        let level = Level {
+            id: format!("{of}/{}", text_of(window, "id")).into(),
+            title: text_of(window, "label"),
+            share,
+            amount: format!("{share:.0}% {word}"),
+            low: left(window) <= 10.,
+            note: until(&window["resets_at"]).map(|left| format!("resets in {left}")),
+        };
+        self.level(level, 172., ink, cx)
+    }
+
+    pub fn level(&self, level: Level, wide: f32, ink: &Ink, cx: &App) -> Div {
+        let gauge = self.gauge(level.id, level.share, level.low, None, ink, cx);
         h_flex()
             .min_h(ink.row(24.))
             .gap(px(12.))
             .text_size(ink.size(13.))
             .text_color(ink.mute)
-            .child(
-                div()
-                    .w(px(172.))
-                    .min_w(px(96.))
-                    .child(text_of(window, "label")),
-            )
-            .child(self.bar(id, window, None, ink, cx))
+            .child(div().w(px(wide)).min_w(px(96.)).child(level.title))
+            .child(gauge.min_w(px(80.)))
             .child(
                 div()
                     .w(px(68.))
                     .flex_none()
                     .text_right()
-                    .text_color(if left <= 10. { ink.warn } else { ink.text })
-                    .child(format!("{share:.0}% {word}")),
+                    .text_color(if level.low { ink.warn } else { ink.text })
+                    .child(level.amount),
             )
             .child(
                 div()
                     .w(px(112.))
+                    .ml_auto()
                     .flex_none()
                     .text_right()
-                    .children(until(&window["resets_at"]).map(|left| format!("resets in {left}"))),
+                    .children(level.note),
             )
     }
 

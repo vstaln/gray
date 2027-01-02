@@ -164,6 +164,9 @@ fn toggle_part(
     match gray_pkg::parts::set(bundle, &part, now_on) {
         Ok(()) => {
             parts[pi].enabled = now_on;
+            if let Ok(home) = crate::plugin_cli::home() {
+                crate::plugin_cli::refresh_manifest(&home, bundle);
+            }
             crate::plugin_status::drop_boot();
             (
                 true,

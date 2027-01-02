@@ -346,6 +346,7 @@ pub(super) fn write_parts(
     announce: bool,
 ) -> anyhow::Result<()> {
     gray_pkg::parts::replace(bundle, chosen)?;
+    refresh_manifest(home, bundle);
     if !announce {
         return Ok(());
     }
@@ -369,7 +370,6 @@ pub(super) fn write_parts(
         on.len(),
         parts.len(),
     );
-    let _ = home;
     Ok(())
 }
 
@@ -441,6 +441,7 @@ pub(super) fn toggle_part(
         return Err(unknown_part(bundle, part, &parts));
     }
     gray_pkg::parts::set(bundle, part, on)?;
+    refresh_manifest(home, bundle);
     Ok(format!(
         "{part} is part of {bundle}: turned it {}. {PICKED_UP}",
         if on { "on" } else { "off" }

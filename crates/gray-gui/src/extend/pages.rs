@@ -27,6 +27,7 @@ use crate::look::theme::{Ink, ink, px};
 use crate::system::remote;
 use crate::view::{markdown, spinner};
 
+pub mod chats;
 mod draw;
 mod edit;
 mod live;
@@ -36,10 +37,11 @@ mod strips;
 const OPEN: Duration = Duration::from_secs(3);
 const NEAR: Duration = Duration::from_secs(10);
 const AWAY: Duration = Duration::from_secs(60);
-pub const SPOTS: [(&str, &str); 11] = [
+pub const SPOTS: [(&str, &str); 12] = [
     ("window", "in its own window"),
     ("pane", "in the side panel"),
     ("sidebar", "under the chat list"),
+    ("chats", "on your chats"),
     ("welcome", "in an empty chat"),
     ("reply", "under a reply"),
     ("message", "in a message's menu"),
@@ -252,11 +254,14 @@ fn read(page: &Page, chats: &[Chat]) -> Result<Value, String> {
     }
 }
 
-fn meter(at: String, said: &Value) -> Option<Div> {
-    let done = said[0].as_f64()?;
+fn filled(said: &Value) -> Option<f32> {
     let total = said[1].as_f64().filter(|t| *t > 0.)?;
+    Some((said[0].as_f64()? / total * 100.) as f32)
+}
+
+fn meter(at: String, said: &Value) -> Option<Div> {
     let bar = Progress::new(SharedString::from(at))
-        .value((done / total * 100.) as f32)
+        .value(filled(said)?)
         .accessibility_label("Progress");
     Some(div().w_full().max_w(px(280.)).child(bar))
 }
@@ -391,6 +396,7 @@ impl Gray {
         if self.pages.beside {
             let open = |p: &Page| self.pages.unfolded.contains(&p.id);
             out.extend(self.parts("sidebar").into_iter().filter(open));
+            out.extend(self.parts("chats"));
         }
         let area = self.settings.and_then(Tab::area);
         out.extend(area.into_iter().flat_map(|area| self.parts(area)));

@@ -36,9 +36,15 @@ impl From<bool> for PaddedBool32 {
     }
 }
 
+#[expect(missing_docs)]
+pub type Live =
+    std::sync::Arc<dyn Fn(Bounds<ScaledPixels>, &mut Hsla, &mut TransformationMatrix) + Send + Sync>;
+
 #[derive(Default)]
 #[expect(missing_docs)]
 pub struct Scene {
+    pub(crate) live: Option<Live>,
+    live_operations: Vec<(usize, Live)>,
     pub(crate) paint_operations: Vec<PaintOperation>,
     primitive_bounds: BoundsTree<ScaledPixels>,
     layer_stack: Vec<DrawOrder>,
@@ -55,6 +61,8 @@ pub struct Scene {
 #[expect(missing_docs)]
 impl Scene {
     pub fn clear(&mut self) {
+        self.live = None;
+        self.live_operations.clear();
         self.paint_operations.clear();
         self.primitive_bounds.clear();
         self.layer_stack.clear();
@@ -66,6 +74,10 @@ impl Scene {
         self.subpixel_sprites.clear();
         self.polychrome_sprites.clear();
         self.surfaces.clear();
+    }
+
+    pub fn is_live(&self) -> bool {
+        !self.live_operations.is_empty()
     }
 
     pub fn len(&self) -> usize {
@@ -119,11 +131,23 @@ impl Scene {
             }
             Primitive::MonochromeSprite(sprite) => {
                 sprite.order = order;
-                self.monochrome_sprites.push(*sprite);
+                let mut drawn = *sprite;
+                if let Some(live) = self.live.clone() {
+                    live(drawn.bounds, &mut drawn.color, &mut drawn.transformation);
+                    self.live_operations
+                        .push((self.paint_operations.len(), live));
+                }
+                self.monochrome_sprites.push(drawn);
             }
             Primitive::SubpixelSprite(sprite) => {
                 sprite.order = order;
-                self.subpixel_sprites.push(*sprite);
+                let mut drawn = *sprite;
+                if let Some(live) = self.live.clone() {
+                    live(drawn.bounds, &mut drawn.color, &mut drawn.transformation);
+                    self.live_operations
+                        .push((self.paint_operations.len(), live));
+                }
+                self.subpixel_sprites.push(drawn);
             }
             Primitive::PolychromeSprite(sprite) => {
                 sprite.order = order;
@@ -139,13 +163,22 @@ impl Scene {
     }
 
     pub fn replay(&mut self, range: Range<usize>, prev_scene: &Scene) {
-        for operation in &prev_scene.paint_operations[range] {
+        let first = prev_scene
+            .live_operations
+            .partition_point(|(at, _)| *at < range.start);
+        let mut living = prev_scene.live_operations[first..].iter().peekable();
+        for (at, operation) in range
+            .clone()
+            .zip(&prev_scene.paint_operations[range.clone()])
+        {
+            self.live = living.next_if(|(live, _)| *live == at).map(|l| l.1.clone());
             match operation {
                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
             }
         }
+        self.live = None;
     }
 
     pub fn finish(&mut self) {
