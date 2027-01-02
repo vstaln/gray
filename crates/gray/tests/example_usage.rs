@@ -50,7 +50,7 @@ fn the_usage_tab_shows_limits_and_context() {
     };
     let windows = json!({"version": 1, "windows": [
         window("five_hour", "5 hours", 42., now + 7230),
-        window("seven_day", "Week", 86., now + 3 * 86_400 + 30),
+        window("seven_day", "Week", 94., now + 3 * 86_400 + 30),
         window("old", "Opus", 97., now - 60),
     ]});
     fs::write(home.join("usage-cache.json"), windows.to_string()).unwrap();
@@ -61,17 +61,23 @@ fn the_usage_tab_shows_limits_and_context() {
 
     let said = page(home, Some("chat"));
     let plan = &said["sections"][0];
-    assert_eq!(plan["title"], "Anthropic");
-    assert_eq!(plan["rows"][0]["detail"], "42% used, resets in 2 h");
-    assert_eq!(plan["rows"][0]["meter"], json!([42.0, 100]));
+    assert_eq!(plan["title"], "Claude");
+    assert_eq!(plan["logo"], "anthropic");
+    assert_eq!(plan["rows"][0]["amount"], "58% left");
+    assert_eq!(plan["rows"][0]["detail"], "resets in 2h 0m");
+    assert_eq!(plan["rows"][0]["meter"], json!([58.0, 100]));
     assert!(plan["rows"][0]["tone"].is_null());
-    assert_eq!(plan["rows"][1]["detail"], "86% used, resets in 3 days");
+    assert_eq!(plan["rows"][1]["amount"], "6% left");
+    assert_eq!(plan["rows"][1]["detail"], "resets in 3d 0h");
     assert_eq!(plan["rows"][1]["tone"], "warn");
-    assert_eq!(plan["rows"][2]["detail"], "0% used", "a window that reset");
+    assert_eq!(
+        plan["rows"][2]["amount"], "100% left",
+        "a window that reset"
+    );
 
     let chat = &said["sections"][1]["rows"][0];
-    assert_eq!(chat["detail"], "230k of 256k tokens");
-    assert_eq!(chat["tone"], "warn");
+    assert_eq!(chat["amount"], "10% left");
+    assert_eq!(chat["detail"], "230k used");
     page(home, Some("chat"));
     let asked = fs::read_to_string(home.join("asked")).unwrap();
     assert_eq!(asked.lines().count(), 1, "a chat that did not grow");

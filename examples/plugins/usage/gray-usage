@@ -12,21 +12,23 @@ MANIFEST = {
                "place": "pane", "argv": ["page"]}],
 }
 HOME = Path(os.environ.get("GRAY_HOME") or Path.home() / ".gray")
-NEARLY = 80
+NEARLY = 10
+NAMES = {"anthropic": "Claude", "openai": "OpenAI", "openai-codex": "ChatGPT"}
 
 
-def gauge(name, title, used, total, detail):
-    row = {"id": name, "title": title, "detail": detail, "meter": [used, total]}
-    return row | ({"tone": "warn"} if used / total * 100 >= NEARLY else {})
+def gauge(name, title, left, detail):
+    row = {"id": name, "title": title, "detail": detail,
+           "meter": [left, 100], "amount": f"{left:.0f}% left"}
+    return row | ({"tone": "warn"} if left <= NEARLY else {})
 
 
 def span(seconds):
     minutes = max(int(seconds) // 60, 1)
     if minutes < 60:
-        return f"{minutes} min"
-    if minutes < 48 * 60:
-        return f"{minutes // 60} h {minutes % 60} min".removesuffix(" 0 min")
-    return f"{minutes // 1440} days"
+        return f"{minutes}m"
+    if minutes < 24 * 60:
+        return f"{minutes // 60}h {minutes % 60}m"
+    return f"{minutes // 1440}d {minutes % 1440 // 60}h"
 
 
 def size(amount, step, units):
@@ -57,17 +59,20 @@ def limits():
             continue
         if resets and resets <= now:
             used, resets = 0, None
-        detail = f"{used:.0f}% used"
-        if resets:
-            detail += f", resets in {span(resets - now)}"
-        if now - window.get("seen_at", now) > 3600:
-            detail += f", read {span(now - window['seen_at'])} ago"
+        detail = f"resets in {span(resets - now)}" if resets else ""
         title = window.get("label") or window["window"]
-        plan = " ".join(filter(None, [window["provider"].replace("-", " ").title(),
-                                      window.get("account")]))
-        rows = plans.setdefault(plan, [])
-        rows.append(gauge(f"{plan}-{window['window']}", title, used, 100, detail))
-    return [{"id": plan, "title": plan, "rows": rows} for plan, rows in plans.items()]
+        provider = window["provider"]
+        plan = plans.setdefault((provider, window.get("account")), {"rows": [], "seen": now})
+        plan["seen"] = min(plan["seen"], window.get("seen_at", now))
+        plan["rows"].append(gauge(window["window"], title, 100 - used, detail))
+    sections = []
+    for (provider, account), plan in plans.items():
+        old = now - plan["seen"]
+        said = [account, f"read {span(old)} ago" if old > 3600 else None]
+        sections.append({"id": f"{provider}-{account}", "logo": provider,
+                         "title": NAMES.get(provider, provider.replace("-", " ").title()),
+                         "detail": ", ".join(filter(None, said)), "rows": plan["rows"]})
+    return sections
 
 
 def context(session):
@@ -96,8 +101,8 @@ def context(session):
     used, window = known["used"], known["window"]
     if not used or not window:
         return []
-    detail = f"{tokens(used)} of {tokens(window)} tokens"
-    return [gauge("context", "Context", used, window, detail)]
+    left = max(100 - used / window * 100, 0)
+    return [gauge("context", "Context", left, f"{tokens(used)} used")]
 
 
 def computer():
@@ -105,14 +110,14 @@ def computer():
     try:
         lines = (line.split() for line in open("/proc/meminfo"))
         memory = {line[0]: int(line[1]) * 1024 for line in lines}
-        total = memory["MemTotal:"]
-        used = total - memory["MemAvailable:"]
-        rows.append(gauge("memory", "Memory", used, total, f"{space(used)} of {space(total)}"))
+        free = memory["MemAvailable:"]
+        left = free / memory["MemTotal:"] * 100
+        rows.append(gauge("memory", "Memory", left, f"{space(free)} free"))
     except (OSError, KeyError):
         pass  # Only Linux says this in a file.
     disk = shutil.disk_usage(Path.cwd())
-    left = f"{space(disk.free)} free of {space(disk.total)}"
-    rows.append(gauge("disk", "Disk", disk.total - disk.free, disk.total, left))
+    left = disk.free / disk.total * 100
+    rows.append(gauge("disk", "Disk", left, f"{space(disk.free)} free"))
     return rows
 
 
@@ -122,8 +127,10 @@ def page():
                           "empty": "None yet. They show once a provider reports them."}]
     return {"version": 1, "sections": [
         *plans,
-        {"id": "chat", "title": "This chat", "rows": context(session) if session else []},
-        {"id": "computer", "title": "This computer", "fold": True, "rows": computer()},
+        {"id": "chat", "title": "This chat", "icon": "message",
+         "rows": context(session) if session else []},
+        {"id": "computer", "title": "This computer", "icon": "square-terminal",
+         "rows": computer()},
     ]}
 
 
