@@ -1303,8 +1303,7 @@ fn sign_in_login(reason: &str) -> Option<Vec<String>> {
 
 fn sign_in_cli_login(plugin: &str) -> Option<Vec<String>> {
     let words: &[&str] = match plugin {
-        "grok" | "grok-sub" => &["grok", "login"],
-        "cursor" | "cursor-sub" => &["cursor-agent", "login"],
+        "grok" | "grok-sub" | "cursor" | "cursor-sub" => &["grok", "login"],
         "claude" | "claude-sub" => &["claude", "auth", "login"],
         "cline" | "cline-sub" => &["cline", "auth"],
         "copilot" | "copilot-sub" => &["copilot", "login"],
