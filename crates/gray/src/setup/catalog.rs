@@ -307,7 +307,30 @@ pub fn lock_saved_config_at(path: &Path) -> anyhow::Result<SavedConfigLock> {
     }
 }
 
+fn check_readable(path: &Path) -> anyhow::Result<()> {
+    let body = match gray_core::paths::read_text(path) {
+        Ok(body) => body,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => anyhow::bail!(
+            "{} cannot be read ({e}), so it was left alone",
+            path.display()
+        ),
+    };
+    if body.trim().is_empty() {
+        return Ok(());
+    }
+    serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&body)
+        .map(|_| ())
+        .map_err(|e| {
+            anyhow::anyhow!(
+                "{} has a mistake ({e}), so it was left alone; fix it and try again",
+                path.display()
+            )
+        })
+}
+
 pub fn save_saved_config_at(path: &Path, cfg: &SavedConfig) -> anyhow::Result<()> {
+    check_readable(path)?;
     let previous = load_saved_config_at(path);
     let mut persisted = cfg.clone();
     persisted.unknown = previous.unknown.clone();
@@ -1252,7 +1275,9 @@ pub fn default_thinking_effort(config: &mut crate::config::Config) -> anyhow::Re
             let mut saved = crate::setup::load_saved_config_at(&path);
             if saved.thinking_effort.is_none() {
                 saved.thinking_effort = Some("high".to_string());
-                crate::setup::save_saved_config_at(&path, &saved)?;
+                if let Err(e) = crate::setup::save_saved_config_at(&path, &saved) {
+                    log::warn!("cannot save the default effort ({e:#})");
+                }
             }
         }
     }
