@@ -63,10 +63,8 @@ impl Gray {
         let steady = !self.talks[side].rows.is_empty();
         for id in order {
             let shown = self.prefs.shows(&id);
-            if id == "message_box" {
-                if self.suggest_first(side) {
-                    dock = dock.child(self.suggestions(side, &ink, cx));
-                }
+            if id == "message_box" && self.suggest_first(side) {
+                dock = dock.child(self.suggestions(side, &ink, cx));
             }
             let piece = match id.as_str() {
                 "widget" if side == 0 && !blank && self.pane_view.pane != Some("widget") => {
