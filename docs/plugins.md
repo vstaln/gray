@@ -366,6 +366,11 @@ A row can start with a picture. `"logo"` names a brand the app has a drawing for
 such as `claude`, `grok` or `openclaw`, and `"icon"` names one of the app's own
 icons, which is also used when the app does not know the logo.
 
+A row with `"meter": [58, 100]` has a bar under its title. With `"amount": "58%
+left"` as well, it is one line with the gauge, amount and `detail` that Settings >
+Accounts has, and `"tone": "warn"` colors the gauge. A section with a `logo` or
+an `icon` has a heading like the ones there, with a short `detail` beside it.
+
 With `"place": "settings"` the page is drawn where the plugin is opened on the
 Plugins page, and gets no sidebar row. It only runs while that is open. On any
 page, `"fold": true` on a section with a `title` starts

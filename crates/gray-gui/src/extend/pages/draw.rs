@@ -1,4 +1,16 @@
 use super::*;
+use crate::models::accounts::Level;
+
+fn heading_sign(section: &Value, ink: &Ink) -> Option<AnyElement> {
+    let name = section["logo"].as_str();
+    let drawn = name.filter(|name| brands::drawn(name));
+    let brand = drawn.or_else(|| brands::provider("", name?));
+    let icon = section["icon"].as_str().and_then(GIcon::named);
+    match icon.filter(|_| brand.is_none()) {
+        Some(icon) => Some(brands::mark(icon.path(), 18., ink).into_any_element()),
+        None => name.map(|_| brands::logo(brand, 18., ink)),
+    }
+}
 
 impl Gray {
     pub(super) fn page_loading(&self, page: &Page, ink: &Ink) -> Div {
@@ -213,6 +225,17 @@ impl Gray {
     ) -> Div {
         let text = |key: &str| said[key].as_str().unwrap_or_default().to_string();
         let (title, mut detail, body) = (text("title"), text("detail"), text("text"));
+        if let (Some(amount), Some(share)) = (said["amount"].as_str(), filled(&said["meter"])) {
+            let level = Level {
+                id: format!("{at}-level").into(),
+                title,
+                share,
+                amount: amount.into(),
+                low: said["tone"] == "warn",
+                note: Some(detail).filter(|note| !note.is_empty()),
+            };
+            return self.level(level, 96., ink, cx).flex_wrap().gap_y_0();
+        }
         let chat = text("chat");
         if let Some(found) = self.sessions.iter().find(|s| s.id == chat) {
             detail = format!("{detail}, in \u{201c}{}\u{201d}", found.title);
@@ -427,6 +450,29 @@ impl Gray {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.act(act.clone(), window, cx)
                         })),
+                );
+            } else if let Some(sign) = heading_sign(section, ink) {
+                let detail = section["detail"].as_str().unwrap_or_default().to_string();
+                out = out.child(
+                    h_flex()
+                        .pt(ink.gap(24.))
+                        .pb(ink.gap(4.))
+                        .gap(px(10.))
+                        .child(sign)
+                        .child(
+                            div()
+                                .text_size(ink.size(16.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(ink.size(13.))
+                                .text_color(ink.mute)
+                                .child(detail),
+                        )
+                        .children(buttons.take()),
                 );
             } else if !title.is_empty() {
                 out = out.child(
