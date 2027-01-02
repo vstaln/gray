@@ -1114,6 +1114,29 @@ impl Gray {
         self.refresh_sessions(cx);
     }
 
+    pub fn mark_finished(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.sessions.iter_mut().find(|s| s.id == id) else {
+            return;
+        };
+        session.cut = false;
+        let at = session.at;
+        if let Some((name, _)) = remote::split(&session.cwd) {
+            let asked = json!({"op": "dismiss", "session": id, "at": at});
+            return self.change_far(name, asked, window, cx);
+        }
+        let path = prefs::gray_home()
+            .join("sessions")
+            .join(format!("{id}.dismissed"));
+        if let Err(e) = std::fs::write(path, at.to_string()) {
+            complain(
+                format!("The chat could not be marked as finished: {e}"),
+                window,
+                cx,
+            );
+        }
+        self.refresh_sessions(cx);
+    }
+
     pub fn pinned(&self) -> Vec<usize> {
         self.sidebar_view
             .pinned

@@ -872,10 +872,19 @@ impl Gray {
         if let Some(saved) = saved {
             saved["title"] = json!(Some(&title).filter(|t| !t.is_empty()));
         }
-        let (to, asked) = (
-            name.clone(),
-            json!({"op": "rename", "session": id, "title": title}),
-        );
+        let asked = json!({"op": "rename", "session": id, "title": title});
+        self.change_far(name, asked, window, cx);
+        true
+    }
+
+    pub fn change_far(
+        &mut self,
+        name: String,
+        asked: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let to = name.clone();
         let task = cx
             .background_executor()
             .spawn(async move { remote::ask(&to, &asked) });
@@ -889,7 +898,6 @@ impl Gray {
             });
         })
         .detach();
-        true
     }
 
     pub fn forked_far(&mut self, fork: &str, title: &str, cwd: &Path, cx: &mut Context<Self>) {
