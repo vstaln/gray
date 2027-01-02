@@ -334,7 +334,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
     let box_rows_est: u16 = box_h;
     let widget_budget = rows
         .saturating_sub(
-            box_h + status_h + queued_est + live_est + live_gap + tail_est + panel_est + 2,
+            box_h + status_h + queued_est + live_est + 3 * live_gap + tail_est + panel_est + 2,
         )
         .min(widget_row_cap(rows));
     let mut widget_rows = tui.plugin_widget.rows(widget_budget as usize, w);
@@ -344,6 +344,9 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         .saturating_sub(2 * ask_gap + live_gap)
         .max(if asking { ask_est.min(6) } else { 0 });
 
+    let live_room = band_allowance.saturating_sub(ask_est + queued_est + widget_rows.len() as u16);
+    let live_pad = u16::from(live_est > 0 && live_room >= 3);
+    band_allowance -= 2 * live_pad;
     let reserve_overflow_row = tui.live_tool_overflow() > 0 && band_allowance > 0;
     if reserve_overflow_row {
         band_allowance -= 1;
@@ -352,7 +355,7 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         ask_est,
         queued_est,
         widget_rows.len() as u16,
-        live_est,
+        live_wrapped.len() as u16,
         tail_est,
     ];
     trim_to_allowance(&mut reserved, band_allowance);
@@ -360,13 +363,13 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         reserved[0],
         reserved[1],
         reserved[2],
-        reserved[3],
+        reserved[3] + u16::from(reserve_overflow_row),
         tail_block_h(reserved[4], tail_gap),
     );
     let desired = desired_viewport_h(
         status_h,
         queued_est,
-        live_est + live_gap + tail_est + widget_h + ask_est + 2 * ask_gap,
+        live_est + 2 * live_pad + live_gap + tail_est + widget_h + ask_est + 2 * ask_gap,
         box_rows_est,
         panel_est,
         footer_h,
@@ -501,8 +504,8 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
         };
         let box_rows = box_h;
         let tail_y = status_y + seam_h;
-        let live_y = tail_y + tail_h;
-        let pill_y = live_y + live_h + live_gap;
+        let live_y = tail_y + tail_h + live_pad;
+        let pill_y = live_y + live_h + live_pad + live_gap;
         let queued_y = pill_y + status_h - seam_h;
         let ask_y = queued_y + queued_h + ask_gap;
         let widget_y = ask_y + ask_h + ask_gap;
@@ -628,6 +631,16 @@ fn frame(tui: &mut Tui, paint: bool) -> anyhow::Result<()> {
                 Paragraph::new(line.clone()),
                 Rect::new(area.x, y, area.width, 1),
             );
+        }
+        if live_pad > 0 {
+            for y in [live_y - live_pad, live_y + live_h] {
+                if y < area.bottom() {
+                    frame.render_widget(
+                        chrome_row(Line::default()),
+                        Rect::new(area.x, y, area.width, 1),
+                    );
+                }
+            }
         }
         for (i, line) in live_rows.iter().enumerate() {
             let y = live_y + i as u16;
