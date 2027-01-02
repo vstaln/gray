@@ -5,6 +5,7 @@
 ### Added
 - **Chats that need you stand at the top** of the desktop app's sidebar: first the ones that ask you something, then the ones at work, then the ones that have just finished. The rest follow by date as before, and with nothing going on the list looks the same. The menu beside Chats can still group by date, by folder or not at all.
 - **A subchat tree, as an optional plugin:** the open chat shows its subagents under it in the desktop app's list. Install it from `examples/plugins/subchats`.
+- **Mark an unfinished chat as finished** in the desktop app, from the chat's menu. `Unfinished` goes away, in the terminal's `/resume` list too, until you write in the chat again and it is cut off again.
 - **Plugins reload while a chat is running.** Write, edit, install, update, enable or disable a plugin and the same chat uses it from its next step, with its history and background commands intact. A new version has to start and answer before it replaces the old one. When it fails, the old one keeps running and the agent sees the error, so it can fix its own plugin. A plugin that checks commands only changes when you type `/reload`.
 - **Choose the tabs of the side panel** in the desktop app, from the menu beside them: Changes, Live, Browser, Chat and the ones from plugins. The side panel opens on the first one.
 - **Pictures an agent looks at no longer fill the chat** in the desktop app. They stand large under the step while the agent looks at them, then shrink to the end of its line, where a click opens them. They stay there when the turn folds.

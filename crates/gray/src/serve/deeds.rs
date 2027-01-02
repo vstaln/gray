@@ -12,7 +12,8 @@ use tokio::process::Command;
 use super::Hub;
 use crate::repl::dispatch::export_markdown;
 use gray_sessions::session_store::{
-    JsonlSessionStore, SessionId, SessionMeta, default_root, valid_session_id, write_title,
+    JsonlSessionStore, SessionId, SessionMeta, default_root, valid_session_id, write_dismissal,
+    write_title,
 };
 
 const LARGEST: u64 = 200_000_000;
@@ -78,6 +79,14 @@ pub(super) async fn rename(asked: &Value) -> anyhow::Result<Value> {
     anyhow::ensure!(store.exists_on_disk(&id).await, "This chat is gone");
     let title = write_title(store.root_dir(), &id, text(asked, "title"))?;
     Ok(json!({"title": title}))
+}
+
+pub(super) async fn dismiss(asked: &Value) -> anyhow::Result<Value> {
+    let (store, id) = chat(asked)?;
+    anyhow::ensure!(store.exists_on_disk(&id).await, "This chat is gone");
+    let at = asked["at"].as_u64().context("dismiss needs a time")?;
+    write_dismissal(store.root_dir(), &id, at)?;
+    Ok(json!({}))
 }
 
 pub(super) async fn export(asked: &Value) -> anyhow::Result<Value> {

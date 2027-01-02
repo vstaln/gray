@@ -76,6 +76,7 @@ pub enum Act {
     Jump(usize),
     Rename(String),
     Renamed,
+    Finish(String),
     Archive(String),
     Archived,
     Snooze(String, Option<u64>),
@@ -419,6 +420,7 @@ impl Gray {
                 | Act::Pick(_)
                 | Act::Rename(_)
                 | Act::Renamed
+                | Act::Finish(_)
                 | Act::Archive(_)
                 | Act::Archived
                 | Act::Place(_)
@@ -590,6 +592,7 @@ impl Gray {
             }
             Act::Rename(id) => self.begin_rename(id, window, cx),
             Act::Renamed => self.finish_rename(window, cx),
+            Act::Finish(id) => self.mark_finished(&id, window, cx),
             Act::Aside(job, id) => return self.aside(id, job, window, cx),
             Act::Archive(id) => self.toggle_archive(id, cx),
             Act::RemoveWorktree(id) => self.remove_worktree(&id, window, cx),

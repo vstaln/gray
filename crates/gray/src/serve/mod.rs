@@ -310,6 +310,7 @@ async fn look_or_do(hub: &Hub, asked: Value) -> Value {
         "query" => chat::query(&hub.program, &asked).await,
         "put" => aside(move || deeds::put(&asked)).await,
         "rename" => deeds::rename(&asked).await,
+        "dismiss" => deeds::dismiss(&asked).await,
         "export" => deeds::export(&asked).await,
         "fork" => deeds::fork(hub, &asked).await,
         "subagents" => deeds::subagents(hub, &asked).await,

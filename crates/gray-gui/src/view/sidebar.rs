@@ -382,6 +382,11 @@ impl Gray {
             && (conv.is_some_and(|c| c.running) || self.open_elsewhere(session) == Some(true))
     }
 
+    fn cut(&self, session: &app::Session) -> bool {
+        let conv = self.of_session(&session.id);
+        session.cut && !self.working(&session.id) && conv.is_none_or(|c| c.ask.is_none())
+    }
+
     pub fn mark(&self, session: &str, ink: &Ink) -> Option<AnyElement> {
         let conv = self.of_session(session);
         let dot = |color| {
@@ -418,8 +423,9 @@ impl Gray {
         let asleep = self.snoozed.contains_key(&id);
         let snooze_on = self.prefs.shows("snooze");
         let here = |s: &&app::Session| s.id == id;
-        let tree = self.sessions.iter().find(here);
-        let tree = tree.and_then(|s| worktree::of(&s.cwd));
+        let session = self.sessions.iter().find(here);
+        let cut = session.is_some_and(|s| self.cut(s));
+        let tree = session.and_then(|s| worktree::of(&s.cwd));
         let tree = tree.is_some_and(|w| w.root.is_dir());
         move |menu, window, cx| {
             let item = |name, icon: GIcon, act: fn(String) -> Act| {
@@ -434,6 +440,9 @@ impl Gray {
                     Act::Pin,
                 ))
                 .item(item("Rename", GIcon::Compose, Act::Rename))
+                .when(cut, |menu| {
+                    menu.item(item("Mark as finished", GIcon::Check, Act::Finish))
+                })
                 .when(!archived && snooze_on, |menu| {
                     snooze::items(menu, &me, &id, asleep, window, cx)
                 })
@@ -579,7 +588,7 @@ impl Gray {
         } else {
             Some(ago(session.at))
         };
-        let cut = session.cut && conv.is_none_or(|c| !c.running && c.ask.is_none());
+        let cut = self.cut(session);
         let busy = conv
             .is_none_or(|c| c.ask.is_none())
             .then(|| self.busy_subagents(id))
