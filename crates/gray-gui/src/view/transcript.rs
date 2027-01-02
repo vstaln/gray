@@ -614,6 +614,9 @@ impl Gray {
                 };
                 let offer = offer.filter(|offer| offer.item == i);
                 let text = offer.as_ref().map_or(text, |offer| &offer.asked);
+                if offer.is_some() && text.trim().is_empty() {
+                    return div().into_any_element();
+                }
                 div()
                     .text_size(ink.size(16.))
                     .line_height(ink.size(27.))

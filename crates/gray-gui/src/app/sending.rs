@@ -262,6 +262,7 @@ impl Gray {
 
     pub fn choose(&mut self, side: usize, said: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.at = side;
+        self.conv_mut().offer_picks = (0, Vec::new());
         let draft = self.typed_in(side, cx);
         if draft.trim().is_empty() {
             self.fill(said, window, cx);
@@ -276,6 +277,47 @@ impl Gray {
             return self.sync(cx);
         }
         self.stash_away(draft, files, window, cx);
+    }
+
+    pub fn pick_offer(
+        &mut self,
+        side: usize,
+        total: usize,
+        said: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if total <= 1 {
+            return self.choose(side, said, window, cx);
+        }
+        self.at = side;
+        let conv = self.conv_mut();
+        let turn_count = conv.turns.len();
+        if conv.offer_picks.0 != turn_count {
+            conv.offer_picks = (turn_count, Vec::new());
+        }
+        conv.offer_picks.1.push(said.to_string());
+        if conv.offer_picks.1.len() < total {
+            return self.sync(cx);
+        }
+        let combined = conv
+            .offer_picks
+            .1
+            .iter()
+            .enumerate()
+            .map(|(i, answer)| format!("{}. {answer}", i + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.choose(side, &combined, window, cx);
+    }
+
+    pub fn offer_back(&mut self, side: usize, cx: &mut Context<Self>) {
+        self.at = side;
+        let conv = self.conv_mut();
+        if conv.offer_picks.0 == conv.turns.len() {
+            conv.offer_picks.1.pop();
+        }
+        self.sync(cx);
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {

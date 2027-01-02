@@ -310,30 +310,115 @@ impl Gray {
     }
 
     pub fn answers_row(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Option<Div> {
-        let choices = self.offer(side)?.said;
-        let list = match choices.iter().all(|said| said.chars().count() < 60) {
-            true => h_flex().flex_wrap().gap(px(8.)),
-            false => v_flex().gap(px(4.)),
+        let offer = self.offer(side)?;
+        let count = offer.questions.len();
+        let conv = self.conv_at(side);
+        let step = if count > 1 && conv.offer_picks.0 == conv.turns.len() {
+            conv.offer_picks.1.len().min(count - 1)
+        } else {
+            0
         };
-        Some(
-            list.children(choices.into_iter().enumerate().map(|(i, said)| {
-                let label = said.clone();
-                h_flex()
-                    .id(("choice", side * 10 + i))
-                    .min_h(ink.row(34.))
-                    .px(px(12.))
-                    .py(px(5.))
-                    .rounded(ink.round)
-                    .cursor_pointer()
-                    .bg(ink.frame)
-                    .hover(|s| s.bg(ink.hover))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| {
-                            this.choose(side, &said, window, cx)
-                        }),
+        let current = &offer.questions[step];
+        let short = current
+            .choices
+            .iter()
+            .all(|said| crate::chat::model::option_parts(said).0.chars().count() < 56);
+        let list = match short {
+            true => h_flex().flex_wrap().gap(px(8.)),
+            false => v_flex().gap(px(6.)),
+        };
+        let options = list.children(current.choices.iter().enumerate().map(|(i, raw)| {
+            let (clean, recommended) = crate::chat::model::option_parts(raw);
+            let label = clean.to_string();
+            let send = clean.to_string();
+            h_flex()
+                .id(("choice", (side * 100 + step * 10 + i)))
+                .when(!short, |s| s.w_full().items_start())
+                .min_h(ink.row(32.))
+                .px(px(12.))
+                .py(px(if short { 6. } else { 8. }))
+                .gap(px(10.))
+                .rounded(ink.round)
+                .border(ink.edge)
+                .border_color(ink.line)
+                .cursor_pointer()
+                .bg(ink.frame)
+                .hover(|s| s.bg(ink.hover))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.pick_offer(side, count, &send, window, cx)
+                }))
+                .when(!short, |s| {
+                    s.child(
+                        div()
+                            .flex_none()
+                            .text_size(ink.size(12.5))
+                            .line_height(ink.size(20.))
+                            .text_color(ink.mute)
+                            .child(format!("{}.", i + 1)),
                     )
-                    .child(div().min_w_0().child(label))
-            })),
+                })
+                .child(
+                    div()
+                        .when(!short, |s| s.flex_1())
+                        .min_w_0()
+                        .text_size(ink.size(13.5))
+                        .line_height(ink.size(20.))
+                        .text_color(ink.text)
+                        .child(label),
+                )
+                .when(recommended, |s| {
+                    s.child(
+                        div()
+                            .flex_none()
+                            .text_size(ink.size(12.))
+                            .line_height(ink.size(20.))
+                            .text_color(ink.mute)
+                            .child("Recommended"),
+                    )
+                })
+        }));
+        if count == 1 {
+            return Some(options);
+        }
+        Some(
+            v_flex()
+                .w_full()
+                .border(ink.edge)
+                .border_color(ink.line)
+                .rounded(ink.round)
+                .bg(ink.code)
+                .p(px(14.))
+                .gap(px(10.))
+                .child(
+                    h_flex()
+                        .h(ink.size(20.))
+                        .justify_between()
+                        .text_size(ink.size(12.5))
+                        .text_color(ink.mute)
+                        .child(format!("Question {} of {count}", step + 1))
+                        .when(step > 0, |s| {
+                            s.child(
+                                Button::new(("offer-back", side))
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Back")
+                                    .on_click(
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.offer_back(side, cx)
+                                        }),
+                                    ),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(ink.size(15.))
+                        .line_height(ink.size(22.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(ink.text)
+                        .child(current.prompt.clone()),
+                )
+                .child(options),
         )
     }
 
