@@ -1127,12 +1127,18 @@ impl Gray {
         let path = prefs::gray_home()
             .join("sessions")
             .join(format!("{id}.dismissed"));
-        if let Err(e) = std::fs::write(path, at.to_string()) {
-            complain(
+        match std::fs::write(path, at.to_string()) {
+            Ok(()) => {
+                let mut older = self.older.iter_mut().flatten();
+                if let Some(saved) = older.find(|s| s["id"] == id) {
+                    saved["dismissed_at"] = json!(at);
+                }
+            }
+            Err(e) => complain(
                 format!("The chat could not be marked as finished: {e}"),
                 window,
                 cx,
-            );
+            ),
         }
         self.refresh_sessions(cx);
     }
