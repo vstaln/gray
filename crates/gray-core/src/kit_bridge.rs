@@ -104,6 +104,7 @@ impl KitBridge {
     ) -> std::io::Result<Self> {
         let seq = BRIDGE_SEQ.fetch_add(1, Ordering::Relaxed) + 1;
         let dir = std::env::temp_dir().join(format!("gray-kit-{}-{seq}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let bin_dir = dir.join("bin");
         std::fs::create_dir_all(&bin_dir)?;
         #[cfg(unix)]
