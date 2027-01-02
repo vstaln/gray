@@ -499,19 +499,21 @@ impl Turn {
     }
 
     pub fn took(&self, offer: &Offer) -> bool {
-        let [one] = offer.questions.as_slice() else {
+        let Some(Kind::User { text, .. }) = self.items.first().map(|item| &item.kind) else {
             return false;
         };
-        match self.items.first().map(|item| &item.kind) {
-            Some(Kind::User { text, .. }) => {
-                let said = text.trim();
-                one.choices.iter().any(|choice| {
-                    let clean = option_parts(choice).0;
-                    choice == said || clean == said
-                })
-            }
-            _ => false,
+        if let [one] = offer.questions.as_slice() {
+            let said = text.trim().split("\n\n").next().unwrap_or_default();
+            let picked = |choice: &String| choice == said || option_parts(choice).0 == said;
+            return one.choices.iter().any(picked);
         }
+        let said = format!("{text}\n");
+        offer.questions.iter().enumerate().all(|(i, asked)| {
+            asked.choices.iter().any(|choice| {
+                let choice = option_parts(choice).0;
+                said.contains(&format!("{}. {}\n{choice}\n", i + 1, asked.prompt))
+            })
+        })
     }
 
     pub fn only_thought(&self) -> bool {

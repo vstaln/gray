@@ -101,6 +101,11 @@ impl Gray {
         if self.convs.iter().any(|c| c.ask.is_some() && !c.near()) {
             return Some("A chat is waiting for your answer. Answer it, then restart.");
         }
+        if self.convs.iter().any(Conv::half_answered) {
+            return Some(
+                "You have answered some of the questions in a chat. Send them, then restart.",
+            );
+        }
         if self.convs.iter().any(|c| c.setup.is_some()) {
             return Some("Gray is still being set up on another machine. Restart when it is done.");
         }

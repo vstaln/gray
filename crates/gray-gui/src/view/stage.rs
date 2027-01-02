@@ -61,11 +61,9 @@ impl Gray {
             })
             .collect();
         let steady = !self.talks[side].rows.is_empty();
-        let mut choices = self.answers_row(side, &ink, cx);
         for id in order {
             let shown = self.prefs.shows(&id);
             if id == "message_box" {
-                dock = dock.children(choices.take());
                 if self.suggest_first(side) {
                     dock = dock.child(self.suggestions(side, &ink, cx));
                 }
