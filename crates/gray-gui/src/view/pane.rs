@@ -269,7 +269,10 @@ impl Gray {
                 "live" => ("live", "Live"),
                 "file" if self.files_view.viewed.is_some() => ("file", "File"),
                 "browser" => ("browser", "Browser"),
-                "jobs" if id == "jobs" => ("jobs", "Background"),
+                "jobs" if id == "jobs" => match self.team_at(self.jobs_at()) {
+                    Some(_) => ("jobs", "Team"),
+                    None => ("jobs", "Background"),
+                },
                 "widget" if self.widget.is_some() => ("widget", "Widget"),
                 _ => {
                     if let Some(page) = added.iter().find(|p| p.id == tab) {
