@@ -15,7 +15,7 @@
 - **`gray plugin docs` prints how to write a plugin,** so an agent can look it up offline.
 - **A usage tab, as an optional plugin:** plan limits, how full the chat is, memory and disk in the desktop app's side panel. Install it from `examples/plugins/usage`.
 - **Settle, as an optional plugin:** put finished chats aside with one click and archive them together. Install it from `examples/plugins/settle`.
-- **Chats take one line in the desktop app,** with the title and the time, so about a third more fit. A chat that works or waits for you keeps a second line that says what it is doing or asking. Point at a chat to archive it in one click. Settings > Layout > Sidebar brings back the line with the model and folder.
+- **Idle chats take one line in the desktop app**, with the title and time. Running chats show the model and live activity on a second line. When a chat needs an answer, that line shows the question. Point at a chat to see its model and folder or archive it in one click. Settings > Layout > Sidebar brings back the second line for idle chats.
 - **Plugin pages can show limits the way Settings > Accounts does:** the gauge, what is left and when it resets on one line, under a heading with the provider's logo. `docs/plugins.md` shows how.
 - **Plugins can clear old command output from what the model is sent** with the `context/trim` hook. The saved chat keeps the full text.
 
