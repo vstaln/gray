@@ -903,6 +903,17 @@ impl Plugin for SidecarPlugin {
         }
     }
 
+    async fn context_trim(&self, old_output: usize) -> bool {
+        let Ok(live) = self.live().await else {
+            return false;
+        };
+        let params = json!({"old_output": old_output, "session": session_json(&self.pinned_sid(), &live.cwd)});
+        live.transport
+            .request("context/trim", Some(params), HOST_TTL)
+            .await
+            .is_ok_and(|v| v["clear"] == true)
+    }
+
     async fn tool_after(&self, name: &str, output: &ToolOutput) -> Option<ToolOutput> {
         if !self.manifest.claims("tool/after") {
             return None;

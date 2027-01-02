@@ -151,6 +151,11 @@ v1 methods (unclaimed = no IPC):
 - `context/build` — `{"messages","session"}` → `{"messages":[...]}`
   replaces the outbound list for that request only; the persisted
   transcript is never touched. Hooks chain in claim order.
+- `context/trim` — `{"old_output","session"}` → `{"clear": true}` stops sending
+  the model the command output older than its last 10 steps, about `old_output`
+  tokens. Asked before every step, except on Claude models, which lose earlier
+  thinking when older messages change. The saved chat keeps the full text and
+  the model is told how to read it back. The next request misses the cache.
 - `tool/after` — `{"name","content","is_error","session"}` →
   `{content?, is_error?}` replaces the tool result before observers and
   history see it.

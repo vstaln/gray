@@ -17,6 +17,7 @@
 - **Settle, as an optional plugin:** put finished chats aside with one click and archive them together. Install it from `examples/plugins/settle`.
 - **Chats take one line in the desktop app,** with the title and the time, so about a third more fit. A chat that works or waits for you keeps a second line that says what it is doing or asking. Point at a chat to archive it in one click. Settings > Layout > Sidebar brings back the line with the model and folder.
 - **Plugin pages can show limits the way Settings > Accounts does:** the gauge, what is left and when it resets on one line, under a heading with the provider's logo. `docs/plugins.md` shows how.
+- **Plugins can clear old command output from what the model is sent** with the `context/trim` hook. The saved chat keeps the full text.
 
 ### Changed
 - **Step labels in the desktop app stay up for at least a second,** so you can read what an agent does. Steps that are over sooner are skipped, and `Thinking` appears only when the thinking lasts.
@@ -25,6 +26,7 @@
 - **The slash menu in the desktop app opens short:** four commands from plugins and four of Gray's own, the ones you run most first, and a row for all of them. Typing still searches every command.
 
 ### Fixed
+- **Turning a part of a plugin on or off reaches new chats.** One that adds a command or a hook could stay as it was until the plugin was next updated.
 - **Long Codex chats compact again instead of stopping with `Context exhausted`.** When the chat had grown past what Codex takes in one message, Gray did not see that as too long and gave up. It now clips long outputs and tries the summary again.
 - **Replies glide up in the desktop app:** a long reply slides to its next line instead of jumping there, up to three lines at a time. It stays still when the system asks for less motion.
 

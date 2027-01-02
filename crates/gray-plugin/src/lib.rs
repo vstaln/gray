@@ -509,6 +509,10 @@ pub trait Plugin: Send + Sync {
         None
     }
 
+    async fn context_trim(&self, _old_output: usize) -> bool {
+        false
+    }
+
     async fn tool_after(&self, _name: &str, _output: &ToolOutput) -> Option<ToolOutput> {
         None
     }
@@ -770,6 +774,9 @@ impl PluginHooks for PluginHookAdapter {
     }
     async fn context_build(&self, messages: &[Message]) -> Option<Vec<Message>> {
         self.plugin().context_build(messages).await
+    }
+    async fn context_trim(&self, old_output: usize) -> bool {
+        self.plugin().context_trim(old_output).await
     }
     async fn tool_after(&self, name: &str, output: &ToolOutput) -> Option<ToolOutput> {
         self.plugin().tool_after(name, output).await
