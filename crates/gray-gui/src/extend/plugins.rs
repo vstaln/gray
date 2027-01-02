@@ -154,9 +154,24 @@ fn owned_list() -> Vec<(Owner, bool)> {
                     },
                 },
             };
-            (owner, on)
+            let in_essentials = || has_part(&dir, &lock, &overrides, "essentials", "subagents");
+            (owner, on || (owner == Owner::Subagents && in_essentials()))
         })
         .collect()
+}
+
+fn has_part(dir: &Path, lock: &Value, overrides: &Value, bundle: &str, part: &str) -> bool {
+    let entry = &lock["plugins"][bundle];
+    let manifest = object(&dir.join(format!("{bundle}-manifest.json")));
+    let mut parts = manifest["parts"].as_array().into_iter().flatten();
+    parts.find(|p| p["name"] == part).is_some_and(|p| {
+        entry.is_object()
+            && entry["enabled"] != false
+            && [&overrides[bundle][part], &p["enabled"], &p["default"]]
+                .into_iter()
+                .find_map(Value::as_bool)
+                .unwrap_or(true)
+    })
 }
 
 pub fn refresh_owned() {
