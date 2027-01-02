@@ -1344,6 +1344,7 @@ impl Gray {
             "usage": conv.usage.rows(),
             "statuses": conv.statuses.iter().map(|(_, t)| t).collect::<Vec<_>>(),
             "wake": conv.wake,
+            "wakes": conv.wakes.iter().map(|w| json!([w.name, w.when()])).collect::<Vec<_>>(),
             "jobs": conv.jobs.shown(),
             "trouble": conv.trouble,
             "away": conv.away,

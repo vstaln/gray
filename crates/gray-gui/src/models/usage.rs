@@ -426,7 +426,7 @@ impl Gray {
         Some(piece.into_any_element())
     }
 
-    pub fn status_line(&self, side: usize, on: &Ink) -> Option<AnyElement> {
+    pub fn status_line(&self, side: usize, on: &Ink, cx: &mut Context<Self>) -> Option<AnyElement> {
         let conv = self.conv_at(side);
         let statuses: Vec<&str> = conv
             .statuses
@@ -455,7 +455,7 @@ impl Gray {
                         .child(statuses.join("   ")),
                 )
                 .children(kept.map(|k| div().flex_none().px(px(8.)).child(k)))
-                .children(conv.wake.clone().map(|w| div().px(px(8.)).child(w)))
+                .children(self.wakes_chip(side, on, cx))
                 .into_any_element(),
         )
     }

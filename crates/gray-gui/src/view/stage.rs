@@ -83,7 +83,7 @@ impl Gray {
                 }
                 "message_box" => Some(asking.take().unwrap_or_else(|| self.composer(side, cx))),
                 "status" => {
-                    let status = self.status_line(side, &ink).filter(|_| shown && !asked);
+                    let status = self.status_line(side, &ink, cx).filter(|_| shown && !asked);
                     let shared = std::mem::take(&mut shared);
                     (steady || status.is_some() || !shared.is_empty()).then(|| {
                         h_flex()

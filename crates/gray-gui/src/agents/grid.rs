@@ -251,6 +251,9 @@ impl Gray {
         if self.detail == Some(slot) {
             self.detail = None;
         }
+        if self.waking.as_ref().is_some_and(|w| w.side == slot) {
+            self.waking = None;
+        }
         if self.limits == Some(slot) {
             self.limits = None;
         }

@@ -350,6 +350,7 @@ pub struct Conv {
     pub compacting: Option<u64>,
     pub statuses: Vec<(String, String)>,
     pub wake: Option<String>,
+    pub wakes: Vec<live::Wake>,
     pub ask: Option<Ask>,
     pub files: Vec<PathBuf>,
     pub notes: Vec<Note>,
@@ -533,6 +534,7 @@ pub struct Gray {
     pub sidebar_view: sessions::SidebarView,
     pub snoozed: snooze::Naps,
     pub detail: Option<usize>,
+    pub waking: Option<crate::agents::wakes::Waking>,
     pub limits: Option<usize>,
     pub lens: Option<crate::panes::lens::Lens>,
     pub easel: Option<crate::panes::lens::Easel>,
@@ -1013,6 +1015,7 @@ impl Gray {
             },
             snoozed: snooze::read(&saved["snoozed"]),
             detail: None,
+            waking: None,
             limits: None,
             awake: awake::Hold::default(),
             lens: None,
@@ -1304,9 +1307,12 @@ impl Gray {
                     };
                     for conv in &mut this.convs {
                         let seen = shown.contains(&conv.key);
-                        let wake = conv.session.as_ref().and_then(|id| wakes.next(id));
-                        moved |= seen && wake != conv.wake;
+                        let due = conv.session.as_ref().map(|id| wakes.of(id));
+                        let due = due.unwrap_or_default();
+                        let wake = live::wakes_line(&due);
+                        moved |= seen && (wake != conv.wake || due != conv.wakes);
                         conv.wake = wake;
+                        conv.wakes = due;
                         let ticked = conv.usage.ticked();
                         moved |= seen && (ticked || conv.running || conv.compacting.is_some());
                         moved |= seen && turned && crate::models::limits::counting(&conv.turns);
