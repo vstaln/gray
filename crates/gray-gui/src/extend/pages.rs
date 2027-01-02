@@ -252,11 +252,14 @@ fn read(page: &Page, chats: &[Chat]) -> Result<Value, String> {
     }
 }
 
-fn meter(at: String, said: &Value) -> Option<Div> {
-    let done = said[0].as_f64()?;
+fn filled(said: &Value) -> Option<f32> {
     let total = said[1].as_f64().filter(|t| *t > 0.)?;
+    Some((said[0].as_f64()? / total * 100.) as f32)
+}
+
+fn meter(at: String, said: &Value) -> Option<Div> {
     let bar = Progress::new(SharedString::from(at))
-        .value((done / total * 100.) as f32)
+        .value(filled(said)?)
         .accessibility_label("Progress");
     Some(div().w_full().max_w(px(280.)).child(bar))
 }
