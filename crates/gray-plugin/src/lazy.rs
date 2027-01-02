@@ -98,7 +98,10 @@ fn plugin_mtime(argv: &[String]) -> Option<std::time::SystemTime> {
 }
 
 pub fn cache_is_stale(cache: &std::path::Path, argv: &[String]) -> Option<bool> {
-    let bin_mtime = plugin_mtime(argv)?;
+    let parts_mtime = std::fs::metadata(cache.with_file_name("parts.json"))
+        .and_then(|m| m.modified())
+        .ok();
+    let changed = plugin_mtime(argv)?.max(parts_mtime.unwrap_or(std::time::UNIX_EPOCH));
     let cache_mtime = match std::fs::metadata(cache)
         .ok()
         .and_then(|m| m.modified().ok())
@@ -106,7 +109,7 @@ pub fn cache_is_stale(cache: &std::path::Path, argv: &[String]) -> Option<bool> 
         Some(t) => t,
         None => return Some(true),
     };
-    Some(bin_mtime > cache_mtime)
+    Some(changed > cache_mtime)
 }
 
 pub fn persist_manifest(path: &std::path::Path, manifest: &Value) -> std::io::Result<()> {
