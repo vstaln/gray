@@ -182,6 +182,7 @@ fn strings(value: &Value) -> Vec<String> {
 
 pub enum Side {
     Shelf(Shelf),
+    Under(Value),
     Label(String),
     Session(usize),
 }
