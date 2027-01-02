@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **Plugins have pictures in the desktop app.** Settings > Plugins > Browse shows every plugin as a concrete building in its category's colors, by day in light mode and by night in dark mode. Gray draws the pictures from the plugins' icons, so a new plugin has one from the start. Pick a category to see only its plugins.
 - **Chats that need you stand at the top** of the desktop app's sidebar: first the ones that ask you something, then the ones at work, then the ones that have just finished. The rest follow by date as before, and with nothing going on the list looks the same. The menu beside Chats can still group by date, by folder or not at all.
 - **A subchat tree, as an optional plugin:** the open chat shows its subagents under it in the desktop app's list. Install it from `examples/plugins/subchats`.
 - **Mark an unfinished chat as finished** in the desktop app, from the chat's menu. `Unfinished` goes away, in the terminal's `/resume` list too, until you write in the chat again and it is cut off again.

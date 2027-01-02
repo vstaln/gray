@@ -106,6 +106,7 @@ pub enum Act {
     Options(String),
     Change(&'static str, String),
     Shelf(bool),
+    Aisle(&'static str),
     Confirm(Option<(&'static str, String)>),
     Choose(String, String, Value),
     Run(&'static str),
@@ -648,6 +649,10 @@ impl Gray {
             Act::Change(verb, name) => self.change_plugin(verb, name, window, cx),
             Act::Shelf(on) => {
                 self.shelf = on;
+                cx.notify();
+            }
+            Act::Aisle(id) => {
+                self.aisle = id;
                 cx.notify();
             }
             Act::Confirm(what) => {

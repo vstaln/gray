@@ -2,33 +2,48 @@
   "categories": [
     {
       "id": "models",
-      "title": "Models"
+      "title": "Models",
+      "body": "d2492a",
+      "ground": "f4c22e"
     },
     {
       "id": "agents",
-      "title": "Agents"
+      "title": "Agents",
+      "body": "2f55c8",
+      "ground": "e6c9a8"
     },
     {
       "id": "code",
-      "title": "Coding"
+      "title": "Coding",
+      "body": "3a3d42",
+      "ground": "ee8a62"
     },
     {
       "id": "web",
-      "title": "Web and apps"
+      "title": "Web and apps",
+      "body": "2e8466",
+      "ground": "f4b3c4"
     },
     {
       "id": "memory",
-      "title": "Memory and sessions"
+      "title": "Memory and sessions",
+      "body": "9a4f98",
+      "ground": "8fd3c6"
     },
     {
       "id": "media",
-      "title": "Voice and media"
+      "title": "Voice and media",
+      "body": "e0a11e",
+      "ground": "b9cbd8"
     },
     {
       "id": "life",
-      "title": "Everyday"
+      "title": "Everyday",
+      "body": "2a93a8",
+      "ground": "f2ddb0"
     }
   ],
+  "picks": ["gateway", "claude", "mcp", "hands", "memory", "voice", "life", "codex", "subagents", "git", "search", "recall", "imagegen"],
   "plugins": {
     "antigravity": {
       "title": "Antigravity",
