@@ -56,7 +56,15 @@ impl Gray {
     }
 
     pub fn maybe_auto_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if !self.updates.gui_update_pending
+        if self.defer_restart(window) {
+            return false;
+        }
+        self.check_restart(true, window, cx);
+        true
+    }
+
+    fn defer_restart(&self, window: &Window) -> bool {
+        !self.updates.gui_update_pending
             || std::env::var_os("GRAY_GUI_NO_AUTO_RESTART").is_some()
             || std::env::var_os("GRAY_GUI_STATE").is_some()
             || self.plugin_page.busy.contains("update")
@@ -82,11 +90,6 @@ impl Gray {
             || self.recording.is_some()
             || self.scrolled_up()
             || (window.is_window_active() && self.typed.elapsed() < TYPING)
-        {
-            return false;
-        }
-        self.restart(window, cx);
-        true
     }
 
     pub fn losable(&self) -> Option<&'static str> {
@@ -110,6 +113,46 @@ impl Gray {
     }
 
     pub fn restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.check_restart(false, window, cx);
+    }
+
+    fn check_restart(&mut self, automatic: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.plugin_page.busy.insert("restart".into()) {
+            return;
+        }
+        let candidate = update::gui_stamp();
+        let task = cx
+            .background_executor()
+            .spawn(async { update::can_launch() });
+        cx.spawn_in(window, async move |this, cx| {
+            let ready = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.plugin_page.busy.remove("restart");
+                if candidate != update::gui_stamp() {
+                    return;
+                }
+                if !ready || candidate.is_none() {
+                    this.updates.gui_update_pending = false;
+                    return complain(
+                        "The installed copy of Gray cannot start. This window will stay open."
+                            .into(),
+                        window,
+                        cx,
+                    );
+                }
+                if automatic && this.defer_restart(window) {
+                    return;
+                }
+                if let Some(said) = this.losable() {
+                    return window.push_notification(Notification::new().message(said), cx);
+                }
+                this.finish_restart(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_window(cx);
         let marked = self.keep_now().and_then(|()| {
             if self.conv_at(0).session.is_none() {

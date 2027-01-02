@@ -127,7 +127,8 @@ install_ref() {
         *'"protocol"'*) ;;
         *) echo "the new gray does not answer the desktop app, keeping the old one" >&2; return 1 ;;
     esac
-    if ldd "$lib/gray-gui.new" | grep 'not found' >&2; then
+    if ! timeout 5 "$lib/gray-gui.new" --version >/dev/null; then
+        echo "The new Gray desktop app cannot start. Keeping the current installation." >&2
         return 1
     fi
     place "$state" "$bin/gray"
