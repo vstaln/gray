@@ -195,6 +195,29 @@ impl Agent {
         self.warm_run = None;
         saved
     }
+
+    async fn trim_if_asked(&mut self) {
+        if self.provider.model_id().contains("claude") {
+            return;
+        }
+        for hook in self.hooks.clone() {
+            if hook.claims("context/trim") && hook.context_trim(self.old_output_tokens()).await {
+                self.mask_stale_tool_output();
+            }
+        }
+    }
+
+    fn old_output_tokens(&self) -> usize {
+        let old = self.masked_prefix..self.stale_boundary().max(self.masked_prefix);
+        let results = self.messages[old].iter().flat_map(|m| &m.content);
+        let bytes = results.map(|block| match block {
+            ContentBlock::ToolResult { content, .. } if content.len() >= MASK_MIN_BYTES => {
+                content.len()
+            }
+            _ => 0,
+        });
+        bytes.sum::<usize>() / 4
+    }
 }
 
 fn is_blank_input(msg: &Message) -> bool {
@@ -655,6 +678,8 @@ impl Agent {
                     self.messages.push(steer.message);
                 }
             }
+
+            self.trim_if_asked().await;
 
             if let Some(hook) = self.checkpoint.clone() {
                 hook(

@@ -783,6 +783,10 @@ pub trait PluginHooks: Send + Sync {
         None
     }
 
+    async fn context_trim(&self, _old_output: usize) -> bool {
+        false
+    }
+
     async fn tool_after(&self, _name: &str, _output: &ToolOutput) -> Option<ToolOutput> {
         None
     }
