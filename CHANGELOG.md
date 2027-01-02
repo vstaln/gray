@@ -20,6 +20,7 @@
 - **Plugins can clear old command output from what the model is sent** with the `context/trim` hook. The saved chat keeps the full text.
 
 ### Changed
+- **A chat has the same right-click menu on its tab and in the sidebar** in the desktop app. Pin, rename, snooze and archive now work from the tab, and copy, export and fork from the sidebar.
 - **Step labels in the desktop app stay up for at least a second,** so you can read what an agent does. Steps that are over sooner are skipped, and `Thinking` appears only when the thinking lasts.
 - `/reload` also reloads plugins.
 - **Cursor and Grok are one entry, Grok Build,** the name Cursor took in November. It uses your Grok or Cursor plan and shows how much of the limit is left.

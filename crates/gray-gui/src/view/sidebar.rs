@@ -410,9 +410,29 @@ impl Gray {
         }
     }
 
+    pub fn tab_menu(
+        &self,
+        key: usize,
+        cx: &mut Context<Self>,
+    ) -> impl Fn(PopupMenu) -> PopupMenu + Clone + 'static + use<> {
+        let me = cx.weak_entity();
+        let has_others = self.tabs.len() > 1;
+        let has_closed = !self.closed.is_empty();
+        move |menu| {
+            menu.item(choice(&me, "Close tab", Act::CloseTab(key)).icon(GIcon::Close))
+                .when(has_others, |menu| {
+                    menu.item(choice(&me, "Close other tabs", Act::CloseOtherTabs(key)))
+                })
+                .when(has_closed, |menu| {
+                    menu.item(choice(&me, "Reopen closed tab", Act::Run("reopen")))
+                })
+        }
+    }
+
     pub fn session_menu(
         &self,
         id: &str,
+        in_tab: bool,
         cx: &mut Context<Self>,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + Clone + 'static + use<>
     {
@@ -427,19 +447,29 @@ impl Gray {
         let cut = session.is_some_and(|s| self.cut(s));
         let tree = session.and_then(|s| worktree::of(&s.cwd));
         let tree = tree.is_some_and(|w| w.root.is_dir());
+        let shows = |key: &usize| {
+            let conv = self.known(*key);
+            conv.and_then(|c| c.session.as_ref()) == Some(&id)
+        };
+        let tab = self.tabs.iter().copied().find(shows);
+        let tab = tab.map(|key| self.tab_menu(key, cx));
+        let rename = if in_tab { Act::RenameTab } else { Act::Rename };
         move |menu, window, cx| {
             let item = |name, icon: GIcon, act: fn(String) -> Act| {
                 choice(&me, name, act(id.clone())).icon(icon)
             };
-            menu.item(item("Open in new tab", GIcon::Plus, Act::Tabbed))
-                .item(item("Open beside", GIcon::Columns, Act::Beside))
+            let menu = match &tab {
+                Some(tab) => tab(menu),
+                None => menu.item(item("Open in new tab", GIcon::Plus, Act::Tabbed)),
+            };
+            menu.item(item("Open beside", GIcon::Columns, Act::Beside))
                 .separator()
                 .item(item(
                     if pinned { "Unpin" } else { "Pin" },
                     GIcon::Pin,
                     Act::Pin,
                 ))
-                .item(item("Rename", GIcon::Compose, Act::Rename))
+                .item(item("Rename", GIcon::Compose, rename))
                 .when(cut, |menu| {
                     menu.item(item("Mark as finished", GIcon::Check, Act::Finish))
                 })
@@ -451,6 +481,8 @@ impl Gray {
                     GIcon::Archive,
                     Act::Archive,
                 ))
+                .separator()
+                .map(|menu| aside::items(menu, &me, &id))
                 .when(tree, |menu| {
                     menu.separator().item(item(
                         "Remove worktree",
@@ -486,7 +518,7 @@ impl Gray {
             .sidebar_view
             .renaming
             .as_ref()
-            .filter(|(of, _, _)| of == id);
+            .filter(|(of, _, _)| of == id && !self.sidebar_view.renaming_tab);
         let title = match naming {
             Some((_, input, _)) => div()
                 .flex_1()
@@ -506,7 +538,7 @@ impl Gray {
                 faded(title, rest, over, "session")
             }
         };
-        let menu = self.session_menu(id, cx);
+        let menu = self.session_menu(id, false, cx);
         let me = cx.weak_entity();
         let (about, act) = match self.archived.contains(id) {
             true => ("Unarchive", Act::Archive(id.clone())),

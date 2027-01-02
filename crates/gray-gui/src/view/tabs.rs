@@ -111,6 +111,10 @@ impl Gray {
                     48.
                 };
             let held = format!("tab-{key}");
+            let naming = self.sidebar_view.renaming.as_ref();
+            let naming = naming.filter(|(of, _, _)| {
+                self.sidebar_view.renaming_tab && Some(of) == session_id.as_ref()
+            });
             let tab = h_flex()
                 .id(("tab", key))
                 .group("tab")
@@ -146,7 +150,14 @@ impl Gray {
                     this.slot_tab(carried, key, window, cx)
                 }))
                 .children(icon.map(|icon| Icon::new(icon).flex_none().size(px(14.))))
-                .child(faded(title.clone().into_any_element(), rest, over, "tab"))
+                .child(match naming {
+                    Some((_, input, _)) => div()
+                        .flex_1()
+                        .min_w_0()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(Input::new(input).appearance(false).small().p_0()),
+                    None => faded(title.clone().into_any_element(), rest, over, "tab"),
+                })
                 .when(self.sidebar_view.menu.as_ref() != Some(&held), |s| {
                     s.tooltip(whole(match asks {
                         true => format!("{title} · Waiting for you"),
@@ -198,22 +209,13 @@ impl Gray {
                         this.act(Act::CloseTab(key), window, cx)
                     }),
                 );
-            let me = cx.weak_entity();
-            let has_others = self.tabs.len() > 1;
-            let has_closed = !self.closed.is_empty();
-            tabs = tabs.child(tab.context_menu(move |menu, _, _| {
-                let mut menu =
-                    menu.item(choice(&me, "Close", Act::CloseTab(key)).icon(GIcon::Close));
-                if has_others {
-                    menu = menu.item(choice(&me, "Close other tabs", Act::CloseOtherTabs(key)));
-                }
-                if has_closed {
-                    menu = menu.item(choice(&me, "Reopen closed tab", Act::Run("reopen")));
-                }
-                if let Some(id) = session_id.as_deref() {
-                    menu = aside::items(menu.separator(), &me, id);
-                }
-                menu
+            let chat = session_id
+                .as_deref()
+                .map(|id| self.session_menu(id, true, cx));
+            let page = self.tab_menu(key, cx);
+            tabs = tabs.child(tab.context_menu(move |menu, window, cx| match &chat {
+                Some(chat) => chat(menu, window, cx),
+                None => page(menu),
             }));
         }
         let seat = if over_art {

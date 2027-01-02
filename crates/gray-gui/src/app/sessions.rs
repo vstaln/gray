@@ -7,6 +7,7 @@ pub struct SidebarView {
     pub show_snoozed: bool,
     pub pinned: Vec<String>,
     pub renaming: Option<(String, Entity<InputState>, Subscription)>,
+    pub renaming_tab: bool,
     pub menu: Option<String>,
     /// The finished chat just opened. It stays under "Done" while it is open,
     /// so that a click does not move the row it lands on.
