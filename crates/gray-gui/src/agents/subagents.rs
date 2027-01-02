@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui_kit::component::WindowExt;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Disableable, Sizable, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -520,8 +521,13 @@ impl Gray {
 
     pub fn working_rows(&self, side: usize, ink: &Ink, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mine = self.at_work(self.conv_at(side));
-        let rows = mine.into_iter().enumerate().map(|(at, sub)| {
+        let team = self.team_at(side).is_some();
+        let mine = mine
+            .into_iter()
+            .filter(|s| self.team_task(&s.run).is_none());
+        let rows = mine.enumerate().map(|(at, sub)| {
             let (open, stop) = (sub.run.clone(), sub.run.clone());
+            let to = (sub.run.clone(), sub.name.clone());
             let asked = self.stopping.get(&sub.run);
             let going = matches!(asked, Some(None));
             let refused = asked.and_then(Clone::clone);
@@ -542,7 +548,7 @@ impl Gray {
                     this.at = side;
                     this.act(Act::Subagent(open.clone()), window, cx)
                 }))
-                .child(view::spinner(ink.mute))
+                .child(view::spinner(self.team_hue(side, &sub.name, ink)))
                 .child(
                     v_flex()
                         .flex_1()
@@ -566,6 +572,21 @@ impl Gray {
                                 .child(doing),
                         ),
                 )
+                .when(team && sub.managed, |s| {
+                    s.child(
+                        Button::new(("write-working", at))
+                            .ghost()
+                            .small()
+                            .flex_none()
+                            .rounded(ink.round)
+                            .icon(GIcon::Message)
+                            .tooltip("Message")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.write_to(Some(to.clone()), window, cx)
+                            })),
+                    )
+                })
                 .child(
                     Button::new(("stop-working", at))
                         .outline()

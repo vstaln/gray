@@ -597,6 +597,7 @@ pub struct Gray {
     pub widget: Option<String>,
     pub pages: Pages,
     pub subagents: Vec<Subagent>,
+    pub team: Option<crate::agents::team::Team>,
     pub job: Option<Job>,
     stamps: Vec<(PathBuf, Option<SystemTime>)>,
     titles: HashMap<String, String>,
@@ -1111,6 +1112,7 @@ impl Gray {
             widget: None,
             pages: Pages::default(),
             subagents: Vec::new(),
+            team: None,
             job: None,
             stamps: Vec::new(),
             titles: HashMap::new(),
@@ -1246,6 +1248,7 @@ impl Gray {
         this.watch_machines(cx);
         this.watch_shown(window, cx);
         this.watch_subagents(window, cx);
+        this.watch_team(window, cx);
         #[cfg(unix)]
         crate::system::door::listen(window, cx);
         cx.background_executor()

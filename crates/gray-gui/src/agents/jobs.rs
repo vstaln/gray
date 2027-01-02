@@ -200,6 +200,10 @@ impl Gray {
             (_, 1) => format!("{} · 1 job", counted(working + invoked)),
             (_, n) => format!("{} · {n} jobs", counted(working + invoked)),
         };
+        let label = match self.team_progress(side) {
+            Some(tasks) if working > 0 => format!("{}, {tasks}", counted(working)),
+            _ => label,
+        };
         let line = h_flex()
             .id(("jobs-line", side))
             .flex_none()
@@ -299,9 +303,13 @@ impl Gray {
         })
     }
 
-    pub fn jobs_pane(&self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+    pub fn jobs_at(&self) -> usize {
         let shown = self.grid.slots().any(|s| s == self.pane_view.jobs_side);
-        let side = if shown { self.pane_view.jobs_side } else { 0 };
+        if shown { self.pane_view.jobs_side } else { 0 }
+    }
+
+    pub fn jobs_pane(&self, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let side = self.jobs_at();
         let jobs = &self.conv_at(side).jobs;
         let mut agents = self.working_rows(side, ink, cx);
         for tool in self.conv_at(side).invoked_subagents() {
@@ -367,7 +375,8 @@ impl Gray {
         let unavailable =
             "This version of Gray cannot show what runs in the background. Update Gray to see it.";
         let here = !remote::far(&self.conv_at(side).cwd);
-        if jobs.list.is_empty() && agents.is_empty() {
+        let team = self.team_at(side).is_some();
+        if jobs.list.is_empty() && agents.is_empty() && !team {
             let said = match jobs.refused {
                 true => unavailable,
                 false => "Nothing is running",
@@ -488,6 +497,12 @@ impl Gray {
                 .child(output)
                 .into_any_element()
         });
+        if team {
+            let mut rest: Vec<_> = rows.collect();
+            rest.extend(past.map(IntoElement::into_any_element));
+            let pane = self.team_pane(side, agents, rest, ink, cx);
+            return pane.unwrap_or_else(|| div().into_any_element());
+        }
         v_flex()
             .id("jobs")
             .flex_1()
