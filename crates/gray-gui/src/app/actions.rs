@@ -421,6 +421,9 @@ impl Gray {
                 | Act::Archive(_)
                 | Act::Archived
                 | Act::Place(_)
+                | Act::PageDo(..)
+                | Act::PageFold(_)
+                | Act::PageArchive(..)
         ) {
             self.pane_view.drawer = false;
         }
