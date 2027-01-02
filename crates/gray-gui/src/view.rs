@@ -207,7 +207,11 @@ fn prose(id: impl Into<ElementId>, text: &str, color: Hsla, cwd: Option<&Path>, 
         true => apart(text),
         false => text.into(),
     };
-    let maths = math::marked(&spaced);
+    let listed = match drawn {
+        true => clean_lists(&spaced),
+        false => spaced.as_ref().into(),
+    };
+    let maths = math::marked(&listed);
     let text = match drawn {
         true => named::marked(&maths, &base),
         false => maths.as_ref().into(),
@@ -399,6 +403,47 @@ fn apart(text: &str) -> Cow<'_, str> {
         (blank, pictured) = (bare.is_empty(), picture);
     }
     out.into()
+}
+
+fn clean_lists(text: &str) -> Cow<'_, str> {
+    if !text.contains('[') {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut fence: Option<&str> = None;
+    let mut changed = false;
+    for line in text.split_inclusive('\n') {
+        let bare = line.trim();
+        if fence.is_none() {
+            let trimmed = line.trim_start_matches([' ', '\t']);
+            let indent = &line[..line.len() - trimmed.len()];
+            if let Some(after_bullet) = trimmed
+                .strip_prefix("- ")
+                .or_else(|| trimmed.strip_prefix("* "))
+                .map(str::trim_start)
+                && let Some(after_open) = after_bullet.strip_prefix('[')
+            {
+                let after_digits = after_open.trim_start_matches(|c: char| c.is_ascii_digit());
+                let digits = &after_open[..after_open.len() - after_digits.len()];
+                if !digits.is_empty()
+                    && let Some(rest) = after_digits.strip_prefix("] ")
+                {
+                    out.push_str(indent);
+                    out.push_str(digits);
+                    out.push_str(". ");
+                    out.push_str(rest);
+                    changed = true;
+                    continue;
+                }
+            }
+        }
+        out.push_str(line);
+        fence = fenced(fence, bare);
+    }
+    match changed {
+        true => out.into(),
+        false => text.into(),
+    }
 }
 
 fn pieces(text: &str, markdown: bool) -> Vec<&str> {

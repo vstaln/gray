@@ -480,8 +480,17 @@ impl Turn {
     }
 
     pub fn took(&self, offer: &Offer) -> bool {
+        let [one] = offer.questions.as_slice() else {
+            return false;
+        };
         match self.items.first().map(|item| &item.kind) {
-            Some(Kind::User { text, .. }) => offer.said.iter().any(|said| said == text.trim()),
+            Some(Kind::User { text, .. }) => {
+                let said = text.trim();
+                one.choices.iter().any(|choice| {
+                    let clean = option_parts(choice).0;
+                    choice == said || clean == said
+                })
+            }
             _ => false,
         }
     }

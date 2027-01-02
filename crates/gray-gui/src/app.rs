@@ -355,6 +355,7 @@ pub struct Conv {
     pub statuses: Vec<(String, String)>,
     pub wake: Option<String>,
     pub ask: Option<Ask>,
+    pub offer_picks: (usize, Vec<String>),
     pub files: Vec<PathBuf>,
     pub notes: Vec<Note>,
     pub tree: Option<String>,

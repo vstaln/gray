@@ -83,16 +83,64 @@ pub enum Kind {
     },
 }
 
-fn choice(line: &str) -> Option<&str> {
-    let bullet = ["- ", "* ", "\u{2022} "];
-    if let Some(rest) = bullet.iter().find_map(|b| line.strip_prefix(b)) {
-        return Some(rest);
+fn bracketed_number(line: &str) -> Option<&str> {
+    let (open, close) = match line.as_bytes().first().copied() {
+        Some(b'[') => ('[', ']'),
+        Some(b'(') => ('(', ')'),
+        _ => return None,
+    };
+    let rest = line.strip_prefix(open)?;
+    let after = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    if after.len() == rest.len() {
+        return None;
     }
+    after.strip_prefix(close)?.strip_prefix(' ')
+}
+
+fn numbered(line: &str) -> Option<&str> {
     let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
     if rest.len() == line.len() {
         return None;
     }
     rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") "))
+}
+
+pub fn choice(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    let bullet = ["- ", "* ", "\u{2022} "];
+    if let Some(rest) = bullet.iter().find_map(|b| line.strip_prefix(b)) {
+        let rest = rest.trim_start();
+        return Some(
+            bracketed_number(rest)
+                .or_else(|| numbered(rest))
+                .unwrap_or(rest),
+        );
+    }
+    bracketed_number(line).or_else(|| numbered(line))
+}
+
+pub fn option_parts(text: &str) -> (&str, bool) {
+    const TAG: &str = "(recommended)";
+    let trimmed = text.trim();
+    if trimmed.len() > TAG.len()
+        && trimmed.is_char_boundary(TAG.len())
+        && trimmed[..TAG.len()].eq_ignore_ascii_case(TAG)
+    {
+        let rest = trimmed[TAG.len()..].trim_start();
+        if !rest.is_empty() {
+            return (rest, true);
+        }
+    }
+    if trimmed.len() > TAG.len() {
+        let cut = trimmed.len() - TAG.len();
+        if trimmed.is_char_boundary(cut) && trimmed[cut..].eq_ignore_ascii_case(TAG) {
+            let rest = trimmed[..cut].trim_end();
+            if !rest.is_empty() {
+                return (rest, true);
+            }
+        }
+    }
+    (trimmed, false)
 }
 
 fn asks(line: &str) -> bool {
@@ -111,43 +159,112 @@ fn asks(line: &str) -> bool {
         .any(|word| picks.contains(&word))
 }
 
+pub struct QuestionOffer {
+    pub prompt: String,
+    pub choices: Vec<String>,
+}
+
 pub struct Offer {
     pub item: usize,
     pub asked: String,
-    pub said: Vec<String>,
+    pub questions: Vec<QuestionOffer>,
 }
 
 fn offered(item: usize, text: &str) -> Option<Offer> {
     let all: Vec<&str> = text.lines().collect();
-    let mut lines = all.iter().enumerate().rev();
-    let mut found = Vec::new();
-    let (last, asked) = loop {
-        let (at, line) = lines.next()?;
-        match line.trim_end() {
-            "" => continue,
-            line => match choice(line) {
-                Some(said) => {
-                    found.push(said.replace("**", "").replace('`', "").trim().to_string())
-                }
-                None => break (at, line),
-            },
-        }
-    };
-    let asks = asks(asked);
+    let mut end = all.len();
+    let mut questions = Vec::new();
+    let mut last_prompt_end = 0usize;
     let fits = |said: &String| {
         !said.is_empty()
-            && said.chars().count() <= 120
+            && said.chars().count() <= 240
             && !said.ends_with('?')
             && !said.starts_with(['/', '!', '@', '$'])
     };
-    if !asks || !(2..=6).contains(&found.len()) || !found.iter().all(fits) {
+    loop {
+        let mut cursor = end;
+        while cursor > 0 && all[cursor - 1].trim().is_empty() {
+            cursor -= 1;
+        }
+        let mut found = Vec::new();
+        while cursor > 0 {
+            let line = all[cursor - 1].trim_end();
+            if line.trim().is_empty() {
+                let mut peek = cursor - 1;
+                while peek > 0 && all[peek - 1].trim().is_empty() {
+                    peek -= 1;
+                }
+                if peek > 0
+                    && choice(all[peek - 1].trim_end())
+                        .is_some_and(|s| !s.trim_end().ends_with('?'))
+                {
+                    cursor = peek;
+                    continue;
+                }
+                break;
+            }
+            match choice(line) {
+                Some(said) if !said.trim_end().ends_with('?') => {
+                    found.push(said.replace("**", "").replace('`', "").trim().to_string());
+                    cursor -= 1;
+                }
+                _ => break,
+            }
+        }
+        if !(2..=6).contains(&found.len()) || !found.iter().all(fits) {
+            break;
+        }
+        while cursor > 0 && all[cursor - 1].trim().is_empty() {
+            cursor -= 1;
+        }
+        if cursor == 0 {
+            break;
+        }
+        let prompt_end = cursor - 1;
+        let mut prompt_start = prompt_end;
+        while prompt_start > 0 {
+            let prev = all[prompt_start - 1].trim();
+            if prev.is_empty() || choice(prev).is_some() {
+                break;
+            }
+            prompt_start -= 1;
+        }
+        let prompt = all[prompt_start..=prompt_end]
+            .iter()
+            .map(|l| l.trim())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !asks(&prompt) {
+            break;
+        }
+        found.reverse();
+        if questions.is_empty() {
+            last_prompt_end = prompt_end;
+        }
+        questions.push(QuestionOffer {
+            prompt: prompt.replace("**", "").replace('`', "").trim().to_string(),
+            choices: found,
+        });
+        end = prompt_start;
+    }
+    if questions.is_empty() {
         return None;
     }
-    found.reverse();
+    questions.reverse();
+    let asked = match questions.len() {
+        1 => all[..=last_prompt_end].join("\n"),
+        _ => {
+            let mut keep = end;
+            while keep > 0 && all[keep - 1].trim().is_empty() {
+                keep -= 1;
+            }
+            all[..keep].join("\n")
+        }
+    };
     Some(Offer {
         item,
-        asked: all[..=last].join("\n"),
-        said: found,
+        asked,
+        questions,
     })
 }
 
