@@ -51,7 +51,7 @@ impl Gray {
                 if !chats.is_empty() {
                     let name = group["id"].as_str().unwrap_or_default();
                     out.push(Shelf {
-                        id: format!("{}-{name}", page.id),
+                        id: format!("{}/{name}", page.id),
                         page: page.id.clone(),
                         said: group.clone(),
                         chats,
@@ -78,7 +78,7 @@ impl Gray {
             let group = groups.find(|group| holds(group, session)).unwrap_or(said);
             for action in group["buttons"].as_array().into_iter().flatten() {
                 let mut action = action.clone();
-                if let Some(argv) = action["argv"].as_array_mut() {
+                if let Some(argv) = action.get_mut("argv").and_then(Value::as_array_mut) {
                     argv.push(session.into());
                     let button = self.page_button(&page.id, session, &action, cx);
                     out.extend(button.map(|b| b.size(px(22.)).p_0().text_color(mute)));
@@ -137,7 +137,12 @@ impl Gray {
             return cx.notify();
         }
         self.pages.sure = None;
-        ids.retain(|id| self.at_rest(id) && !self.archived.contains(id));
+        ids.retain(|id| {
+            self.sessions.iter().any(|s| s.id == *id)
+                && self.at_rest(id)
+                && !self.archived.contains(id)
+                && !self.snoozed.contains_key(id)
+        });
         self.archived.extend(ids.iter().cloned());
         self.save_window(cx);
         let said = match ids.len() {
