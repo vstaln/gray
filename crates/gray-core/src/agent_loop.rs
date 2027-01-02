@@ -575,6 +575,7 @@ impl Agent {
         let first_line = |text: String| text.lines().next().unwrap_or_default().to_string();
         changes
             .iter()
+            .filter(|c| !matches!(c.state, crate::agent::PluginState::Running { .. }))
             .map(|c| first_line(format!("Plugin {c}")))
             .collect()
     }
