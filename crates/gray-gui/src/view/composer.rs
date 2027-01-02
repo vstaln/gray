@@ -1123,8 +1123,11 @@ impl Gray {
                         .child(self.send_face(side, stop, idle, &ink))
                         .accessibility_label(tip)
                         .disabled(idle)
-                        .on_click(cx.listener(move |this, _, window, cx| {
+                        .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                             this.at = side;
+                            if stop && ev.click_count() > 1 {
+                                return;
+                            }
                             if stop {
                                 this.act(Act::Stop, window, cx)
                             } else {
